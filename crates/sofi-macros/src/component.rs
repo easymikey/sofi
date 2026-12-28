@@ -12,21 +12,24 @@ use syn::{
 
 use crate::local;
 
-fn facade_trait() -> Result<TokenStream> {
-    use proc_macro_crate::{FoundCrate, crate_name};
+fn facade_trait(crate_path: Option<&syn::Path>) -> TokenStream {
+    if let Some(path) = crate_path {
+        quote!(#path::components::PropsBuilder)
+    } else {
+        quote!(::sofi::components::PropsBuilder)
+    }
+}
 
-    let dependency =
-        crate_name("sofi").map_err(|error| Error::new(proc_macro2::Span::call_site(), error))?;
-    let facade = match dependency {
-        // Doctests also report `Itself`, but `crate` there is the doctest harness.
-        FoundCrate::Itself => quote!(::sofi),
-        FoundCrate::Name(name) => {
-            let ident = syn::parse_str::<Ident>(&name)
-                .or_else(|_| syn::parse_str::<Ident>(&format!("r#{name}")))?;
-            quote!(::#ident)
-        }
-    };
-    Ok(quote!(#facade::components::PropsBuilder))
+fn parse_crate_path(pair: &syn::MetaNameValue) -> Result<syn::Path> {
+    if let syn::Expr::Path(expr) = &pair.value
+        && expr.qself.is_none()
+    {
+        return Ok(expr.path.clone());
+    }
+    if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(lit), .. }) = &pair.value {
+        return lit.parse_with(syn::Path::parse_mod_style);
+    }
+    Err(Error::new_spanned(&pair.value, "expected a crate path, e.g. `crate = my_sofi`"))
 }
 
 fn invalid_generics(generics: &syn::Generics) -> bool {
@@ -547,19 +550,101 @@ fn strip_props_marker(input: &mut FnArg, errors: &mut Option<Error>) -> bool {
     seen
 }
 
-fn component_mode(args: &TokenStream, render_fn: &mut ItemFn) -> Result<Mode> {
-    let mut errors = None;
-    let mut grouped = !args.is_empty();
-    if grouped && !syn::parse2::<Ident>(args.clone()).is_ok_and(|ident| ident == "props") {
-        errors = Some(Error::new(args.span(), "expected `#[component]` or `#[component(props)]`"));
+#[derive(Default)]
+struct ComponentArgs {
+    props: bool,
+    crate_path: Option<syn::Path>,
+}
+
+fn apply_component_arg(parsed: &mut ComponentArgs, meta: syn::Meta) -> Result<()> {
+    if let syn::Meta::Path(path) = &meta
+        && path.is_ident("props")
+    {
+        return (!core::mem::replace(&mut parsed.props, true))
+            .then_some(())
+            .ok_or_else(|| Error::new_spanned(path, "duplicate `props`"));
     }
+    if let syn::Meta::NameValue(pair) = &meta
+        && pair.path.is_ident("crate")
+    {
+        let path = parse_crate_path(pair)?;
+        return parsed
+            .crate_path
+            .replace(path)
+            .is_none()
+            .then_some(())
+            .ok_or_else(|| Error::new_spanned(pair, "duplicate `crate`"));
+    }
+    Err(Error::new_spanned(
+        meta,
+        "expected `#[component]`, `#[component(props)]`, or `#[component(crate = <path>)]`",
+    ))
+}
+
+fn parse_component_args(args: &TokenStream) -> Result<ComponentArgs> {
+    if args.is_empty() {
+        return Ok(ComponentArgs::default());
+    }
+    let items = syn::parse::Parser::parse2(
+        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        args.clone(),
+    )?;
+    let mut parsed = ComponentArgs::default();
+    items.into_iter().try_for_each(|meta| apply_component_arg(&mut parsed, meta))?;
+    Ok(parsed)
+}
+
+fn apply_props_meta(crate_path: &mut Option<syn::Path>, meta: &syn::Meta) -> Result<()> {
+    let syn::Meta::NameValue(pair) = meta else {
+        return Err(Error::new_spanned(meta, "expected `#[props(crate = <path>)]`"));
+    };
+    if !pair.path.is_ident("crate") {
+        return Err(Error::new_spanned(meta, "expected `#[props(crate = <path>)]`"));
+    }
+    let path = parse_crate_path(pair)?;
+    if crate_path.replace(path).is_some() {
+        return Err(Error::new_spanned(pair, "duplicate `crate`"));
+    }
+    Ok(())
+}
+
+fn apply_props_attr(crate_path: &mut Option<syn::Path>, attr: &syn::Attribute) -> Result<()> {
+    let items = attr
+        .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        .map_err(|_| Error::new_spanned(attr, "expected `#[props(crate = <path>)]`"))?;
+    if items.is_empty() {
+        return Err(Error::new_spanned(attr, "expected `#[props(crate = <path>)]`"));
+    }
+    items.iter().try_for_each(|meta| apply_props_meta(crate_path, meta))
+}
+
+fn parse_props_crate_path(attrs: &[syn::Attribute]) -> Result<Option<syn::Path>> {
+    let mut crate_path = None;
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("props"))
+        .try_for_each(|attr| apply_props_attr(&mut crate_path, attr))?;
+    Ok(crate_path)
+}
+
+fn component_mode(args: &TokenStream, render_fn: &mut ItemFn) -> Result<(Mode, Option<syn::Path>)> {
+    let mut errors = None;
+    let parsed = match parse_component_args(args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            errors = Some(error);
+            ComponentArgs::default()
+        }
+    };
+    let mut grouped = parsed.props;
     for input in &mut render_fn.sig.inputs {
         grouped |= strip_props_marker(input, &mut errors);
     }
     if let Some(error) = errors {
         return Err(error);
     }
-    Ok(if grouped || infers_props(render_fn) { Mode::Grouped } else { Mode::Positional })
+    let mode = if grouped || infers_props(render_fn) { Mode::Grouped } else { Mode::Positional };
+    Ok((mode, parsed.crate_path))
 }
 
 // The macro cannot inspect derives. Infer grouped props only for one unannotated
@@ -603,7 +688,10 @@ fn props_lifetime(arguments: &PathArguments) -> Result<PropsLifetime> {
     }
 }
 
-fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
+fn expand_props_component(
+    mut render_fn: ItemFn,
+    crate_path: Option<&syn::Path>,
+) -> Result<TokenStream> {
     if render_fn.sig.inputs.len() != 1 {
         return Err(Error::new(
             render_fn.sig.inputs.span(),
@@ -642,7 +730,7 @@ fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
         format!("Local component built from `{fn_name}`. Rendering requires every mandatory prop.");
     let docs: Vec<_> = render_fn.attrs.extract_if(.., |attr| attr.path().is_ident("doc")).collect();
 
-    let factory = facade_trait()?;
+    let factory = facade_trait(crate_path);
     // A borrowed class lives only for the render call, even for an explicitly named lifetime.
     let (lifetime, renderer) = match props_lifetime {
         PropsLifetime::Borrowed => (
@@ -670,16 +758,17 @@ fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
 
 pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStream> {
     let mut render_fn: ItemFn = syn::parse2(input)?;
-    let mode = component_mode(args, &mut render_fn)?;
+    let (mode, crate_path) = component_mode(args, &mut render_fn)?;
     validate_common_signature(&render_fn, mode)?;
     match mode {
-        Mode::Grouped => expand_props_component(render_fn),
+        Mode::Grouped => expand_props_component(render_fn, crate_path.as_ref()),
         Mode::Positional => Ok(prepare_builder(&mut render_fn)?.emit()),
     }
 }
 
 pub(crate) fn expand_props_derive(input: TokenStream) -> Result<TokenStream> {
     let mut derive_input: DeriveInput = syn::parse2(input)?;
+    let crate_path = parse_props_crate_path(&derive_input.attrs)?;
     if invalid_generics(&derive_input.generics) {
         return Err(Error::new(
             derive_input.generics.span(),
@@ -722,7 +811,10 @@ pub(crate) fn expand_props_derive(input: TokenStream) -> Result<TokenStream> {
         set: format_ident!("__{builder_ident}Set"),
         name: builder_ident,
         display_name,
-        renderer: Renderer::Props { ident: struct_ident, factory: facade_trait()? },
+        renderer: Renderer::Props {
+            ident: struct_ident,
+            factory: facade_trait(crate_path.as_ref()),
+        },
         params,
     };
     Ok(builder.emit())

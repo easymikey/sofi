@@ -63,6 +63,8 @@ pub mod dioxus;
 mod error;
 #[cfg(feature = "codegen")]
 mod files;
+#[cfg(feature = "codegen")]
+mod glob;
 #[cfg(feature = "leptos")]
 pub mod leptos;
 #[cfg(feature = "tooling")]
@@ -484,7 +486,9 @@ macro_rules! bind_maud {
         pub(crate) mod prelude {
             pub(crate) use super::html;
             pub(crate) use $root $(::$tail)*::*;
-            pub(crate) use $crate::prelude::{Attrs, Markup, Props, Render, component};
+            pub(crate) use $crate::prelude::{
+                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, component,
+            };
             $( $crate::__sofi_htmx!(prelude $mode); )?
         }
     };
@@ -500,7 +504,9 @@ macro_rules! __sofi_export_maud {
         pub mod prelude {
             pub use super::html;
             pub use $root $(::$tail)*::*;
-            pub use $crate::prelude::{Attrs, Markup, Props, Render, component};
+            pub use $crate::prelude::{
+                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, component,
+            };
             $( $crate::__sofi_htmx!(pub_prelude $mode); )?
         }
     };
@@ -590,6 +596,10 @@ macro_rules! __sofi_htmx {
         ::core::compile_error! { "strict htmx checking requires the `htmx` feature on sofi" }
     };
 }
+
+/// Server-Sent Events helpers for streaming HTML fragments to HTMX clients.
+#[cfg(feature = "maud-macro")]
+pub mod sse;
 
 #[cfg(test)]
 #[cfg(feature = "htmx")]

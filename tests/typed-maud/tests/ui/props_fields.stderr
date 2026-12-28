@@ -1,17 +1,17 @@
 error: prop conflicts with a generated builder member
- --> tests/ui/props_fields.rs:3:5
+ --> tests/ui/props_fields.rs:4:5
   |
-3 |     new: String,
+4 |     new: String,
   |     ^^^
 
 error: `children` must have type `maud::Markup`
- --> tests/ui/props_fields.rs:4:15
+ --> tests/ui/props_fields.rs:5:15
   |
-4 |     children: String,
+5 |     children: String,
   |               ^^^^^^
 
 error: prop conflicts with generated `active_if`
- --> tests/ui/props_fields.rs:6:5
+ --> tests/ui/props_fields.rs:7:5
   |
-6 |     active_if: bool,
+7 |     active_if: bool,
   |     ^^^^^^^^^

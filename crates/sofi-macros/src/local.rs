@@ -5,14 +5,6 @@ use syn::{Error, Ident, Result, parse::ParseStream, token};
 
 use crate::attribute;
 
-#[derive(Debug, thiserror::Error)]
-#[error("`{text}` is not a valid Rust identifier")]
-struct InvalidIdentifier<'a> {
-    text: &'a str,
-    #[source]
-    source: Error,
-}
-
 pub(crate) fn builder_name(name: &str, separator: char, span: Span) -> Result<Ident> {
     let pascal: String = name
         .split(separator)
@@ -25,7 +17,7 @@ pub(crate) fn builder_name(name: &str, separator: char, span: Span) -> Result<Id
 
 fn ident(text: &str, span: Span) -> Result<Ident> {
     let mut name = syn::parse_str::<Ident>(text)
-        .map_err(|source| Error::new(span, InvalidIdentifier { text, source }))?;
+        .map_err(|_| Error::new(span, format_args!("`{text}` is not a valid Rust identifier")))?;
     name.set_span(span);
     Ok(name)
 }

@@ -18,6 +18,8 @@ use sofi_types::{
     pin::Pin,
 };
 
+#[cfg(feature = "tooling")]
+use crate::glob::matches_glob;
 #[cfg(feature = "packages")]
 use crate::plan::import_map::CachedPackage;
 #[cfg(feature = "tooling")]
@@ -645,7 +647,7 @@ fn scan_entry(
     let compiled: Vec<_> = segments
         .map(|segment| match segment {
             "**" => GlobSegment::Recursive,
-            name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
+            name => GlobSegment::Name(name.to_owned()),
         })
         .collect();
     let scope = ScanScope { root, skip: skip.as_deref() };
@@ -660,7 +662,7 @@ fn scan_entry(
 #[cfg(feature = "tooling")]
 enum GlobSegment {
     Recursive,
-    Name(wildmatch::WildMatch),
+    Name(String),
 }
 
 #[cfg(feature = "tooling")]
@@ -777,7 +779,7 @@ fn match_glob_segments(mut pat: &[GlobSegment], mut path: &[&str]) -> bool {
         (pat, path, retry) = match (pat, retry) {
             // Only the latest ** needs to grow: it can absorb any earlier shift.
             ([GlobSegment::Recursive, rest @ ..], _) => (rest, path, Some((pat, tail))),
-            ([GlobSegment::Name(p), rest @ ..], _) if p.matches(name) => (rest, tail, retry),
+            ([GlobSegment::Name(p), rest @ ..], _) if matches_glob(p, name) => (rest, tail, retry),
             (_, Some((star, next))) => (star, next, None),
             (_, None) => return false,
         };

@@ -1,4 +1,5 @@
 #[derive(kitgen::Props)]
+#[props(crate = kitgen)]
 struct BadProps {
     new: String,
     children: String,

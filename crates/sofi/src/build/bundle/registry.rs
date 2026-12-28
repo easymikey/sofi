@@ -27,7 +27,7 @@ enum SideEffectsPolicy {
 
 #[derive(Debug, Clone)]
 struct SideEffectGlob {
-    pattern: wildmatch::WildMatch,
+    pattern: String,
     match_basename: bool,
 }
 
@@ -452,7 +452,7 @@ fn parse_one_side_effect_glob(value: &Value) -> Option<SideEffectGlob> {
     let raw = value.as_str()?;
     let match_basename = !raw.contains('/');
     let normalized = raw.strip_prefix("./").unwrap_or(raw);
-    Some(SideEffectGlob { pattern: wildmatch::WildMatch::new(normalized), match_basename })
+    Some(SideEffectGlob { pattern: normalized.to_owned(), match_basename })
 }
 
 fn package_side_effect_free(
@@ -497,8 +497,9 @@ fn matches_side_effects(
         SideEffectsPolicy::All => false,
         SideEffectsPolicy::None => true,
         SideEffectsPolicy::Globs(globs) => !globs.iter().any(|glob| {
-            glob.pattern.matches(rel_slash)
-                || (glob.match_basename && file_name.is_some_and(|name| glob.pattern.matches(name)))
+            crate::glob::matches_glob(&glob.pattern, rel_slash)
+                || (glob.match_basename
+                    && file_name.is_some_and(|name| crate::glob::matches_glob(&glob.pattern, name)))
         }),
     }
 }

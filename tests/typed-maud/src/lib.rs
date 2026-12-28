@@ -110,8 +110,9 @@ mod mixed_fragment;
 /// ```
 /// ```compile_fail
 /// #[derive(kitgen::Props)]
+/// #[props(crate = kitgen)]
 /// struct ByRefProps<'a> { text: &'a str }
-/// #[kitgen::component(props)]
+/// #[kitgen::component(props, crate = kitgen)]
 /// fn bad(props: &ByRefProps<'_>) -> maud::Markup { maud::Render::render(props.text) }
 /// ```
 #[cfg(doctest)]

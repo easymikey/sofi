@@ -23,13 +23,14 @@ mod kit {
     pub use Label as Button;
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct LabelProps<'a> {
         text: &'a str,
         class: Option<&'a str>,
         attrs: Attrs,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn label<'view>(props: LabelProps<'view>) -> Markup {
         props.attrs.apply(html! { span class=[props.class] { (props.text) } })
     }
@@ -39,22 +40,24 @@ mod store_kit {
     use kitgen::prelude::*;
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct DocumentTableProps<'a> {
         query: &'a str,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn document_table(props: DocumentTableProps<'_>) -> Markup {
         html! { section data-query=(props.query) {} }
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct DangerButtonProps<'a> {
         label: &'a str,
         attrs: Attrs,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn danger_button(props: DangerButtonProps<'_>) -> Markup {
         props.attrs.apply(html! { button { (props.label) } })
     }
@@ -64,12 +67,13 @@ mod store_ui {
     use kitgen::prelude::*;
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct SettingRowProps<'a> {
         title: &'a str,
         children: Markup,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn setting_row(props: SettingRowProps<'_>) -> Markup {
         html! { div { h2 { (props.title) } (props.children) } }
     }

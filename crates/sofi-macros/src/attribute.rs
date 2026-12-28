@@ -98,11 +98,10 @@ fn allows_raw(key: &str) -> bool {
 
 pub(crate) fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> String {
     const LIMIT: usize = 2;
-    let length = name.chars().count();
     candidates
-        .filter(|candidate| length.abs_diff(candidate.chars().count()) <= LIMIT)
-        .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
-        .filter(|(distance, _)| *distance <= LIMIT)
+        .filter_map(|candidate| {
+            sofi_types::text::bounded_osa(name, candidate, LIMIT).map(|d| (d, candidate))
+        })
         .min()
         .map(|(_, closest)| format!("; did you mean `{closest}`?"))
         .unwrap_or_default()

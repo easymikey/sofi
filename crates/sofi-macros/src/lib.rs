@@ -27,7 +27,7 @@ pub fn component(
 }
 
 /// Derives a compile-time checked prop builder for a component; see `sofi::Props`.
-#[proc_macro_derive(Props, attributes(prop))]
+#[proc_macro_derive(Props, attributes(prop, props))]
 pub fn derive_props(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     component::expand_props_derive(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)

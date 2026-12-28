@@ -4314,12 +4314,10 @@ dependencies = [
  "sofi-macros",
  "sofi-test-common",
  "sofi-types",
- "strsim",
  "syn 3.0.11",
  "tempfile",
  "thiserror 2.0.24",
  "toml_edit",
- "wildmatch",
 ]
 
 [[package]]
@@ -4408,14 +4406,11 @@ name = "sofi-macros"
 version = "0.7.0"
 dependencies = [
  "insta",
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "rstest",
  "sofi-types",
- "strsim",
  "syn 3.0.11",
- "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -5358,12 +5353,6 @@ checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]
-
-[[package]]
-name = "wildmatch"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
 
 [[package]]
 name = "winapi-util"

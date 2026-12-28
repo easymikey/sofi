@@ -1,21 +1,21 @@
 error[E0308]: mismatched types
-  --> tests/ui/attr_span.rs:23:53
+  --> tests/ui/attr_span.rs:24:53
    |
-23 |     let _ = html! { store-ui-badge label="ok" count="bad"; };
+24 |     let _ = html! { store-ui-badge label="ok" count="bad"; };
    |                                               ----- ^^^^^ expected `u32`, found `&str`
    |                                               |
    |                                               arguments to this method are incorrect
    |
 note: method defined here
-  --> tests/ui/attr_span.rs:8:13
+  --> tests/ui/attr_span.rs:9:13
    |
- 8 |         pub count: u32,
+ 9 |         pub count: u32,
    |             ^^^^^-----
 
 error[E0308]: mismatched types
-  --> tests/ui/attr_span.rs:24:67
+  --> tests/ui/attr_span.rs:25:67
    |
-24 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) note=[bad_opt]; };
+25 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) note=[bad_opt]; };
    |                                                             ----  ^^^^^^^ expected `Option<u16>`, found `Option<&str>`
    |                                                             |
    |                                                             arguments to this method are incorrect
@@ -23,52 +23,52 @@ error[E0308]: mismatched types
    = note: expected enum `Option<u16>`
               found enum `Option<&str>`
 note: method defined here
-  --> tests/ui/attr_span.rs:9:13
-   |
- 4 |     #[derive(Props)]
-   |              -----
-...
- 9 |         pub note: Option<u16>,
-   |             ^^^^
-
-error[E0308]: mismatched types
-  --> tests/ui/attr_span.rs:25:69
-   |
-25 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) active?[123]; };
-   |                                                             ------  ^^^ expected `bool`, found integer
-   |                                                             |
-   |                                                             arguments to this method are incorrect
-   |
-note: method defined here
   --> tests/ui/attr_span.rs:10:13
    |
  4 |     #[derive(Props)]
    |              -----
 ...
-10 |         pub active: bool,
+10 |         pub note: Option<u16>,
+   |             ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/attr_span.rs:26:69
+   |
+26 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) active?[123]; };
+   |                                                             ------  ^^^ expected `bool`, found integer
+   |                                                             |
+   |                                                             arguments to this method are incorrect
+   |
+note: method defined here
+  --> tests/ui/attr_span.rs:11:13
+   |
+ 4 |     #[derive(Props)]
+   |              -----
+...
+11 |         pub active: bool,
    |             ^^^^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/attr_span.rs:26:53
+  --> tests/ui/attr_span.rs:27:53
    |
-26 |     let _ = html! { store-ui-badge label="ok" count=@if true { "bad" }; };
+27 |     let _ = html! { store-ui-badge label="ok" count=@if true { "bad" }; };
    |                                                     ^ expected `u32`, found `String`
    |
    = note: this error originates in the macro `$crate::lower_maud` which comes from the expansion of the macro `html` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `unknown` found for struct `__SofiPropsBuilderBadgeProps<'a, __Render, __S0, __S1>` in the current scope
-  --> tests/ui/attr_span.rs:27:61
+  --> tests/ui/attr_span.rs:28:61
    |
  4 |     #[derive(Props)]
    |              ----- method `unknown` not found for this struct
 ...
-27 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) unknown="x"; };
+28 |     let _ = html! { store-ui-badge label="ok" count=(1_u32) unknown="x"; };
    |                                                             ^^^^^^^ method not found in `__SofiPropsBuilderBadgeProps<'_, for<'__sofi> fn(BadgeProps<'__sofi>) -> PreEscaped<String>, ____SofiPropsBuilderBadgePropsSet<Cow<'_, str>>, ____SofiPropsBuilderBadgePropsSet<u32>>`
 
 error[E0277]: the trait bound `Cow<'_, str>: From<u32>` is not satisfied
-  --> tests/ui/attr_span.rs:28:43
+  --> tests/ui/attr_span.rs:29:43
    |
-28 |     let _ = html! { store-ui-badge label=(123_u32) count=(1_u32); };
+29 |     let _ = html! { store-ui-badge label=(123_u32) count=(1_u32); };
    |                                    -----  ^^^^^^^ the trait `From<u32>` is not implemented for `Cow<'_, str>`
    |                                    |
    |                                    required by a bound introduced by this call
@@ -90,5 +90,5 @@ note: required by a bound in `__SofiPropsBuilderBadgeProps::<'a, __Render, __S0,
  4 |     #[derive(Props)]
    |              ^^^^^ required by this bound in `__SofiPropsBuilderBadgeProps::<'a, __Render, __S0, __S1>::label`
 ...
- 7 |         pub label: std::borrow::Cow<'a, str>,
+ 8 |         pub label: std::borrow::Cow<'a, str>,
    = note: this error originates in the derive macro `Props` (in Nightly builds, run with -Z macro-backtrace for more info)

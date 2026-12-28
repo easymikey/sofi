@@ -178,8 +178,10 @@ pub(crate) fn closest<'a, T: AsRef<str> + Ord + ?Sized + 'a>(
     candidates: impl Iterator<Item = &'a T>,
 ) -> Option<&'a T> {
     candidates
-        .map(|candidate| (strsim::levenshtein(name, candidate.as_ref()), candidate))
-        .filter(|(d, _)| *d <= 2)
+        .filter_map(|candidate| {
+            sofi_types::text::bounded_levenshtein(name, candidate.as_ref(), 2)
+                .map(|d| (d, candidate))
+        })
         .min()
         .map(|(_, candidate)| candidate)
 }

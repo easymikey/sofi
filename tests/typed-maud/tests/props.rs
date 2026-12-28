@@ -7,11 +7,13 @@ mod tests {
         use kitgen::Props as Inputs;
 
         #[derive(Inputs)]
+        #[props(crate = kitgen)]
         pub struct SearchProps<'a> {
             pub query: &'a str,
         }
 
         #[derive(kitgen::Props)]
+        #[props(crate = kitgen)]
         pub struct LabelProps<'a> {
             pub text: &'a str,
             pub class: Option<&'a str>,
@@ -20,19 +22,19 @@ mod tests {
 
     use model::{LabelProps, LabelProps as AliasProps};
 
-    #[kitgen::component]
+    #[kitgen::component(crate = kitgen)]
     fn label(props: LabelProps<'_>) -> maud::Markup {
         maud::html! { (props.text) (props.class.unwrap_or_default()) }
     }
 
-    #[kitgen::component(props)]
+    #[kitgen::component(props, crate = kitgen)]
     fn alias(input: AliasProps<'_>) -> maud::Markup {
         label(input)
     }
 
     type Inputs<'a> = model::SearchProps<'a>;
 
-    #[local]
+    #[local(crate = kitgen)]
     fn search<'a>(#[props] input: Inputs<'a>) -> maud::Markup {
         maud::html! { (input.query) }
     }
@@ -53,11 +55,12 @@ mod namespaces {
     mod local {}
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct Props {
         text: String,
     }
 
-    #[local]
+    #[local(crate = kitgen)]
     fn notice(props: Props) -> maud::Markup {
         maud::html! { (props.text) }
     }
@@ -73,11 +76,12 @@ mod generated {
     macro_rules! define {
         ($dep:ident) => {
             #[derive($dep::Props)]
+            #[props(crate = $dep)]
             struct TitleProps<'a> {
                 text: &'a str,
             }
 
-            #[$dep::component]
+            #[$dep::component(crate = $dep)]
             fn title(props: TitleProps<'_>) -> maud::Markup {
                 maud::html! { (props.text) }
             }
@@ -98,34 +102,37 @@ mod class_defaults {
     use maud::Render as _;
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct OwnedProps {
         #[prop(default = Some(String::from("base")))]
         class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn owned(props: OwnedProps) -> Markup {
         props.class.unwrap_or_default().render()
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct BorrowedProps<'a> {
         #[prop(default = Some("base"))]
         class: Option<&'a str>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn borrowed(props: BorrowedProps<'_>) -> Markup {
         props.class.unwrap_or_default().render()
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct LiteralProps {
         #[prop(default = Some("base"))]
         class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn literal(props: LiteralProps) -> Markup {
         props.class.unwrap_or_default().render()
     }
@@ -135,12 +142,13 @@ mod class_defaults {
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct LegacyProps {
         #[prop(default = legacy_class())]
         class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn legacy(props: LegacyProps) -> Markup {
         props.class.unwrap_or_default().render()
     }
@@ -148,23 +156,25 @@ mod class_defaults {
     static TEXT: String = String::new();
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct CoercedProps {
         #[prop(default = Some(&TEXT))]
         class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn coerced(props: CoercedProps) -> Markup {
         props.class.unwrap_or_default().render()
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     struct EmptyProps {
         #[prop(default = None)]
         class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     fn empty(props: EmptyProps) -> Markup {
         props.class.unwrap_or_default().render()
     }

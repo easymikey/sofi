@@ -1,7 +1,6 @@
 //! Parse checked attributes once, before selecting a native or builder emitter.
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
-use sofi_types::htmx::values::InvalidValue;
 use sofi_types::htmx::values::{Attribute, KNOWN};
 use syn::{
     Error, Expr, Lit, LitStr, Result, Token, parenthesized,
@@ -15,22 +14,6 @@ use crate::{
     schema::{HtmxChecking, Kit},
 };
 
-#[derive(Debug, thiserror::Error)]
-#[error("unknown {family} attribute `{name}`{hint}")]
-struct UnknownAttribute<'a> {
-    family: &'static str,
-    name: &'a str,
-    hint: String,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("invalid {name} value `{value}`; {source}")]
-struct InvalidLiteral<'a> {
-    name: &'a str,
-    value: String,
-    source: InvalidValue,
-}
-
 fn unknown_attribute(tokens: &TokenStream, name: &str) -> Error {
     let key = name.to_ascii_lowercase();
     let hint = if key.starts_with("hx-on:") || key.starts_with("hx-on-") {
@@ -38,7 +21,7 @@ fn unknown_attribute(tokens: &TokenStream, name: &str) -> Error {
     } else {
         attribute::suggestion(&key, KNOWN.iter().copied())
     };
-    Error::new_spanned(tokens, UnknownAttribute { family: "htmx", name, hint })
+    Error::new_spanned(tokens, format_args!("unknown htmx attribute `{name}`{hint}"))
 }
 
 // Only flag malformed prefixes when the entire remaining name is known.
@@ -59,8 +42,10 @@ pub(crate) fn check_prefix(kit: &Kit, key: &str, tokens: &TokenStream) -> Result
     else {
         return Ok(());
     };
-    let hint = format!("; did you mean `{correct}`?");
-    Err(Error::new_spanned(tokens, UnknownAttribute { family: "htmx", name: key, hint }))
+    Err(Error::new_spanned(
+        tokens,
+        format_args!("unknown htmx attribute `{key}`; did you mean `{correct}`?"),
+    ))
 }
 
 pub(crate) fn attribute(
@@ -123,15 +108,16 @@ fn check_literal(input: ParseStream<'_>, key: &str, attr: Attribute) -> Result<(
 
 fn validate_literal(name: &str, attr: Attribute, literal: &LitStr) -> Result<()> {
     let value = literal.value();
-    attr.validate(&value)
-        .map_err(|source| Error::new(literal.span(), InvalidLiteral { name, value, source }))
+    attr.validate(&value).map_err(|source| {
+        Error::new(literal.span(), format_args!("invalid {name} value `{value}`; {source}"))
+    })
 }
 
 fn check_data_attribute(kit: &Kit, tokens: &TokenStream, name: &str) -> Result<()> {
     match kit.data_names()? {
         Some(names) if !names.contains(name) => {
             let hint = attribute::suggestion(name, names.iter().map(String::as_str));
-            Err(Error::new_spanned(tokens, UnknownAttribute { family: "data", name, hint }))
+            Err(Error::new_spanned(tokens, format_args!("unknown data attribute `{name}`{hint}")))
         }
         Some(_) | None => Ok(()),
     }

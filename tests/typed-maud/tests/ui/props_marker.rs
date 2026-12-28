@@ -1,9 +1,10 @@
 #[derive(kitgen::Props)]
+#[props(crate = kitgen)]
 struct LabelProps {
     text: String,
 }
 
-#[kitgen::component]
+#[kitgen::component(crate = kitgen)]
 fn label(
     #[props]
     #[props]

@@ -55,11 +55,12 @@ mod kit {
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct SearchProps<'a> {
         pub query: &'a str,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn search(props: SearchProps<'_>) -> Markup {
         html! { (props.query) }
     }
@@ -78,6 +79,7 @@ mod kit {
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct LinkButtonProps<'a> {
         pub href: &'a str,
         pub label: Option<&'a str>,
@@ -94,7 +96,7 @@ mod kit {
     }
 
     #[deny(clippy::too_many_arguments)]
-    #[component(props)]
+    #[component(props, crate = kitgen)]
     pub fn link_button(button: LinkButtonProps<'_>) -> Markup {
         button.attrs.apply(html! {
             a href=(button.href)
@@ -112,6 +114,7 @@ mod kit {
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct OwnedPillProps {
         #[prop(into)]
         pub text: String,
@@ -119,12 +122,13 @@ mod kit {
         pub class: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn owned_pill(#[props] OwnedPillProps { text, active, class }: OwnedPillProps) -> Markup {
         html! { span class=[class] data-active?[active] { (text) } }
     }
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct CowBannerProps<'a> {
         #[prop(into)]
         pub title: std::borrow::Cow<'a, str>,
@@ -134,7 +138,7 @@ mod kit {
         pub tag: Option<String>,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn cow_banner(props: CowBannerProps<'_>) -> Markup {
         html! {
             div data-subtitle=[props.subtitle] data-tag=[props.tag] { (props.title) }

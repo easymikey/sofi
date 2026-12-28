@@ -12,6 +12,7 @@ pub mod store_kit {
 
     /// Properties for [`notice_card`].
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct NoticeCardProps<'a> {
         title: &'a str,
         attrs: Attrs,
@@ -19,7 +20,7 @@ pub mod store_kit {
     }
 
     /// Renders a notice card with forwarded attributes.
-    #[component]
+    #[component(crate = kitgen)]
     pub fn notice_card(props: NoticeCardProps<'_>) -> Markup {
         props.attrs.apply(html! {
             section {

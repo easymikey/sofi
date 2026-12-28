@@ -10,11 +10,12 @@ mod kit {
     use crate::ui::{Markup, Props, component, html};
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct NoticeProps<'a> {
         lines: &'a [&'a str],
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn notice(props: NoticeProps<'_>) -> Markup {
         html! { starter-notice { @for line in props.lines { (line) } } }
     }
@@ -47,7 +48,7 @@ mod tests {
 
     #[test]
     fn prelude_binds_the_generated_kit() {
-        let _: Markup = html! { starter-notice { "Hello" } };
+        let _: Markup = html! { (DOCTYPE) (PreEscaped("<!-- ok -->")) starter-notice { "Hello" } };
         let _: Markup = StarterNotice::new().render();
         #[cfg(feature = "used-bundle")]
         let _: Markup = html! { (ui::bundle_head_markup()) };

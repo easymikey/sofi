@@ -19,7 +19,6 @@ use sofi_types::{
     import_base::ImportBase,
     pin::Pins,
 };
-use wildmatch::WildMatch;
 
 #[cfg(feature = "packages")]
 use crate::packages::Cache;
@@ -27,6 +26,7 @@ use crate::{
     GeneratedModule,
     error::{all, check},
     files::read,
+    glob,
     model::{
         from_manifest::{self, Projection},
         specifier::with_specifiers,
@@ -716,8 +716,7 @@ impl TagFilter<'_> {
     /// Whether the element with the manifest tag `tag` is kept: no `only`
     /// glob was given or one matches, and no `except` glob matches.
     fn keeps(&self, tag: &str) -> bool {
-        let matches =
-            |globs: &[CompiledGlob<'_>]| globs.iter().any(|glob| glob.pattern.matches(tag));
+        let matches = |globs: &[CompiledGlob<'_>]| globs.iter().any(|glob| glob.matches(tag));
         (self.only.is_empty() || matches(&self.only)) && !matches(&self.except)
     }
 
@@ -732,7 +731,7 @@ impl TagFilter<'_> {
         self.only
             .iter()
             .chain(&self.except)
-            .filter(move |glob| !tags.clone().any(|tag| glob.pattern.matches(tag.as_str())))
+            .filter(move |glob| !tags.clone().any(|tag| glob.matches(tag.as_str())))
             .map(move |glob| Diagnostic::UnusedGlob {
                 glob: glob.source.to_string(),
                 #[cfg(feature = "tooling")]
@@ -746,7 +745,6 @@ impl TagFilter<'_> {
 /// A tag glob: `*` stands for any run of characters, `?` for one.
 struct CompiledGlob<'a> {
     source: &'a TagGlob,
-    pattern: WildMatch,
 }
 
 impl<'a> CompiledGlob<'a> {
@@ -758,8 +756,12 @@ impl<'a> CompiledGlob<'a> {
         crate::lint::closest(&text, tags).cloned()
     }
 
+    fn matches(&self, tag: &str) -> bool {
+        glob::matches_glob(self.source.as_str(), tag)
+    }
+
     fn new(source: &'a TagGlob) -> Self {
-        Self { pattern: WildMatch::new(source.as_str()), source }
+        Self { source }
     }
 }
 

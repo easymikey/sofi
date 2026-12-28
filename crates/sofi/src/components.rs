@@ -187,6 +187,29 @@ impl Render for SlotText<'_> {
     }
 }
 
+struct RenderFn<F>(F);
+
+impl<F: Fn(&mut String)> Render for RenderFn<F> {
+    fn render_to(&self, buffer: &mut String) {
+        (self.0)(buffer);
+    }
+}
+
+/// Streams raw markup into Maud's buffer from a closure without intermediate allocations.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::prelude::*;
+///
+/// let item = render_fn(|buf| *buf += "<span>hi</span>");
+/// assert_eq!(html! { div { (item) } }.into_string(), "<div><span>hi</span></div>");
+/// ```
+#[must_use]
+pub fn render_fn<F: Fn(&mut String)>(f: F) -> impl Render {
+    RenderFn(f)
+}
+
 fn render_attribute(buffer: &mut String, name: &str, value: Option<String>) {
     if !is_attribute_name(name) {
         return;
@@ -346,7 +369,7 @@ fn collect_attributes<'a>(
 mod tests {
     use maud::PreEscaped;
 
-    use crate::components::{Attrs, SlotText};
+    use crate::components::{Attrs, SlotText, render_fn};
 
     #[test]
     fn applies_escaped_attributes_to_the_root_tag() {
@@ -383,5 +406,13 @@ mod tests {
         assert_eq!(buffer, "a &amp; &lt;b &quot;c&quot;&gt;!");
         assert_eq!(buffer.as_ptr(), initial_ptr);
         assert_eq!(buffer.capacity(), initial_cap);
+    }
+
+    #[test]
+    fn render_fn_streams_directly_into_buffer() {
+        use maud::Render as _;
+
+        let rendered = render_fn(|buf| *buf += "<p>hello</p>").render();
+        assert_eq!(rendered.into_string(), "<p>hello</p>");
     }
 }

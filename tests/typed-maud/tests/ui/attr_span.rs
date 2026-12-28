@@ -2,6 +2,7 @@ mod store_ui {
     use kitgen::prelude::*;
 
     #[derive(Props)]
+    #[props(crate = kitgen)]
     pub struct BadgeProps<'a> {
         #[prop(into)]
         pub label: std::borrow::Cow<'a, str>,
@@ -10,7 +11,7 @@ mod store_ui {
         pub active: bool,
     }
 
-    #[component]
+    #[component(crate = kitgen)]
     pub fn badge(props: BadgeProps<'_>) -> Markup {
         html! { span data-count=(props.count) data-active?[props.active] { (props.label) } }
     }

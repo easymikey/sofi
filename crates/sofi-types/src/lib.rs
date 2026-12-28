@@ -115,5 +115,6 @@ pub mod reconcile;
 pub mod record;
 #[cfg(feature = "config")]
 pub mod registry_url;
+pub mod text;
 #[cfg(feature = "model")]
 pub mod validated;

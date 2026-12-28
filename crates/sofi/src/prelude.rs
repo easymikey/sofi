@@ -9,12 +9,16 @@
 //! #     #[component]
 //! #     pub fn badge(label: &str) -> Markup { html! { span { (label) } } }
 //! # }
-//! let out: Markup = html! { kit-badge label="New"; };
-//! assert_eq!(out.into_string(), "<span>New</span>");
+//! let out: Markup = html! { (DOCTYPE) (PreEscaped("<!-- ok -->")) kit-badge label="New"; };
+//! assert_eq!(out.into_string(), "<!DOCTYPE html><!-- ok --><span>New</span>");
 //! ```
 
-pub use ::maud::Render;
+pub use ::maud::{DOCTYPE, PreEscaped, Render};
 
 #[cfg(feature = "htmx")]
 pub use crate::{HxSwap, htmx::HxTriggers, hx_swap};
-pub use crate::{Markup, Props, component, components::Attrs, html};
+pub use crate::{
+    Markup, Props, component,
+    components::{Attrs, render_fn},
+    html,
+};
