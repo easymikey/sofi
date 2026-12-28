@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn resolve_tarball_url_reuses_packument_without_network() {
-        let package = tiny("registry=http://127.0.0.1:1/");
+        let package = tiny("registry = \"http://127.0.0.1:1/\"");
         let expected = TarballUrl::try_from("https://packages.example/tiny-1.0.0.tgz").unwrap();
         let packument_json = serde_json::json!({
             "versions": {

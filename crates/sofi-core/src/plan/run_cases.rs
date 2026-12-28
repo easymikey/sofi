@@ -29,14 +29,13 @@ use crate::{
     exchange::{CacheKeys, PackumentMap, Request, Requests, Responses},
     fetch::{self, FetchOutcome, FetchStatus, Package, PackageKind, Packages, RegistryError},
     file::{Dir, Dirs, File, Paths},
-    npmrc::{Registries, Registry, Tokens},
     plan::{
         Plan, Project, Resolvable,
         answer::{Read, Resolved},
     },
+    registries::{Registries, Registry, Tokens},
     report::{ExitStatus, FileChanges, Format, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Requirements},
-    secret::Text,
 };
 
 struct ReplayTrace {
@@ -64,13 +63,7 @@ fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<St
 /// The answers of a project whose `path` is `text`.
 fn file(path: &str, text: &str) -> Responses {
     let found = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
-    Responses { read: sofi_toml_only([(path.into(), Ok(found))]), ..app_npmrc() }
-}
-
-/// The answers of a project whose `app/.npmrc` is empty.
-fn app_npmrc() -> Responses {
-    let npmrc = [("app".into(), Ok(Text::new(String::new())))].into_iter().collect();
-    Responses { npmrc, ..Responses::default() }
+    Responses { read: sofi_toml_only([(path.into(), Ok(found))]), ..Responses::default() }
 }
 
 struct InputFile;
@@ -233,7 +226,7 @@ fn a_file_that_is_not_there_reads_as_empty() {
 fn a_config_that_is_not_there_is_empty_after_or_default_and_a_failure_without() {
     let missing = File::Missing { path: "app/sofi.toml".into() };
     let read = sofi_toml_only([("app/sofi.toml".into(), Ok(missing))]);
-    let responses = Responses { read, ..app_npmrc() };
+    let responses = Responses { read, ..Responses::default() };
     assert_eq!(report_output(CountOptionalRoots, &responses), Some((vec!["0".to_owned()], 1)));
     let failure = round_error(run(CountRequiredRoots, &responses, Verbosity::Normal));
     assert_eq!(
@@ -716,10 +709,6 @@ fn fulfil_from_pool(
             let entry = pool.read.get(&path).cloned().map(|val| (path, val)).into_iter();
             Responses { read: acc.read.into_iter().chain(entry).collect(), ..acc }
         }
-        Request::Npmrc(dir) => {
-            let entry = pool.npmrc.get(&dir).cloned().map(|val| (dir, val)).into_iter();
-            Responses { npmrc: acc.npmrc.into_iter().chain(entry).collect(), ..acc }
-        }
         Request::Packument { name, registry } => {
             let key = (name, registry);
             let entry = pool.packument.get(&key).cloned().map(|val| (key, val)).into_iter();
@@ -837,7 +826,6 @@ fn audit_pool() -> TestResult<Responses> {
         "sofi.toml".into(),
         Ok(File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None }),
     )]);
-    pool.npmrc = [("".into(), Ok(Text::new(String::new())))].into_iter().collect();
     let v1 = Version::parse("1.0.0")?;
     pool.advisories = packages
         .into_iter()
@@ -892,10 +880,6 @@ impl Paths for MultiBatch {
 
     fn config(&self) -> Option<&Path> {
         Some(Path::new("app/sofi.toml"))
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(PathBuf::from("app"))
     }
 }
 
@@ -994,7 +978,7 @@ impl Command for BatchStep {
 }
 
 #[rstest]
-#[case::read(BatchKind::Read, 5, 5)]
+#[case::read(BatchKind::Read, 4, 4)]
 #[case::list(BatchKind::List, 2, 2)]
 #[case::cached(BatchKind::Cached, 2, 0)]
 #[case::fetch(BatchKind::Fetch, 2, 0)]
@@ -1025,7 +1009,7 @@ fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
             Ok(File::Found { path: "extra-b.txt".into(), bytes: b"b".to_vec(), mode: None }),
         ),
     ]);
-    let responses = Responses { read, ..app_npmrc() };
+    let responses = Responses { read, ..Responses::default() };
     assert_eq!(
         report_output(BatchStep(BatchKind::Read), &responses),
         Some((vec!["true:3".to_owned()], 1))
@@ -1042,7 +1026,6 @@ fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
             Event::Reading("app/Cargo.toml".into()),
             Event::Reading("extra-a.txt".into()),
             Event::Reading("extra-b.txt".into()),
-            Event::Npmrc("app".into()),
         ]
     );
 }
@@ -1089,7 +1072,6 @@ fn update_tree_of_wave_batches_multiple_selected_packages() -> TestResult {
                 mode: None,
             }),
         )]),
-        npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
         ..Responses::default()
     };
     let cmd = Update {

@@ -89,16 +89,12 @@ impl MiniRegistry {
     }
 
     /// `sofi add` of `specs` with this registry as the default one, with
-    /// `token` as its token when there is one.
+    /// `token` as `SOFI_REGISTRY_TOKEN` when there is one.
     pub(crate) fn add(&self, specs: &[&str], token: Option<&str>) -> io::Result<AddRun> {
-        let npmrc = format!(
-            "registry={}\n{}",
-            self.url,
-            token
-                .map(|token| format!("//{}/:_authToken={token}\n", self.host()))
-                .unwrap_or_default()
-        );
-        add(&npmrc, "", &[], specs)
+        let config = format!("registry = {:?}\n", self.url);
+        let env = token.map(|token| ("SOFI_REGISTRY_TOKEN", token));
+        let vars: Vec<_> = env.into_iter().collect();
+        add(&config, &vars, specs)
     }
 }
 
@@ -116,18 +112,14 @@ impl Deref for AddRun {
     }
 }
 
-/// `sofi add` of each of `specs` in turn in a project whose `.npmrc` says
-/// `project` and a home whose `.npmrc` says `home`, with only `env` in its
-/// environment and the cache in the project.
-pub(crate) fn add(
-    project: &str,
-    home: &str,
-    env: &[(&str, &str)],
-    specs: &[&str],
-) -> io::Result<AddRun> {
+/// `sofi add` of each of `specs` in turn in a project whose `sofi.toml` says
+/// `config` (absent when empty), with only `env` in its environment and the
+/// cache in the project.
+pub(crate) fn add(config: &str, env: &[(&str, &str)], specs: &[&str]) -> io::Result<AddRun> {
     let (project_dir, home_dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
-    std::fs::write(project_dir.path().join(".npmrc"), project)?;
-    std::fs::write(home_dir.path().join(".npmrc"), home)?;
+    if !config.is_empty() {
+        std::fs::write(project_dir.path().join("sofi.toml"), config)?;
+    }
     let output = specs
         .iter()
         .try_fold(None, |_, spec| {

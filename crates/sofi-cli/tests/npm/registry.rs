@@ -120,37 +120,47 @@ strict-ssl = false
         let path = project.path();
         let default = MiniRegistry::start(None).unwrap();
         let scope = MiniRegistry::start(Some("scope-token")).unwrap();
-        let npmrc = format!(
-            "registry=http://127.0.0.1:1\n@acme:registry=http://127.0.0.1:1\n//{}/:_authToken=scope-token\n",
-            scope.host()
-        );
-        let (header, route) = if split_scope {
-            std::fs::write(path.join(".npmrc"), &npmrc).unwrap();
+        let (header, named_registry, env_vars) = if split_scope {
             (
-                "[package]\nname = \"demo\"\nversion = \"0.0.0\"\n[package.metadata.sofi]\n",
-                format!(", registry = {:?}", scope.url),
+                "[package]\nname = \"demo\"\nversion = \"0.0.0\"\n[package.metadata.sofi]\n"
+                    .to_owned(),
+                format!("[{prefix}registries.acme]\nurl = {:?}\nscopes = [\"@acme\"]\n", scope.url),
+                vec![("SOFI_REGISTRIES_ACME_TOKEN", "scope-token")],
             )
         } else {
-            ("", String::new())
+            (String::new(), String::new(), Vec::new())
         };
         std::fs::write(
             path.join(filename),
             format!(
-                "{header}registry = {:?}\n[{prefix}dependencies]\n\"@acme/ui-kit\" = {{ version = \"~1.0.0\"{route}, output = \"kit.rs\" }}\n",
+                "{header}registry = {:?}\n{named_registry}[{prefix}dependencies]\n\"@acme/ui-kit\" = {{ version = \"~1.0.0\", output = \"kit.rs\" }}\n",
                 default.url,
             ),
         )
         .unwrap();
 
-        let update = sofi(path, &["update"]).unwrap();
+        let run_with_env = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_sofi"))
+                .current_dir(path)
+                .env_clear()
+                .env("HOME", path)
+                .envs(env_vars.iter().copied())
+                .args(args)
+                .arg("--cache")
+                .arg(path.join("cache"))
+                .output()
+                .unwrap()
+        };
+
+        let update = run_with_env(&["update"]);
         assert!(update.status.success(), "{}", stderr(&update));
         std::fs::remove_dir_all(path.join("cache")).unwrap();
-        let fetch = sofi(path, &["fetch"]).unwrap();
+        let fetch = run_with_env(&["fetch"]);
         assert!(fetch.status.success(), "{}", stderr(&fetch));
         for pinned in ["@acme/ui-kit 1.0.0", "@acme/icons 1.2.0", "lit 3.3.1"] {
             assert!(stdout(&fetch).contains(pinned), "{}", stdout(&fetch));
         }
-        assert_eq!(std::fs::read_to_string(path.join(".npmrc")).ok(), split_scope.then_some(npmrc));
+        assert!(!path.join(".npmrc").exists());
         assert!(default.authorizations().iter().all(Option::is_none));
         let scoped_requests = scope.authorizations();
         assert_eq!(scoped_requests.is_empty(), !split_scope);
@@ -167,11 +177,6 @@ strict-ssl = false
         std::fs::write(
             path.join("local/package.json"),
             r#"{"name":"local","version":"1.0.0","dependencies":{"@acme/ui-kit":"~1.0.0"}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            path.join(".npmrc"),
-            format!("//{}/:_authToken=scope-token\n", private.host()),
         )
         .unwrap();
         std::fs::write(
@@ -193,7 +198,15 @@ local = {{ path = "local" }}
         )
         .unwrap();
 
-        let update = sofi(path, &["update"]).unwrap();
+        let update = Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .current_dir(path)
+            .env_clear()
+            .env("HOME", path)
+            .env("SOFI_REGISTRIES_CORPORATE_TOKEN", "scope-token")
+            .args(["update", "--cache"])
+            .arg(path.join("cache"))
+            .output()
+            .unwrap();
         assert!(update.status.success(), "{}", stderr(&update));
         assert_eq!(added_pins(&update), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
         assert!(default.authorizations().contains(&None));
@@ -285,26 +298,30 @@ local = {{ path = "local" }}
     }
 
     #[rstest]
-    #[case::unknown_package("registry={url}\n", "nope@^1", "package nope was not found on {host}")]
+    #[case::unknown_package(
+        "registry = \"{url}\"\n",
+        "nope@^1",
+        "package nope was not found on {host}"
+    )]
     #[case::plain_http_registry(
-        "registry=http://npm.acme.dev\n",
+        "registry = \"http://npm.acme.dev\"\n",
         "lit",
         "help: use https, or http only for localhost, 127.0.0.1 or [::1]"
     )]
     #[case::unknown_scoped_package(
-        "registry={url}\n",
+        "registry = \"{url}\"\n",
         "@nope/pkg",
-        "help: if @nope is private, add the line @nope:registry=<URL> to .npmrc"
+        "help: if @nope is private, run `sofi registry set @nope <URL>` or configure [registries] in sofi.toml / Cargo.toml"
     )]
     fn a_registry_that_cannot_serve_says_what_to_do(
-        #[case] npmrc: &str,
+        #[case] config: &str,
         #[case] spec: &str,
         #[case] expected: &str,
     ) {
         let registry = MiniRegistry::start(None).unwrap();
-        let npmrc = npmrc.replace("{url}", &registry.url);
+        let config = config.replace("{url}", &registry.url);
 
-        let output = add(&npmrc, "", &[], &[spec]).unwrap();
+        let output = add(&config, &[], &[spec]).unwrap();
 
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr(&output).contains(&expected.replace("{host}", registry.host())));
@@ -315,14 +332,13 @@ local = {{ path = "local" }}
         let public = MiniRegistry::start(None).unwrap();
         let token = "s3cret${LITERAL}";
         let private = MiniRegistry::start(Some(token)).unwrap();
-        let npmrc = format!(
-            "registry={}\n@acme:registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n",
-            public.url,
-            private.url,
-            private.host()
+        let config = format!(
+            "registry = {:?}\n[registries.acme]\nurl = {:?}\nscopes = [\"@acme\"]\n",
+            public.url, private.url,
         );
 
-        let output = add(&npmrc, "", &[("ACME_TOKEN", token)], &["@acme/ui-kit@^1"]).unwrap();
+        let output =
+            add(&config, &[("SOFI_REGISTRIES_ACME_TOKEN", token)], &["@acme/ui-kit@^1"]).unwrap();
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
@@ -332,63 +348,22 @@ local = {{ path = "local" }}
         assert!(!asked_public.is_empty() && asked_public.iter().all(Option::is_none));
     }
 
-    #[rstest]
-    #[case::value("registry=${TOKEN}", "not a registry URL")]
-    #[case::key("@${TOKEN}:registry=invalid", "not a registry URL")]
-    #[case::unclosed("//h/:_authToken=${TOKEN", "unclosed variable")]
-    #[case::nul("//h/:_authToken=${A\0B}", "is not set")]
-    fn malformed_npmrc_reports_no_secret(#[case] text: &str, #[case] message: &str) {
-        let output = add(text, "", &[("TOKEN", "s3cret")], &["lit"]).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains(message), "{}", stderr(&output));
-        assert!(!stderr(&output).contains("s3cret"));
-    }
-
     #[test]
-    fn a_scope_without_a_token_line_says_which_line_to_add() {
+    fn a_scope_without_a_token_says_which_env_vars_to_set() {
         let private = MiniRegistry::start(Some("s3cret")).unwrap();
-        let npmrc = format!("@acme:registry={}\n", private.url);
+        let config = format!("[registries.acme]\nurl = {:?}\nscopes = [\"@acme\"]\n", private.url);
 
-        let output = add(&npmrc, "", &[], &["@acme/ui-kit"]).unwrap();
+        let output = add(&config, &[], &["@acme/ui-kit"]).unwrap();
 
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
             format!(
-                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × {host} returned HTTP 401 for @acme/ui-kit\n        help: no token was sent; for private packages add //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n              Run `sofi explain SOFI0315` for details.\n\n",
+                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × {host} returned HTTP 401 for @acme/ui-kit\n        help: no token was sent; set SOFI_REGISTRY_TOKEN / SOFI_REGISTRY_AUTH (default) or SOFI_REGISTRIES_<NAME>_TOKEN / SOFI_REGISTRIES_<NAME>_AUTH\n              Run `sofi explain SOFI0315` for details.\n\n",
                 url = private.url,
                 host = private.host()
             )
         );
-    }
-
-    #[test]
-    fn a_token_variable_that_is_not_set_is_named() {
-        let public = MiniRegistry::start(None).unwrap();
-        let npmrc =
-            format!("registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n", public.url, public.host());
-
-        let output = add(&npmrc, "", &[], &["lit"]).unwrap();
-
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("ACME_TOKEN"));
-        assert!(
-            stderr(&output)
-                .contains("  help: set ACME_TOKEN, or remove the .npmrc line that uses it")
-        );
-        assert_eq!(public.authorizations(), Vec::<Option<String>>::new());
-    }
-
-    #[test]
-    fn the_project_npmrc_wins_over_home_and_home_fills_in_what_it_lacks() {
-        let private = MiniRegistry::start(Some("s3cret")).unwrap();
-        let project = format!("registry={}\n", private.url);
-        let home =
-            format!("registry=http://127.0.0.1:1\n//{}/:_authToken=s3cret\n", private.host());
-
-        let output = add(&project, &home, &[], &["lit"]).unwrap();
-
-        assert_eq!(added_pins(&output), ["lit@3.3.1"]);
     }
 
     #[test]

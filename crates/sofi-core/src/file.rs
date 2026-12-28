@@ -264,14 +264,6 @@ pub trait Paths {
         Vec::new()
     }
 
-    /// The directory whose `.npmrc` is read with the files, as the config
-    /// file it sits beside is: its registries come with the answer
-    /// ([`Read::into_parts_with_registries`](crate::plan::answer::Read::into_parts_with_registries)).
-    /// None for a read that wants no registries.
-    fn npmrc(&self) -> Option<PathBuf> {
-        None
-    }
-
     /// The config file, disjoint from [`Paths::paths`]: the read also asks for
     /// any `Cargo.toml` beside it, and answers with the selected file
     /// ([`config::select_config_file`](crate::config::select_config_file)) in

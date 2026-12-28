@@ -20,10 +20,10 @@ fn sofi(dir: &Path, command: &str, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-/// A project whose `.npmrc` says `npmrc`.
-fn project(npmrc: &str) -> TestResult<tempfile::TempDir> {
+/// A project whose `sofi.toml` points to `registry`.
+fn project(registry: &str) -> TestResult<tempfile::TempDir> {
     let tmp = tempfile::tempdir()?;
-    std::fs::write(tmp.path().join(".npmrc"), npmrc)?;
+    std::fs::write(tmp.path().join("sofi.toml"), format!("registry = {registry:?}\n"))?;
     Ok(tmp)
 }
 
@@ -42,8 +42,7 @@ mod tests {
     #[test]
     fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() {
         let registry = MiniRegistry::start(None).unwrap();
-        let npmrc = format!("registry={}\n", registry.url);
-        let (by_add, by_init) = (project(&npmrc).unwrap(), project(&npmrc).unwrap());
+        let (by_add, by_init) = (project(&registry.url).unwrap(), project(&registry.url).unwrap());
         let flags = [KIT, "--backend", "maud", "--output", "src/kit.rs"];
 
         let added = sofi(by_add.path(), "add", &flags).unwrap();
@@ -103,15 +102,18 @@ mod tests {
     #[test]
     fn init_in_a_project_whose_cargo_toml_holds_the_config_edits_it_and_makes_no_sofi_toml() {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
-        let text = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\n";
-        std::fs::write(project.path().join("Cargo.toml"), text).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let text = format!(
+            "[package]\nname = \"app\"\n\n[package.metadata.sofi]\nregistry = {:?}\n\n[package.metadata.sofi.dependencies]\n",
+            registry.url
+        );
+        std::fs::write(project.path().join("Cargo.toml"), &text).unwrap();
 
         let initialised = sofi(project.path(), "init", &[KIT]).unwrap();
 
         assert!(initialised.status.success(), "{}", stderr(&initialised));
         let edited = std::fs::read_to_string(project.path().join("Cargo.toml")).unwrap();
-        assert!(edited.starts_with(text), "{edited}");
+        assert!(edited.starts_with(&text), "{edited}");
         assert!(stdout(&initialised).contains("import_map()"));
         assert!(edited.contains("\"@acme/ui-kit\" = { version = \"^1.1.0\""), "{edited}");
         assert!(!project.path().join("sofi.toml").exists());
@@ -135,9 +137,16 @@ mod tests {
         #[case] features: &[&str],
     ) {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let project = tempfile::tempdir().unwrap();
         let path = project.path().join("Cargo.toml");
-        std::fs::write(&path, "[package]\nname='app'\n[package.metadata.sofi.dependencies]\n[build-dependencies.sofi]\npath='../sofi' # keep\nfeatures=['maud']\n").unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "[package]\nname='app'\n[package.metadata.sofi]\nregistry={:?}\n[package.metadata.sofi.dependencies]\n[build-dependencies.sofi]\npath='../sofi' # keep\nfeatures=['maud']\n",
+                registry.url
+            ),
+        )
+        .unwrap();
         let args = [&[KIT, "--build-rs"][..], flags].concat();
         let output = sofi(project.path(), "init", &args).unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
@@ -176,8 +185,12 @@ mod tests {
     #[test]
     fn init_adds_a_library_folder_and_writes_the_build_script() {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
-        std::fs::write(project.path().join("sofi.toml"), "# mine\n[dependencies]\n").unwrap();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join("sofi.toml"),
+            format!("# mine\nregistry = {:?}\n[dependencies]\n", registry.url),
+        )
+        .unwrap();
         let cargo = project.path().join("Cargo.toml");
         std::fs::write(&cargo, "[package]\nname='app' # preserve me\n").unwrap();
         let library = ui_kit().display().to_string();
@@ -220,7 +233,7 @@ mod tests {
     #[test]
     fn init_for_a_build_script_writes_an_entry_without_output_that_gen_skips() {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let project = project(&registry.url).unwrap();
         let library = ui_kit().display().to_string();
 
         let initialised = sofi(project.path(), "init", &[&library, "--build-rs"]).unwrap();
@@ -241,10 +254,13 @@ mod tests {
     #[test]
     fn init_reuses_the_configured_backend_and_existing_build_feature() {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let project = tempfile::tempdir().unwrap();
         let dir = project.path();
-        std::fs::write(dir.join("sofi.toml"), "[build]\nbackend='dioxus'\n[dependencies]\n")
-            .unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            format!("registry = {:?}\n[build]\nbackend='dioxus'\n[dependencies]\n", registry.url),
+        )
+        .unwrap();
         let cargo = dir.join("Cargo.toml");
         std::fs::write(&cargo, "[build-dependencies]\nsofi = { version = '0.5', default-features = false, features = ['build'] }\n").unwrap();
         let library = ui_kit().display().to_string();
@@ -267,7 +283,7 @@ mod tests {
         #[case] features: &str,
     ) {
         let registry = MiniRegistry::start(None).unwrap();
-        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let project = project(&registry.url).unwrap();
         std::fs::write(project.path().join("build.rs"), "fn main() {}\n").unwrap();
         let library = ui_kit().display().to_string();
 

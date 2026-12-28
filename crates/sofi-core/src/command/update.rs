@@ -326,9 +326,8 @@ mod tests {
         exchange::{Request, Requests, Responses},
         fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
         file::File,
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{FileOp, Format, Report, Warning},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
@@ -423,7 +422,6 @@ mod tests {
                     mode: None,
                 }),
             )]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry()), Ok(LIT.into()))].into_iter().collect(),
             fetch,
             ..Responses::default()
@@ -462,7 +460,6 @@ mod tests {
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))
@@ -498,7 +495,6 @@ mod tests {
         let missing = File::Missing { path: "sofi.toml".into() };
         let answers = Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(missing))]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             ..Responses::default()
         };
         let round = run(default_update, &answers, Verbosity::Normal);

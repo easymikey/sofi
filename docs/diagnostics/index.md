@@ -58,11 +58,6 @@ For process exit codes and JSON records, see [Exit codes and JSON output](../ref
 | [SOFI0257](SOFI0257.md) | Unencrypted remote package URL |
 | [SOFI0258](SOFI0258.md) | Registry URL contains a query or fragment |
 | [SOFI0259](SOFI0259.md) | Credentials in package URL |
-| [SOFI0300](SOFI0300.md) | Missing .npmrc variable |
-| [SOFI0301](SOFI0301.md) | Unclosed .npmrc variable |
-| [SOFI0302](SOFI0302.md) | Invalid expanded registry URL |
-| [SOFI0303](SOFI0303.md) | Invalid .npmrc registry URL |
-| [SOFI0304](SOFI0304.md) | Multiple .npmrc problems |
 | [SOFI0310](SOFI0310.md) | Registry unreachable |
 | [SOFI0311](SOFI0311.md) | Unknown registry certificate issuer |
 | [SOFI0312](SOFI0312.md) | Registry certificate rejected |

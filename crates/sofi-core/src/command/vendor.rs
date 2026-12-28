@@ -1244,9 +1244,8 @@ mod tests {
         event::Verbosity,
         exchange::{InCache, Request, Requests, Responses},
         file::{self, CopyPair, CopyStatus, Dir, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{FileOp, Report},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
@@ -1707,7 +1706,6 @@ mod tests {
             ]
             .into_iter()
             .collect(),
-            npmrc: [("ui".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((kit_name, registry), Ok(packument.as_str().into()))]
                 .into_iter()
                 .collect(),
@@ -1750,7 +1748,6 @@ mod tests {
                 | Request::Read(_)
                 | Request::CopyCheck(_)
                 | Request::List(_)
-                | Request::Npmrc(_)
                 | Request::Packument { .. }
                 | Request::Advisories { .. }
                 | Request::Fetch { .. }

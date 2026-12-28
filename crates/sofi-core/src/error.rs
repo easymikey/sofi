@@ -2,7 +2,7 @@
 
 use crate::diagnostics::Diagnostic;
 
-use crate::{advisory, command, config, elements, fetch, file, npmrc, registry, resolve};
+use crate::{advisory, command, config, elements, fetch, file, registry, resolve};
 
 /// Why a run failed: what could not be done, over the module's own error.
 /// One variant per shared module.
@@ -25,9 +25,6 @@ pub enum Error {
         /// Everything wrong with the text.
         problems: Vec<config::Problem>,
     },
-    /// An `.npmrc`.
-    #[error("cannot registry the packages")]
-    Npmrc(#[from] npmrc::Error),
     /// The search for versions.
     #[error("cannot resolve the dependencies")]
     Resolve(#[from] resolve::Error),
@@ -57,7 +54,6 @@ impl Diagnostic for Error {
         match self {
             Self::File(inner) => Details::default().caused_by(inner),
             Self::Config { problems } => Details::coded("SOFI0221").with_related(problems),
-            Self::Npmrc(inner) => Details::default().caused_by(inner),
             Self::Resolve(inner) => Details::default().caused_by(inner),
             Self::Registry(inner) => Details::default().caused_by(inner),
             Self::Packument(inner) => Details::default().caused_by(inner),
@@ -102,7 +98,6 @@ impl Error {
             ) => error.separately(),
             other @ (Self::File(_)
             | Self::Config { .. }
-            | Self::Npmrc(_)
             | Self::Resolve(_)
             | Self::Registry(_)
             | Self::Packument(_)

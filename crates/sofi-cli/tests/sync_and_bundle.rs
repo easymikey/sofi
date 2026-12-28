@@ -742,18 +742,19 @@ fn main() {
         enable_lit_dep(&kit).unwrap();
         let lit_integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap();
 
-        std::fs::write(dir.join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
         std::fs::write(
             dir.join("sofi.toml"),
             format!(
-                "[vendor]\n\
+                "registry = {:?}\n\n\
+                 [vendor]\n\
                  dir = \"public/vendor\"\n\
                  \n\
                  [dependencies]\n\
                  \"@acme/kit\" = {{ path = \"kit\", output = \"src/ui.rs\" }}\n\
                  \n\
                  [pins]\n\
-                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n"
+                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n",
+                registry.url
             ),
         )
         .unwrap();

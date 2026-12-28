@@ -81,7 +81,7 @@ fn plan_sync(flags: Sync, project: Project<'_>) -> Plan<'_, Report> {
     }
     let fetch_args =
         Fetch { manifest: None, config: flags.config.clone(), cache: flags.cache.clone() };
-    let fetched = fetch::config_packages(project, fetch_args).read().map(FetchList::from).fetch();
+    let fetched = fetch::config_packages(project, fetch_args).map(FetchList::from).fetch();
     finish_sync_plan(generation_jobs_at(fetched.map(|_| jobs)), flags)
 }
 
@@ -197,7 +197,6 @@ mod tests {
         event::Verbosity,
         exchange::{InCache, Request, Requests, Responses},
         file::File,
-        secret::Text,
     };
 
     const DIGEST: &str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
@@ -219,7 +218,6 @@ dir = "vendor"
                 path.clone(),
                 Ok(File::Found { path, bytes: toml.into_bytes(), mode: None }),
             )]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             ..Responses::default()
         }
     }

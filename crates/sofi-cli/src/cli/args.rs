@@ -91,7 +91,7 @@ pub struct Add {
         help = "A `.rs` file, or a directory [default: the entry's, else src/<package name>.rs]"
     )]
     pub output: Option<PathBuf>,
-    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file, never a token
     #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// The config file to write; created when missing
@@ -293,7 +293,7 @@ pub struct Init {
         help = "A `.rs` file, or a directory [default: src/<package name>.rs]"
     )]
     pub output: Option<PathBuf>,
-    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file
     #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code.

@@ -53,18 +53,16 @@ fn pins_text(pins: &[(String, String, String)]) -> String {
 }
 
 /// A project whose `sofi.toml` depends on the kit `^1.1.0` and holds `pins`,
-/// and whose `.npmrc` routes every package to `registry`.
+/// routing every package to `registry` when given.
 fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::TempDir> {
     let tmp = tempfile::tempdir()?;
+    let reg = registry.map(|r| format!("registry = {:?}\n", r.url)).unwrap_or_default();
     std::fs::write(
         tmp.path().join("sofi.toml"),
         format!(
-            "[dependencies]\n{KIT:?} = {{ version = \"^1.1.0\", backend = \"maud\", output = \"src/ui.rs\" }}\n\n[pins]\n{pins}"
+            "{reg}[dependencies]\n{KIT:?} = {{ version = \"^1.1.0\", backend = \"maud\", output = \"src/ui.rs\" }}\n\n[pins]\n{pins}"
         ),
     )?;
-    registry.iter().try_for_each(|registry| {
-        std::fs::write(tmp.path().join(".npmrc"), format!("registry={}\n", registry.url))
-    })?;
     Ok(tmp)
 }
 
@@ -168,7 +166,12 @@ mod tests {
         let pins = pins_text(&pins_of(&registry).unwrap());
         let project = project(Some(&registry), &pins).unwrap();
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
-        std::fs::write(project.path().join(".npmrc"), "registry=http://127.0.0.1:1\n").unwrap();
+        let cfg = std::fs::read_to_string(project.path().join("sofi.toml")).unwrap();
+        std::fs::write(
+            project.path().join("sofi.toml"),
+            cfg.replace(&registry.url, "http://127.0.0.1:1"),
+        )
+        .unwrap();
 
         let generated = sofi(project.path(), "gen", &[]).unwrap();
         let again = sofi(project.path(), "fetch", &[]).unwrap();

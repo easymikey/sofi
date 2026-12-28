@@ -169,7 +169,7 @@ impl Removal {
 
 fn remaining_to_resolve(
     doc: &ConfigDocument,
-    registries: crate::npmrc::Registries,
+    registries: crate::registries::Registries,
     lockfile: Option<&Lockfile>,
 ) -> Result<RemainingDependencies, error::Error> {
     let (dir, mut file) = match read_validated(doc.path(), &doc.text()) {
@@ -353,9 +353,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{FileOp, Format, Report},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]
@@ -395,16 +394,14 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         (path.into(), Ok(file))
     }
 
-    /// The answers of a project whose config file is `config`, with an empty
-    /// `.npmrc`, a library folder `ui` that asks for `lit` and, when given, what
-    /// the registry says of `lit`.
+    /// The answers of a project whose config file is `config`, a library folder
+    /// `ui` that asks for `lit` and, when given, what the registry says of `lit`.
     fn responses(config: &str, lit: Option<&str>) -> TestResult<Responses> {
         let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let packument = lit.map(|text| ((name, registry), Ok(text.into()))).into_iter().collect();
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         })
@@ -441,9 +438,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
-                3
+                2
             ))
         );
     }

@@ -26,8 +26,10 @@ const TIDY: &str = "[dependencies]
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.
 fn project(registry: &MiniRegistry, config: &str) -> TestResult<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url))?;
-    std::fs::write(dir.path().join("sofi.toml"), config)?;
+    std::fs::write(
+        dir.path().join("sofi.toml"),
+        format!("registry = {:?}\n{config}", registry.url),
+    )?;
     Ok(dir)
 }
 
@@ -69,15 +71,23 @@ mod tests {
 
         assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
         assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), expected);
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), file);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(),
+            format!("registry = {:?}\n{file}", registry.url)
+        );
     }
 
     #[test]
     fn a_config_in_a_cargo_toml_is_pruned_in_place() {
         let registry = MiniRegistry::start(None).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
-        let (head, tail) = ("[package]\nname = \"app\"\n\n", "\n[profile.release]\nlto = true\n");
+        let (head, tail) = (
+            format!(
+                "[package]\nname = \"app\"\n\n[package.metadata.sofi]\nregistry = {:?}\n\n",
+                registry.url
+            ),
+            "\n[profile.release]\nlto = true\n",
+        );
         let cargo = |config: &str| format!("{head}{config}{tail}");
         std::fs::write(
             dir.path().join("Cargo.toml"),
@@ -109,6 +119,9 @@ mod tests {
 
         assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
         assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), expected);
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), TIDY);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(),
+            format!("registry = {:?}\n{TIDY}", registry.url)
+        );
     }
 }

@@ -12,7 +12,7 @@ use sofi_types::{
 use crate::{
     diagnostics,
     file::Cause,
-    npmrc::{Registries, Registry},
+    registries::{Registries, Registry},
     registry::LegacyShasum,
 };
 
@@ -70,7 +70,7 @@ pub enum RegistryError {
         registry: RegistryUrl,
     },
     /// The registry has no package of that name, which is scoped and has no
-    /// `.npmrc` line routing its scope: a private registry may serve it.
+    /// configured route for its scope: a private registry may serve it.
     #[error("package {name} was not found on {}", registry.authority())]
     NotFoundUnrouted {
         /// The package asked for.
@@ -131,7 +131,7 @@ impl diagnostics::Diagnostic for RegistryError {
             Self::Certificate { reason, .. } => reason.details(),
             Self::NotFound { .. } => Details::coded("SOFI0313"),
             Self::NotFoundUnrouted { name, .. } => Details::coded("SOFI0314").with_help(format!(
-                "if {0} is private, add the line {0}:registry=<URL> to .npmrc",
+                "if {0} is private, run `sofi registry set {0} <URL>` or configure [registries] in sofi.toml / Cargo.toml",
                 name.scope().unwrap_or_default()
             )),
             Self::Unauthorized { help, .. } => Details::coded("SOFI0315").with_help(help.as_ref()),
@@ -403,6 +403,6 @@ mod tests {
             registry: RegistryUrl::npmjs(),
         });
         assert_eq!(error.code().unwrap(), "SOFI0314");
-        assert!(error.help().unwrap().to_string().contains("@acme:registry="));
+        assert!(error.help().unwrap().to_string().contains("sofi registry set @acme"));
     }
 }

@@ -167,7 +167,10 @@ pub fn build() -> miette::Result<()> {
         http: &http,
         output: Presentation::Text(ColorChoice::Never),
     };
-    let mut responses = Responses::default();
+    let mut responses = Responses {
+        registry_credentials: filesystem::read_registry_credentials(),
+        ..Responses::default()
+    };
     let mut round = execute(command.clone(), &responses, Verbosity::Normal);
     while let Round::Requests { requests, .. } = round {
         responses = match sole_codegen_request(&requests) {
@@ -197,7 +200,10 @@ pub(crate) fn fetch_for_build(workspace: &Path, output: Presentation) -> Result<
         cache: cache.as_ref(),
         http: &http,
     };
-    let mut responses = Responses::default();
+    let mut responses = Responses {
+        registry_credentials: filesystem::read_registry_credentials(),
+        ..Responses::default()
+    };
     let result = loop {
         let requests = match execute(command.clone(), &responses, Verbosity::Quiet) {
             Round::Requests { requests, .. } => requests,
@@ -223,7 +229,6 @@ fn sole_codegen_request(requests: &Requests) -> Option<&CodegenRequest> {
         | Request::Read(_)
         | Request::CopyCheck(_)
         | Request::List(_)
-        | Request::Npmrc(_)
         | Request::Packument { .. }
         | Request::Advisories { .. }
         | Request::Fetch { .. }
@@ -436,7 +441,10 @@ fn drive(
 ) -> Result<ExitStatus, registry::MetadataError> {
     let http = HttpPool::new();
     let env = ShellEnv { cache, http: &http, output };
-    let mut responses = Responses::default();
+    let mut responses = Responses {
+        registry_credentials: filesystem::read_registry_credentials(),
+        ..Responses::default()
+    };
     let mut printed = 0;
     let (result, format, events) = loop {
         let (requests, events) = match replay(&responses) {
@@ -560,10 +568,6 @@ fn fulfil_local_or_defer(
         Request::CopyCheck(pair) => {
             let status = filesystem::check_copy(&pair);
             responses.copy_check.entry(pair).insert_entry(status);
-        }
-        Request::Npmrc(dir) => {
-            let text = filesystem::read_merged_npmrc(&dir);
-            responses.npmrc.entry(dir).insert_entry(text);
         }
         Request::List(dir) => {
             let files = list_directory(&dir);

@@ -81,30 +81,24 @@ sofi gen
 sofi vendor static/vendor
 ```
 
-If a registry allows anonymous reads, you can configure it in TOML without an auth token or an `.npmrc` file.
+If a registry allows anonymous reads, you can configure it in TOML without an auth token.
 
-### Routes and credentials without `.npmrc`
+### Registry routes and credentials
 
 For each package, Sofi checks the following routes in order:
 
-1. The scope route declared in TOML, then the scope route from `.npmrc`.
-2. The default registry from TOML, then the default registry from `.npmrc`.
+1. The scope route declared in TOML (`[dependencies.<name>].registry` or `[registries.<name>].scopes`).
+2. The default `registry` declared in TOML.
 3. The public npm registry (`https://registry.npmjs.org/`).
 
-`sofi add --registry` writes the route to `.npmrc` when scope routes live there. If TOML already routes that scope, use its configured URL.
+`sofi add --registry` writes the scope route under `[registries]` in `sofi.toml` (or `[package.metadata.sofi.registries]` in `Cargo.toml`). If TOML already routes that scope to a different registry, use `sofi registry set` to update it.
 
-For registries that require authentication, pass credentials via environment variables without creating `.npmrc`:
+For registries that require authentication, pass credentials via environment variables:
 
 - **Default `registry`:** set `SOFI_REGISTRY_TOKEN` (`Authorization: Bearer <token>`) or `SOFI_REGISTRY_AUTH` (`Authorization: Basic ...`, accepting either `user:password` or Base64).
 - **Named `[registries.<name>]`:** set `SOFI_REGISTRIES_<NAME>_TOKEN` or `SOFI_REGISTRIES_<NAME>_AUTH`, where `<NAME>` uppercases ASCII letters and replaces non-alphanumeric characters (such as `-`) with `_` (for example, `acme-npm` -> `SOFI_REGISTRIES_ACME_NPM_TOKEN`).
 
 Sofi binds each credential strictly to the target registry's host, port, and path prefix and never sends `Authorization` headers to other hosts or across redirects.
-
-Existing `.npmrc` files next to your configuration remain supported as a fallback (`:_authToken`, `:_auth`, and `:username` + `:_password`, with `${VAR}` substitution):
-
-```ini
-//ui.example.com/npm/:_authToken=${NPM_TOKEN}
-```
 
 ### Corporate TLS certificates
 
@@ -113,8 +107,6 @@ Sofi verifies npm registries against the operating system's certificate trust se
 When a registry requires an exception, pass `--no-strict-ssl` to `sofi registry set` or `sofi registry add`. The exception applies to every scope and the default using that URL. A nested registry with its own URL keeps its certificate policy. Sofi declines redirects for unverified requests and verifies tarballs hosted outside the originating registry.
 
 `sofi registry set` preserves the destination's TLS policy when the flag is omitted. To restore verification, remove `strict-ssl = false` from all entries for that URL.
-
-For npm itself, `strict-ssl=false` in `.npmrc` disables certificate verification. Sofi ignores this setting.
 
 ## Bundles, autoloaders, and plain scripts
 

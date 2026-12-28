@@ -147,7 +147,7 @@ fn event_count(flag: &str) -> usize {
 
 #[test]
 fn the_quiet_run_tells_less_than_the_verbose_one() {
-    assert_eq!((event_count("-q"), event_count("-v")), (0, 3));
+    assert_eq!((event_count("-q"), event_count("-v")), (0, 2));
 }
 
 #[test]

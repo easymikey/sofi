@@ -56,10 +56,12 @@ mod tests {
         let registry = MiniRegistry::start(None).unwrap();
         let project = tempfile::tempdir().unwrap();
         let dir = project.path();
-        std::fs::write(dir.join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
         std::fs::write(
             dir.join("sofi.toml"),
-            "[dependencies]\nz-ui = { path = 'first' }\nlit = '^3'\na-ui = { path = 'second' }\n",
+            format!(
+                "registry = {:?}\n[dependencies]\nz-ui = {{ path = 'first' }}\nlit = '^3'\na-ui = {{ path = 'second' }}\n",
+                registry.url
+            ),
         )
         .unwrap();
         path_library(&dir.join("first"), "lit", "^3").unwrap();

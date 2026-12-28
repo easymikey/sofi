@@ -23,7 +23,7 @@ use crate::{
         LibraryGeneration, LibraryOptions, Problem, Source, VendorConfig, checked_registry,
     },
     file::{self, File},
-    npmrc::{Routes, TlsVerification},
+    registries::{Routes, TlsVerification},
 };
 
 /// The config in the file `path` with `text` read as a `T`; none when a

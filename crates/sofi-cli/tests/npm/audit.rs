@@ -27,8 +27,10 @@ const ICONS: &str = "[dependencies]
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.
 fn project(registry: &MiniRegistry, config: &str) -> TestResult<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url))?;
-    std::fs::write(dir.path().join("sofi.toml"), config)?;
+    std::fs::write(
+        dir.path().join("sofi.toml"),
+        format!("registry = {:?}\n{config}", registry.url),
+    )?;
     Ok(dir)
 }
 
@@ -85,7 +87,10 @@ mod tests {
             "{:?}",
             std::str::from_utf8(&text.stderr)
         );
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), config);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(),
+            format!("registry = {:?}\n{config}", registry.url)
+        );
     }
 
     #[test]

@@ -441,7 +441,7 @@ mod tests {
             _ => ("404 Not Found", Vec::new()),
         })
         .unwrap();
-        let package = fetch::Package { integrity, ..tiny(&format!("registry={registry}")) };
+        let package = fetch::Package { integrity, ..tiny(&format!("registry = \"{registry}\"")) };
         let result =
             registry::fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
         assert!(

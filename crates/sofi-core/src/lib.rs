@@ -28,10 +28,10 @@ pub mod exchange;
 pub mod fetch;
 #[cfg(feature = "config")]
 pub mod file;
-#[cfg(feature = "config")]
-pub mod npmrc;
 #[cfg(feature = "cli")]
 pub mod plan;
+#[cfg(feature = "config")]
+pub mod registries;
 #[cfg(feature = "cli")]
 pub mod registry;
 #[cfg(feature = "cli")]
@@ -43,7 +43,7 @@ pub mod secret;
 #[cfg(feature = "cli")]
 mod stack;
 
-#[cfg(feature = "config")]
+#[cfg(feature = "cli")]
 use core::fmt;
 
 #[cfg(feature = "cli")]
@@ -63,12 +63,12 @@ pub use sofi_types::{
 #[cfg(all(test, feature = "config"))]
 type TestResult<T = ()> = Result<T, Box<dyn core::error::Error>>;
 
-#[cfg(feature = "config")]
+#[cfg(feature = "cli")]
 pub(crate) fn separated(items: &[impl fmt::Display], separator: &str) -> impl fmt::Display {
     fmt::from_fn(move |f| write_separated(f, items, separator))
 }
 
-#[cfg(feature = "config")]
+#[cfg(feature = "cli")]
 fn write_separated(
     f: &mut fmt::Formatter<'_>,
     items: &[impl fmt::Display],

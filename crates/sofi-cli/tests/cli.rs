@@ -383,19 +383,18 @@ mod tests {
     }
 
     #[test]
-    fn fetch_reads_the_npmrc_beside_the_config() {
+    fn fetch_reads_the_registry_in_the_config() {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("sofi.toml"),
             format!(
-                "[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
+                "registry = \"http://127.0.0.1:1/\"\n[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
                 crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap()
             ),
         )
         .unwrap();
-        std::fs::write(app.join(".npmrc"), "registry=http://127.0.0.1:1/\n").unwrap();
 
         let output = bin()
             .args(["fetch", "--config", "app/sofi.toml", "--cache"])
@@ -1545,10 +1544,7 @@ mod tests {
         assert_eq!(stdout(&output), "");
         let text = stderr(&output);
         assert!(text.contains("--registry <URL>") && text.contains("SOFI0259"));
-        assert!(
-            text.contains("Usage: sofi add") && text.contains("put a token in .npmrc"),
-            "{text}"
-        );
+        assert!(text.contains("Usage: sofi add") && text.contains("SOFI_REGISTRY_TOKEN"), "{text}");
         assert!(!text.contains("secret"));
     }
 

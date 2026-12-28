@@ -250,7 +250,7 @@ css = "55 KB"
 total = "120 KB"
 ```
 
-### Private npm registries without `.npmrc`
+### Private npm registries
 
 Route private scopes in `Cargo.toml` and pass credentials via environment variables (bound strictly to that registry's host, port, and path prefix):
 

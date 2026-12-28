@@ -11,9 +11,8 @@
 //! - [`Plan::or_default`], straight after `config` only, takes a missing
 //!   config file for an empty config; any other step fails on it.
 //!
-//! The `.npmrc` beside a config file is read with it: the registries and
-//! tokens it names are part of the [`Config`], or of what a read brings
-//! ([`Paths::npmrc`]).
+//! Config and environment registry credentials are loaded alongside the
+//! config file.
 //!
 //! | stage | effects allowed | next stage |
 //! |---|---|---|
@@ -62,12 +61,9 @@ use crate::{
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{
-        CacheKeys, CodegenRequest, Query, ReadFile, ReadNpmrc, Request, Requests, Responses,
-    },
+    exchange::{CacheKeys, CodegenRequest, Query, ReadFile, Request, Requests, Responses},
     fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
-    npmrc::{Registries, Registry},
     plan::{
         answer::{
             Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed,
@@ -75,6 +71,7 @@ use crate::{
         },
         stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted},
     },
+    registries::{Registries, Registry},
     registry,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
@@ -88,7 +85,7 @@ use crate::{
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{npmrc::Registries, plan::Resolvable, resolve::{PreferredVersions, Requirements}};
+/// # use sofi_core::{registries::Registries, plan::Resolvable, resolve::{PreferredVersions, Requirements}};
 /// struct Nothing(Registries);
 ///
 /// impl Resolvable for Nothing {
@@ -120,7 +117,7 @@ pub trait Resolvable {
     /// The preferences the search keeps where they still fit.
     fn preferred_versions(&self) -> PreferredVersions;
 
-    /// The registries and tokens that serve the packages: the `.npmrc` beside the config.
+    /// The registries and tokens that serve the packages.
     fn registries(&self) -> &Registries;
 
     /// The preferences the search keeps, when which ones depends on packuments (the
@@ -247,12 +244,6 @@ impl<'w> Shell<'w> {
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
         Ok(self.query(ReadFile(path.to_owned()))??)
     }
-
-    /// The registries and tokens of the `.npmrc` in `dir`.
-    fn registries(&mut self, dir: &Path) -> Result<Registries, Stop> {
-        let text = self.query(ReadNpmrc(dir.to_owned()))??;
-        Ok(Registries::read(&text)?)
-    }
 }
 
 /// Records each batch of visible events without rebuilding the preceding log.
@@ -359,8 +350,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(|_, _| Ok(value))
     }
 
-    /// Effect: the config file at `path`, or that it is missing, and the
-    /// `.npmrc` beside it. The next step fails on a missing file, unless it
+    /// Effect: the config file at `path`, or that it is missing. The next step fails on a missing file, unless it
     /// is [`Plan::or_default`].
     pub fn config(self, path: &Path) -> Plan<'w, Config, stage::Configured>
     where
@@ -634,11 +624,10 @@ fn read_lock_pins(lockfile: Option<File>) -> Result<Option<Pins>, Stop> {
     config::read_lockfile(&path, &text).map(Some).map_err(Stop::from)
 }
 
-/// Loads the selected config file, any external `sofi.lock`, and its adjacent `.npmrc`.
+/// Loads the selected config file and any external `sofi.lock`.
 fn load_config(shell: &mut Shell<'_>, config_path: &Path) -> Result<Config, Stop> {
-    let config_dir = config_path.parent().unwrap_or(Path::new(""));
-    let ((file, lockfile), registries) =
-        zip_answers(read_config_and_lock(shell, config_path), shell.registries(config_dir))?;
+    let (file, lockfile) = read_config_and_lock(shell, config_path)?;
+    let registries = Registries::from_env(shell.responses.registry_credentials.clone());
     let (selected_path, text) = match file.into_text() {
         Ok(found) => found,
         Err(file::Error::Missing { path }) => return Err(Stop::Unconfigured { path, registries }),
@@ -703,20 +692,19 @@ fn advisories_of(
         .collect())
 }
 
-/// The files `value` names, batching config, extra files, and `.npmrc` together.
+/// The files `value` names, batching config and extra files together.
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
     let config_and_lock = value.config().map(|path| read_config_and_lock(shell, path)).transpose();
     let files = shell
         .query_all(value.paths().into_iter().map(ReadFile))
         .and_then(|results| results.into_iter().collect::<Result<Vec<_>, _>>().map_err(Stop::from));
-    let registries = value.npmrc().map(|dir| shell.registries(&dir)).transpose();
-    let ((config_and_lock, files), registries) =
-        zip_answers(zip_answers(config_and_lock, files), registries)?;
+    let (config_and_lock, files) = zip_answers(config_and_lock, files)?;
     let config = config_and_lock.map(|(config, lockfile)| match lockfile {
         Some(lock) => SelectedConfig::WithLock { config, lock },
         None => SelectedConfig::Inline(config),
     });
-    Ok(Read { value, config, files, registries: registries.unwrap_or_default() })
+    let registries = Registries::from_env(shell.responses.registry_credentials.clone());
+    Ok(Read { value, config, files, registries })
 }
 
 /// The directories `value` names, listed in one round.

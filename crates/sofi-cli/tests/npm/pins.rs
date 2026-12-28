@@ -44,14 +44,15 @@ mod tests {
         let added = registry.add(&[ICONS, KIT], None).unwrap();
         let dir = added.project.path();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
-        std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
+        let broken = before.replace(&registry.url, "http://127.0.0.1:9/");
+        std::fs::write(dir.join("sofi.toml"), &broken).unwrap();
 
         let listed = pins(dir, args).unwrap();
 
         assert!(added.status.success(), "{}", stderr(&added));
         assert!(listed.status.success(), "{}", stderr(&listed));
         assert_eq!(stdout(&listed), expected);
-        assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), broken);
     }
 
     #[test]

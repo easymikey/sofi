@@ -119,7 +119,7 @@ pub enum WritePolicy {
         /// Previous generated text, or `None` when the name must still be free.
         original: Option<String>,
     },
-    /// A project-owned file (`sofi.toml`, `.npmrc`, `build.rs`) rechecked against its original read.
+    /// A project-owned file (`sofi.toml`, `Cargo.toml`, `build.rs`) rechecked against its original read.
     GuardedProject {
         /// Precondition checked against the original read before committing.
         expected: Expected,

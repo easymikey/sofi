@@ -81,7 +81,7 @@ Usage: sofi init [OPTIONS] <SPEC>
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `--output <PATH>`: A `.rs` file, or a directory [default: src/\<package name>.rs]
-- `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
+- `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file
 - `--build-rs`: Let build.rs regenerate the code [default: commit the generated file]
 - `--vendor <DIR>`: Configure `[vendor]` directory in `sofi.toml`
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
@@ -98,9 +98,9 @@ Exit status: 0 done, 2 error.
 
 Add a library from an npm registry or a folder
 
-`sofi add <name>[@range]` resolves the library and everything it needs from the registries the Sofi config or .npmrc routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `"<name>" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/\<package name without its scope>.rs.
+`sofi add <name>[@range]` resolves the library and everything it needs from the registries the Sofi config routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `"<name>" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/\<package name without its scope>.rs.
 
-Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry appends `@scope:registry=URL` to the .npmrc next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. A scope with a different registry set in the Sofi config rejects --registry. A registry that requires a missing token prints the .npmrc line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.
+Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry writes a scope route under `[registries]` in the Sofi config file, creating it if needed; it needs a scoped name, and it never writes a token. A scope with a different registry set in the Sofi config rejects --registry. A registry that requires credentials prints the `SOFI_REGISTRY_*` / `SOFI_REGISTRIES_<NAME>_*` environment variables to set. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.
 
 `sofi add <dir>`, where the argument starts with `.`, `/` or `~` or names an existing directory beside the config file, adds a path dependency: the key is the `name` of the directory's package.json, which must have a `customElements` field (an error naming the file otherwise, and nothing is written), and the entry is `"<name>" = { path = "<dir as given, relative to the config file>", backend, output }` with the same defaults and flags. Every root is resolved again so [pins] stays right: the ranges of the registry entries, and the `dependencies` and `peerDependencies` of the package.json of every path library, the new one included (`optionalDependencies` and `devDependencies` are skipped), as Deno resolves a path dependency through the project's pins. The pins of the whole tree are fetched into the cache. The library needs no package-lock.json, and none is read. Two roots that ask incompatible ranges of one package are an error naming both askers, such as `@acme/legacy@1.0.0` and `@sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit)`. --registry with a directory is an error.
 
@@ -120,7 +120,7 @@ Usage: sofi add [OPTIONS] <SPEC>
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `-o, --output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
-- `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
+- `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file, never a token
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
 - `--format <FORMAT>`: How changed pins are printed: `text`, or `json` for one object per line Default: `text`.
   - `text`: Human-readable lines
@@ -194,7 +194,7 @@ Move the pinned versions to the newest the ranges allow
 
 `sofi update [<name>...]` resolves again within the ranges of [dependencies] and never rewrites a range, as `cargo update` does. The pins of the named packages and of everything their trees need are ignored, so those move to the newest versions the ranges allow; every other pin is held. With no name every pin is free. The packages that are new are fetched into the cache and [pins] is replaced.
 
-It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`major <ui-button> attribute ...`, `minor <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their .npmrc help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.
+It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`major <ui-button> attribute ...`, `minor <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their registry help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.
 
 ```text
 Usage: sofi update [OPTIONS] [NAMES]...
@@ -226,7 +226,7 @@ Exit status: 0 done, 2 error.
 
 Download the pinned packages into the cache
 
-A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry the Sofi config or .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.
+A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry the Sofi config routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.
 
 With --manifest (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest package.json above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.
 

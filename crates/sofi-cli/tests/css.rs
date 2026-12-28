@@ -92,7 +92,6 @@ mod tests {
         let root = project.path();
         let server = MiniRegistry::start(None).unwrap();
         fs::write(root.join("sofi.toml"), "not valid TOML").unwrap();
-        fs::write(root.join(".npmrc"), format!("registry={}\n", server.url)).unwrap();
         let source = format!(
             "@import url({0}/theme.css); body {{ background: url({0}/image.png) }}",
             server.url

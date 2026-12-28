@@ -75,7 +75,6 @@ pub(crate) fn event_line(event: &Event, choice: ColorChoice) -> String {
     let green = AnsiColor::Green;
     match event {
         Event::Reading(path) => status("Reading", path.display(), green, choice),
-        Event::Npmrc(dir) => status("Routing", dir.join(".npmrc").display(), green, choice),
         Event::Listing(dir) => status("Listing", dir, green, choice),
         Event::Describing(manifest) => status("Inspecting", manifest, green, choice),
         Event::LookingUp { name, registry } => {

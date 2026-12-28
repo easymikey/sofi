@@ -151,7 +151,7 @@ The expected absence or content digest of a generated file at planning time. Rec
 _Avoid_: Backup, lock
 
 **Guarded Project File**:
-A user-owned project file (`Cargo.toml`, `sofi.lock`, `sofi.toml`, `.npmrc`, or `build.rs`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
+A user-owned project file (`Cargo.toml`, `sofi.lock`, `sofi.toml`, or `build.rs`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
 _Avoid_: CAS file, locked file
 
 **Staged Write**:

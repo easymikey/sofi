@@ -19,8 +19,10 @@ const CONFIG: &str = "[dependencies]
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.
 fn project(registry: &MiniRegistry, config: &str) -> TestResult<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url))?;
-    std::fs::write(dir.path().join("sofi.toml"), config)?;
+    std::fs::write(
+        dir.path().join("sofi.toml"),
+        format!("registry = {:?}\n{config}", registry.url),
+    )?;
     Ok(dir)
 }
 
@@ -65,7 +67,10 @@ mod tests {
                 r#"{"kind":"current","name":"@acme/ui-kit","pinned":"1.1.0","newest":"1.1.0"}"#,
             ]
         );
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), CONFIG);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(),
+            format!("registry = {:?}\n{CONFIG}", registry.url)
+        );
     }
 
     #[test]

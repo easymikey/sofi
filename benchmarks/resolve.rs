@@ -23,7 +23,7 @@ use sofi_core::{
     event::{Event, Verbosity},
     exchange::PackumentResponse,
     execute,
-    npmrc::Registries,
+    registries::Registries,
     package_name::PackageName,
     pin::Pins,
     plan::Resolvable,

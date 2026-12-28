@@ -10,8 +10,8 @@ use sofi_types::{
 use crate::{
     command::Command,
     config::{Config, Section},
-    npmrc::Registries,
     plan::{Plan, Project, Resolvable, answer::Resolved},
+    registries::Registries,
     report::{Format, IntoReport, Report},
     resolve::{PreferredVersions, Requester, Requirement, Requirements, Resolution},
 };
@@ -181,9 +181,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::File,
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{ExitStatus, Format},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]
@@ -206,8 +205,8 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         serde_json::json!({ "versions": releases }).to_string()
     }
 
-    /// The answers of a project whose config file is `config`, with an empty
-    /// `.npmrc`; `kit` has a 2.0.0, `lit` is at its newest and `new` has a 4.0.0.
+    /// The answers of a project whose config file is `config`; `kit` has a
+    /// 2.0.0, `lit` is at its newest and `new` has a 4.0.0.
     fn responses(config: &str) -> TestResult<Responses> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
@@ -220,7 +219,6 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 .collect::<Result<_, ParseError>>()?;
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         })
@@ -239,7 +237,6 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))

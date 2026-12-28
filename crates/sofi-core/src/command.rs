@@ -31,12 +31,12 @@ use crate::{
     error,
     fetch::FetchStatus,
     file::{self, File, Paths},
-    npmrc::Registries,
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
         stage,
     },
+    registries::Registries,
     report::{Format, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Requirement, Requirements},
 };
@@ -160,10 +160,6 @@ macro_rules! registry_config_paths {
             impl Paths for $command {
                 fn config(&self) -> Option<&Path> {
                     Some(&self.config)
-                }
-
-                fn npmrc(&self) -> Option<PathBuf> {
-                    Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
                 }
             }
         )+

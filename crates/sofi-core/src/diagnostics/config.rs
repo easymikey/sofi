@@ -515,8 +515,8 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
     Entry {
         code: "SOFI0259",
         title: "Credentials in package URL",
-        help: "Remove the user information from the URL and configure registry \
-            authentication in .npmrc.",
+        help: "Remove the user information from the URL and pass registry credentials via \
+            SOFI_REGISTRY_TOKEN / SOFI_REGISTRY_AUTH or SOFI_REGISTRIES_<NAME>_{TOKEN,AUTH}.",
         explanation: "Sofi rejects URLs with a username or password. A URL may appear in project \
             files or logs, so keep authentication separate from the registry address. \
             Rotate any credentials already shared.",

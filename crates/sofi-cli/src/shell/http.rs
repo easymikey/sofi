@@ -125,12 +125,9 @@ fn access_denied(
         }
         .to_owned()
     } else if uri.to_string().starts_with(&format!("{}/", registry.url.as_str())) {
-        format!(
-            "no token was sent; for private packages add {}:_authToken=${{NPM_TOKEN}} to .npmrc",
-            registry.url.token_key()
-        )
+        "no token was sent; set SOFI_REGISTRY_TOKEN / SOFI_REGISTRY_AUTH (default) or SOFI_REGISTRIES_<NAME>_TOKEN / SOFI_REGISTRIES_<NAME>_AUTH".to_owned()
     } else {
-        "no token was sent; check the .npmrc token scope for this download endpoint".to_owned()
+        "no token was sent; the download endpoint does not match a configured registry credential scope".to_owned()
     };
     RegistryError::Unauthorized {
         name: name.clone(),
@@ -157,8 +154,8 @@ fn response_body(
     }
 }
 
-/// The tarball at `tarball` of `package`; it gets the `.npmrc` token whose key
-/// is the longest prefix of its URL, so no host without a key sees a token.
+/// The tarball at `tarball` of `package`; it gets the configured credential whose
+/// host, port, and path prefix match its URL, so no other host sees a token.
 /// A redirect goes without the token: ureq drops `Authorization` when it follows one.
 pub(in crate::shell) fn download_tarball(
     http: &HttpPool,
@@ -280,9 +277,8 @@ mod tests {
     use rstest::rstest;
     use sofi_core::{
         fetch::{self, RegistryError},
-        npmrc::Registries,
+        registries::Registries,
         registry_url::TarballUrl,
-        secret::Text,
     };
     use sofi_test_common::serve_once;
 
@@ -290,7 +286,7 @@ mod tests {
         http::{
             HttpPool, allows_unverified_https, download_tarball, fetch_advisories, response_body,
         },
-        tiny,
+        tiny, tiny_with_env,
     };
 
     #[rstest]
@@ -325,12 +321,16 @@ mod tests {
         #[case] path: &str,
         #[case] unverified: bool,
     ) {
-        let npmrc = Registries::read(&Text::new(
-            "registry=https://packages.example/default\n@private:registry=https://packages.example/private\n@corp:registry=https://packages.example/previous".to_owned()
-        )).unwrap();
         let config = sofi_core::config::Config::read(
             Path::new("sofi.toml"),
-            r#"[registries.corp]
+            r#"registry = "https://packages.example/default"
+[registries.private]
+url = "https://packages.example/private"
+scopes = ["@private"]
+[registries.previous]
+url = "https://packages.example/previous"
+scopes = ["@previous"]
+[registries.corp]
 url = "https://packages.example"
 scopes = ["@corp"]
 strict-ssl = false
@@ -341,7 +341,7 @@ scopes = ["@team"]
 url = "https://packages.example/team/test"
 scopes = ["@test"]
 strict-ssl = false"#,
-            npmrc,
+            Registries::default(),
         )
         .unwrap();
         let registry = config.registries().of(&package.parse().unwrap());
@@ -371,7 +371,7 @@ strict-ssl = false"#,
         #[case] rejected: Option<rustls::CertificateError>,
         #[case] expected: Option<fetch::CertificateError>,
     ) {
-        let package = tiny("registry=https://packages.example/");
+        let package = tiny("registry = \"https://packages.example/\"\n");
         let (name, registry) = (&package.id.name, &package.registry);
         let wire_error = match (wrapped, rejected) {
             (true, Some(reason)) => ureq::Error::Io(io::Error::new(
@@ -412,9 +412,15 @@ strict-ssl = false"#,
     fn an_advisory_uses_the_token_for_its_request_path() {
         let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
         let (port, head) = serve_once(response.to_owned()).unwrap();
-        let package = tiny(&format!(
-            "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/api/:_authToken=metadata\n//127.0.0.1:{port}/api/-/npm/v1/security/:_authToken=audit\n"
-        ));
+        let package = tiny_with_env(
+            &format!(
+                "registry = \"http://127.0.0.1:{port}/api\"\n\
+                 [registries.audit]\n\
+                 url = \"http://127.0.0.1:{port}/api/-/npm/v1/security\"\n\
+                 scopes = [\"@audit\"]\n"
+            ),
+            &[("SOFI_REGISTRY_TOKEN", "metadata"), ("SOFI_REGISTRIES_AUDIT_TOKEN", "audit")],
+        );
         fetch_advisories(&HttpPool::new(), &package.id, &package.registry).unwrap();
         let request = head.recv().unwrap();
         assert!(request.contains("authorization: bearer audit"));
@@ -424,9 +430,15 @@ strict-ssl = false"#,
     #[test]
     fn a_tarball_goes_with_the_token_of_the_key_that_prefixes_its_url() {
         let (port, head) = serve_once(OK.to_owned()).unwrap();
-        let package = tiny(&format!(
-            "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/projects/42/:_authToken=project\n"
-        ));
+        let package = tiny_with_env(
+            &format!(
+                "registry = \"http://127.0.0.1:{port}/api\"\n\
+                 [registries.proj]\n\
+                 url = \"http://127.0.0.1:{port}/projects/42\"\n\
+                 scopes = [\"@proj\"]\n"
+            ),
+            &[("SOFI_REGISTRIES_PROJ_TOKEN", "project")],
+        );
         let url =
             TarballUrl::try_from(format!("http://127.0.0.1:{port}/projects/42/tiny.tgz").as_str())
                 .unwrap();
@@ -448,9 +460,15 @@ strict-ssl = false"#,
         let (download, seen) = serve_once(denied.to_owned()).unwrap();
         let target = format!("http://127.0.0.1:{download}/tiny.tgz?signature=hidden");
         let registry = if redirected { serve_once(redirect(&target)).unwrap().0 } else { 1 };
-        let package = tiny(&format!(
-            "registry=http://127.0.0.1:{registry}\n//127.0.0.1:{download}/:_authToken=secret\n"
-        ));
+        let package = tiny_with_env(
+            &format!(
+                "registry = \"http://127.0.0.1:{registry}\"\n\
+                 [registries.dl]\n\
+                 url = \"http://127.0.0.1:{download}\"\n\
+                 scopes = [\"@dl\"]\n"
+            ),
+            &[("SOFI_REGISTRIES_DL_TOKEN", "secret")],
+        );
         let origin =
             if redirected { format!("http://127.0.0.1:{registry}/tiny.tgz") } else { target };
         let url = TarballUrl::try_from(origin.as_str()).unwrap();
@@ -465,9 +483,10 @@ strict-ssl = false"#,
         let (other, seen_by_other) = serve_once(OK.to_owned()).unwrap();
         let (own, seen_by_own) =
             serve_once(redirect(&format!("http://127.0.0.1:{other}/tiny.tgz"))).unwrap();
-        let package = tiny(&format!(
-            "registry=http://127.0.0.1:{own}\n//127.0.0.1:{own}/:_authToken=s3cret\n"
-        ));
+        let package = tiny_with_env(
+            &format!("registry = \"http://127.0.0.1:{own}\"\n"),
+            &[("SOFI_REGISTRY_TOKEN", "s3cret")],
+        );
         let url =
             TarballUrl::try_from(format!("http://127.0.0.1:{own}/tiny.tgz").as_str()).unwrap();
 

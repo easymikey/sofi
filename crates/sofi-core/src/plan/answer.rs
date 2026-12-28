@@ -19,7 +19,7 @@ use crate::{
     exchange::InCache,
     fetch::FetchOutcome,
     file::{CopyStatus, Dir, File},
-    npmrc::Registries,
+    registries::Registries,
     resolve::Resolution,
 };
 
@@ -114,16 +114,9 @@ impl<T> Read<T> {
         (self.value, self.files)
     }
 
-    /// The value, its non-config files and the registries of the `.npmrc` it named
-    /// ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned; the default
-    /// registries when it named none.
-    pub fn into_parts_with_registries(self) -> (T, Vec<File>, Registries) {
-        (self.value, self.files, self.registries)
-    }
-
     /// The value, its selected config file ([`Paths::config`](crate::file::Paths::config)),
     /// its non-config files ([`Paths::paths`](crate::file::Paths::paths)), and the
-    /// registries of its `.npmrc` ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned.
+    /// environment registry credentials, each owned.
     pub fn into_config_parts(self) -> (T, Option<File>, Vec<File>, Registries) {
         (self.value, self.config.map(SelectedConfig::into_file), self.files, self.registries)
     }

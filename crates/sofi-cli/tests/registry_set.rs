@@ -7,7 +7,7 @@ mod tests {
     };
 
     use rstest::{fixture, rstest};
-    use sofi_core::{config::Config, npmrc::Registries};
+    use sofi_core::{config::Config, registries::Registries};
 
     use crate::support::{stderr, stdout};
 
@@ -89,8 +89,6 @@ mod tests {
         let config = dir.join("Cargo.toml");
         let old = "https://packages.example/team";
         let next = "https://packages.example/next";
-        let npmrc = "@acme:registry=https://third.example/\n";
-        fs::write(dir.join(".npmrc"), npmrc).unwrap();
         fs::write(
             &config,
             format!(
@@ -140,7 +138,7 @@ strict-ssl = false
                 snapshot: "legacy_move_second_scope",
             },
         );
-        assert_eq!(fs::read_to_string(dir.join(".npmrc")).unwrap(), npmrc);
+        assert!(!dir.join(".npmrc").exists());
         assert!(!dir.join("sofi.toml").exists());
     }
 

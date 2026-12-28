@@ -121,14 +121,14 @@ Controls asset URL prefixes and used-component source scanning:
 | `used` | Boolean | `false` | Restrict CLI Rust bindings and copied JS to components found in sources (`build.rs` always bundles only used JS) |
 | `bundle` | Boolean | `false` | Bundle and minify reachable ESM modules (CLI; `build.rs` always bundles) |
 
-## Registry auth without `.npmrc`
+## Registry auth
 
-Private npm registries do not require an `.npmrc` file; pass credentials through environment variables:
+Pass private registry credentials through environment variables:
 
 - For the default `registry`, set `SOFI_REGISTRY_TOKEN` (sends `Authorization: Bearer <token>`) or `SOFI_REGISTRY_AUTH` (sends `Authorization: Basic ...`; accepts either `user:password` or pre-encoded Base64).
 - For a named `[package.metadata.sofi.registries.<name>]`, set `SOFI_REGISTRIES_<NAME>_TOKEN` or `SOFI_REGISTRIES_<NAME>_AUTH`. `<NAME>` uppercases ASCII letters and replaces any non-alphanumeric characters (such as `-`) with `_` (for example, `acme-npm` becomes `SOFI_REGISTRIES_ACME_NPM_TOKEN`).
 
-Sofi binds each credential strictly to the target registry's host, port, and path prefix and never forwards `Authorization` headers to third-party hosts or across redirects. Existing `.npmrc` files remain supported as a fallback (`:_authToken`, `:_auth`, `:username` + `:_password`, with `${VAR}` expansion).
+Sofi binds each credential strictly to the target registry's host, port, and path prefix and never forwards `Authorization` headers to third-party hosts or across redirects.
 
 ## Axum integration and multi-crate workspaces
 

@@ -143,9 +143,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{ExitStatus, FileOp, Format, Report},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]
@@ -177,8 +176,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         (path.into(), Ok(file))
     }
 
-    /// The answers of a project whose config file is `config`, with an empty
-    /// `.npmrc`, a library folder `ui` that asks for `lit`, and what the registry says of `kit` and `lit`.
+    /// The answers of a project whose config file is `config`, a library folder
+    /// `ui` that asks for `lit`, and what the registry says of `kit` and `lit`.
     fn responses(config: &str) -> TestResult<Responses> {
         let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
@@ -188,7 +187,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
             .collect::<Result<_, ParseError>>()?;
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         })
@@ -253,7 +251,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))

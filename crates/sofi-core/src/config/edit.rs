@@ -21,7 +21,7 @@ use crate::config::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, 
 #[cfg(feature = "cli")]
 use crate::{
     config::{Config, ConfigEntries, checked_registry, validation},
-    npmrc::Registries,
+    registries::Registries,
 };
 
 const VENDOR: &str = "vendor";
@@ -87,7 +87,7 @@ struct SettingsTable<'a> {
 }
 
 #[cfg(feature = "cli")]
-use crate::npmrc::TlsVerification;
+use crate::registries::TlsVerification;
 
 /// A named registry to add or replace in a config document.
 #[cfg(feature = "cli")]
@@ -156,7 +156,7 @@ impl ConfigDocument {
 
     #[cfg(feature = "cli")]
     pub(crate) fn has_settings(&self) -> bool {
-        self.settings().is_some()
+        self.settings().is_some_and(table_has_settings)
     }
 
     fn dependency(&self, name: &str) -> Option<&Item> {
@@ -703,6 +703,11 @@ fn apply_dependency_edit(
             Ok(())
         })
         .unwrap_or(Ok(()))
+}
+
+#[cfg(feature = "cli")]
+fn table_has_settings(table: &dyn TableLike) -> bool {
+    [DEPENDENCIES, "build", PINS, VENDOR].into_iter().any(|key| table.contains_key(key))
 }
 
 fn set(table: &mut dyn TableLike, key: &str, text: &str) {

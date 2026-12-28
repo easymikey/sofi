@@ -14,63 +14,13 @@ pub(crate) const CHANGED: &str = "check it, then run again with --accept-tarball
 
 pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
     Entry {
-        code: "SOFI0300",
-        title: "Missing .npmrc variable",
-        help: "Set the named environment variable or remove the setting that uses it.",
-        explanation: "A reference in .npmrc has no value in the environment of the Sofi process. If CI defines \
-            NPM_TOKEN, use that exact name and keep the token itself out of the file.",
-        incorrect: "//packages.example/:_authToken=${PUBLISH_TOKEN}",
-        correct: "//packages.example/:_authToken=${NPM_TOKEN}",
-        related: &["SOFI0301", "SOFI0315"],
-    },
-    Entry {
-        code: "SOFI0301",
-        title: "Unclosed .npmrc variable",
-        help: "Close each variable reference with } on the same line.",
-        explanation: "A reference beginning with ${ must end before the line ends. Check the braces even when \
-            the variable is already set.",
-        incorrect: "registry=https://${REGISTRY_HOST/",
-        correct: "registry=https://${REGISTRY_HOST}/",
-        related: &["SOFI0300"],
-    },
-    Entry {
-        code: "SOFI0302",
-        title: "Invalid expanded registry URL",
-        help: "Check how the variables in .npmrc combine into an absolute HTTPS URL.",
-        explanation: "Sofi hides the expanded setting because it may contain private values. If REGISTRY_URL \
-            already contains a full URL, use it directly rather than adding a second scheme or port.",
-        incorrect: "registry=https://packages.example:${REGISTRY_URL}/",
-        correct: "registry=${REGISTRY_URL}",
-        related: &["SOFI0300", "SOFI0303"],
-    },
-    Entry {
-        code: "SOFI0303",
-        title: "Invalid .npmrc registry URL",
-        help: "Use an absolute HTTPS registry URL without embedded credentials.",
-        explanation: "The registry setting must identify a registry endpoint, not just a hostname. Keep \
-            authentication in a separate token setting scoped to the registry.",
-        incorrect: "@acme:registry=packages.example/npm/",
-        correct: "@acme:registry=https://packages.example/npm/",
-        related: &["SOFI0302", "SOFI0315"],
-    },
-    Entry {
-        code: "SOFI0304",
-        title: "Multiple .npmrc problems",
-        help: "Fix each listed setting and check the variables available to Sofi.",
-        explanation: "Several independent settings failed validation. Correcting only the default registry \
-            will not repair an invalid scope route.",
-        incorrect: "registry=npmjs.org\n@acme:registry=packages.example",
-        correct: "registry=https://registry.npmjs.org/\n@acme:registry=https://packages.example/",
-        related: &["SOFI0300", "SOFI0303"],
-    },
-    Entry {
         code: "SOFI0310",
         title: "Registry unreachable",
         help: NETWORK,
         explanation: "Sofi could not get a usable response. Check the registry hostname, network access and \
             proxy settings. A stale mirror address can send every request to the wrong host.",
-        incorrect: "registry=https://registry.invalid/",
-        correct: "registry=https://registry.npmjs.org/",
+        incorrect: "registry = \"https://registry.invalid/\"",
+        correct: "registry = \"https://registry.npmjs.org/\"",
         related: &["SOFI0311", "SOFI0316"],
     },
     Entry {
@@ -109,24 +59,25 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
     Entry {
         code: "SOFI0314",
         title: "Scoped package missing without a registry route",
-        help: "Check the scope and add its private registry to .npmrc if needed.",
+        help: "Check the scope and add its private registry in sofi.toml or Cargo.toml if needed.",
         explanation: "The package was not found and its scope has no registry route. If the publisher hosts \
             @acme packages separately, add a route for that scope rather than changing the default \
             for all packages.",
-        incorrect: "registry=https://registry.npmjs.org/",
-        correct: "registry=https://registry.npmjs.org/\n@acme:registry=https://packages.example/",
+        incorrect: "registry = \"https://registry.npmjs.org/\"",
+        correct: "registry = \"https://registry.npmjs.org/\"\n\n[registries.acme]\nurl = \"https://packages.example/\"\nscopes = [\"@acme\"]",
         related: &["SOFI0313", "SOFI0315"],
     },
     Entry {
         code: "SOFI0315",
         title: "Registry access denied",
-        help: "Check read permission and the token scope for the responding server.",
-        explanation: "The server refused access. Confirm that the token is valid and covers the intended host, \
-            port and path. For a registry under /npm/, a token scoped to /other/ will not be sent. Do \
-            not send credentials to an unverified redirect target.",
-        incorrect: "//packages.example/other/:_authToken=${NPM_TOKEN}",
-        correct: "//packages.example/npm/:_authToken=${NPM_TOKEN}",
-        related: &["SOFI0300", "SOFI0314"],
+        help: "Check read permission and the SOFI_REGISTRY_* / SOFI_REGISTRIES_<NAME>_* credentials for the responding server.",
+        explanation: "The server refused access. Confirm that the token or Basic auth credential in \
+            SOFI_REGISTRY_TOKEN, SOFI_REGISTRY_AUTH, or SOFI_REGISTRIES_<NAME>_{TOKEN,AUTH} is valid \
+            and matches the configured registry's host, port and path. Do not send credentials to \
+            an unverified redirect target.",
+        incorrect: "[registries.acme-npm]\nurl = \"https://packages.example/npm/\"\n# SOFI_REGISTRIES_ACME_NPM_TOKEN unset",
+        correct: "[registries.acme-npm]\nurl = \"https://packages.example/npm/\"\n# export SOFI_REGISTRIES_ACME_NPM_TOKEN=...",
+        related: &["SOFI0314"],
     },
     Entry {
         code: "SOFI0316",

@@ -27,6 +27,7 @@ use crate::{
         Plan, Project,
         answer::{Fetched, Read, Resolved},
     },
+    registries::TlsVerification,
     report::{Expected, FileChanges, Format, IntoReport, Report, WritePolicy},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
@@ -88,7 +89,7 @@ pub struct Add {
     pub backend: Option<Backend>,
     /// Where the generated code is written.
     pub output: Option<PathBuf>,
-    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file, never a token
     pub registry: Option<RegistryUrl>,
     /// The config file to write; created when missing
     pub config: PathBuf,
@@ -154,9 +155,7 @@ impl Command for Add {
         resolve_project(project, self, Addition::from_config)
             .try_map(ResolvedAddition::try_from) // pure:   the search -> the pins and the entry
             .fetch() //                                    effect: tarballs into the cache
-            .try_map(pending_route) //                     pure:   what the cache says -> the config text
-            .read() //                                     effect: .npmrc, when --registry adds a line
-            .try_map(PendingRoute::apply_route) //         pure:   Read<PendingRoute> -> AdditionReport
+            .try_map(finish_addition) //                   pure:   what the cache says -> AdditionReport
             .report() //                                   pure:   AdditionReport -> Report
     }
 
@@ -249,18 +248,14 @@ impl Paths for Add {
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
-    }
 }
 
 /// Where the scope of the added package goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RegistryRoute {
-    /// Where `.npmrc` sends it already.
+    /// Keep any configured route.
     Keep,
-    /// To the registry of `--registry`, by a new line in `.npmrc`.
+    /// Route the scope to `--registry` under `[registries]` in the Sofi config.
     Set { scope: String, registry: RegistryUrl },
 }
 
@@ -552,7 +547,6 @@ impl ResolutionPolicy for Addition {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct ResolvedAddition {
     inputs: Addition,
-    npmrc: PathBuf,
     pins: Pins,
     source: SourceEdit,
     packages: Vec<Package>,
@@ -574,7 +568,7 @@ impl TryFrom<Resolved<ProjectRoots<Addition>>> for ResolvedAddition {
         let changes = inputs.tarball_change_policy.checked_changes(stored_pins, &pins)?;
         let source = entry_source(&inputs.target.entry, &resolution)?;
         let packages = pinned_packages(&pins, config.registries());
-        Ok(Self { inputs, npmrc: config.dir().join(".npmrc"), pins, source, packages, changes })
+        Ok(Self { inputs, pins, source, packages, changes })
     }
 }
 
@@ -617,15 +611,6 @@ impl Packages for ResolvedAddition {
     }
 }
 
-/// The config text to write, and what `.npmrc` needs.
-#[derive(Debug)]
-#[must_use = "a value does nothing until the plan goes on from it"]
-struct PendingRoute {
-    route: RegistryRoute,
-    npmrc: PathBuf,
-    report: AdditionReport,
-}
-
 fn committed_backend(doc: &ConfigDocument, name: &PackageName) -> Result<Backend, error::Error> {
     let entries = doc.entries_for_resolution(None)?.1;
     match entries.dependencies.get(name) {
@@ -635,10 +620,10 @@ fn committed_backend(doc: &ConfigDocument, name: &PackageName) -> Result<Backend
 }
 
 /// The packages are in the cache: what the added one is decides how its entry is written.
-fn pending_route(fetched: Fetched<ResolvedAddition>) -> Result<PendingRoute, error::Error> {
+fn finish_addition(fetched: Fetched<ResolvedAddition>) -> Result<AdditionReport, error::Error> {
     let progress = download_progress(&fetched, &fetched.value().pins);
     let kind = package_kind(&fetched.value().inputs.target.entry, fetched.outcomes());
-    let ResolvedAddition { inputs, npmrc, pins, source, changes, .. } = fetched.into_value();
+    let ResolvedAddition { inputs, pins, source, changes, .. } = fetched.into_value();
     let Addition { doc, lockfile, target, backend, output, vendor, instructions, .. } = inputs;
     let (name, route, path_dependency_line) = match target.entry {
         NewDependency::Registry { name, route, .. } => (name, route, None),
@@ -664,6 +649,12 @@ fn pending_route(fetched: Fetched<ResolvedAddition>) -> Result<PendingRoute, err
     let build_backend = matches!(kind, DependencyKind::BuildScript).then_some(backend).flatten();
     let edit = DependencyEdit { name, source, kind };
     let doc = doc.with_dependency(&edit)?;
+    let doc = match route {
+        RegistryRoute::Keep => doc,
+        RegistryRoute::Set { scope, registry } => {
+            doc.with_scope_registry(&scope, &registry, TlsVerification::Required)?
+        }
+    };
     let (doc, lockfile) = match lockfile {
         Some(lock) => (doc, lock.edit(&pins)?),
         None => (doc.with_pins(&pins), None),
@@ -700,35 +691,15 @@ fn pending_route(fetched: Fetched<ResolvedAddition>) -> Result<PendingRoute, err
             (config, cargo, hints, build_script)
         }
     };
-    Ok(PendingRoute {
-        route,
-        npmrc,
-        report: AdditionReport {
-            config: config_edit,
-            lockfile,
-            cargo,
-            npmrc: None,
-            build_script,
-            progress,
-            changes,
-            notes: path_dependency_line.into_iter().chain(script).chain(hints).collect(),
-        },
+    Ok(AdditionReport {
+        config: config_edit,
+        lockfile,
+        cargo,
+        build_script,
+        progress,
+        changes,
+        notes: path_dependency_line.into_iter().chain(script).chain(hints).collect(),
     })
-}
-
-impl PendingRoute {
-    /// The config, and `.npmrc` with the scope's line at its end, unless it has the line.
-    fn apply_route(read: Read<Self>) -> Result<AdditionReport, error::Error> {
-        let (edit, files) = read.into_parts();
-        let npmrc = files
-            .into_iter()
-            .next()
-            .zip(registry_route_line(edit.route))
-            .map(|(file, line)| append_route_if_missing(file, &line))
-            .transpose()?
-            .flatten();
-        Ok(AdditionReport { npmrc, ..edit.report })
-    }
 }
 
 /// The files and messages to report after adding a package.
@@ -737,7 +708,6 @@ struct AdditionReport {
     config: (PathBuf, String),
     lockfile: Option<(PathBuf, String)>,
     cargo: Option<(PathBuf, String)>,
-    npmrc: Option<ProjectWrite>,
     build_script: Option<ProjectWrite>,
     progress: Vec<String>,
     changes: Vec<PinDiff>,
@@ -765,7 +735,6 @@ impl IntoReport for AdditionReport {
             config: (path, text),
             lockfile,
             cargo,
-            npmrc,
             build_script,
             progress,
             changes: pin_changes,
@@ -794,7 +763,6 @@ impl IntoReport for AdditionReport {
             FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
         let changes = lockfile.into_iter().fold(changes, edit_manifest);
         let changes = cargo.into_iter().fold(changes, edit_manifest);
-        let changes = with_optional_guarded_write(changes, npmrc, Expected::OriginalRead);
         let changes = with_optional_guarded_write(changes, build_script, Expected::Missing);
         Report { changes, lines, stderr, ..Report::default() }
     }
@@ -811,16 +779,6 @@ fn package_kind(entry: &NewDependency, outcomes: &[(PackageName, FetchOutcome)])
             found.unwrap_or(PackageKind::Library)
         }
         NewDependency::Path { .. } => PackageKind::Library,
-    }
-}
-
-/// The `.npmrc` line that sends the scope to its registry.
-fn registry_route_line(route: RegistryRoute) -> Option<String> {
-    match route {
-        RegistryRoute::Keep => None,
-        RegistryRoute::Set { scope, registry } => {
-            Some(format!("{scope}:registry={}", registry.as_str()))
-        }
     }
 }
 
@@ -858,26 +816,8 @@ fn entry_kind(
     }
 }
 
-/// `.npmrc` is read only when `--registry` adds a line to it.
-impl Paths for PendingRoute {
-    fn paths(&self) -> Vec<PathBuf> {
-        match self.route {
-            RegistryRoute::Keep => Vec::new(),
-            RegistryRoute::Set { .. } => vec![self.npmrc.clone()],
-        }
-    }
-}
-
 /// Replacement contents of a guarded project file.
 type ProjectWrite = (PathBuf, Vec<u8>);
-
-/// `file` with `line` at its end, unless it has the line already.
-fn append_route_if_missing(file: File, line: &str) -> Result<Option<ProjectWrite>, file::Error> {
-    let (path, text) = file.into_text_or_empty()?;
-    let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    let present = text.lines().any(|existing| existing.trim() == line);
-    Ok((!present).then(|| (path, format!("{text}{separator}{line}\n").into_bytes())))
-}
 
 #[cfg(test)]
 mod tests {
@@ -899,9 +839,8 @@ mod tests {
         exchange::{Request, Requests, Responses},
         fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
         file::File,
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{FileOp, Format, Report},
-        secret::Text,
     };
 
     fn report_snapshot(report: &Report) -> String {
@@ -944,7 +883,6 @@ mod tests {
                 "sofi.toml".into(),
                 Ok(File::Missing { path: "sofi.toml".into() }),
             )]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
@@ -978,7 +916,6 @@ mod tests {
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))

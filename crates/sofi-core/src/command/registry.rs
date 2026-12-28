@@ -9,8 +9,8 @@ use crate::{
     config::{self, ConfigDocument, NamedRegistryEdit, read_file},
     error,
     file::{self, File, Paths},
-    npmrc::TlsVerification,
     plan::{Plan, Project, answer::Read},
+    registries::TlsVerification,
     report::Report,
 };
 

@@ -183,7 +183,9 @@ mod tests {
         let registry = MiniRegistry::start(None).unwrap();
         let added = registry.add(&[ICONS, KIT], None).unwrap();
         let dir = added.project.path();
-        std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
+        let cfg = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
+        std::fs::write(dir.join("sofi.toml"), cfg.replace(&registry.url, "http://127.0.0.1:9/"))
+            .unwrap();
         let args = if json { &[KIT, "--quiet", "--format", "json"][..] } else { &[KIT][..] };
         let removed = remove(dir, args).unwrap();
         assert!(added.status.success(), "{}", stderr(&added));

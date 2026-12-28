@@ -60,9 +60,6 @@ pub enum Event {
     /// A file is read.
     #[error("reading {}", .0.display())]
     Reading(PathBuf),
-    /// The `.npmrc` of this directory is read.
-    #[error("routing by {}", .0.join(".npmrc").display())]
-    Npmrc(PathBuf),
     /// A directory is listed.
     #[error("listing {0}")]
     Listing(Dir),
@@ -110,7 +107,7 @@ impl Event {
             | Self::Auditing { .. }
             | Self::Installed(_)
             | Self::Wrote(_) => Normal,
-            Self::Reading(_) | Self::Npmrc(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
+            Self::Reading(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
         }
     }
 }

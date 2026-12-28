@@ -7,7 +7,7 @@ use crate::{
         DEPENDENCIES, Error,
         edit::{REGISTRY, SettingsTable, registry_table, registry_tables, write_registry_url},
     },
-    npmrc::TlsVerification,
+    registries::TlsVerification,
 };
 
 pub(in crate::config::edit) fn set_scope(

@@ -29,7 +29,7 @@
 - 🔒 **Type-level safety.** Sofi checks tag names, attributes, and slots against the manifest at compile time while Rust enforces every property and enum type.
 - ⚡ **HTMX.** Opt into strict compile-time validation for `hx-*` names, `hx-swap`, `hx-target`, `hx-trigger`, `hx-boost`, `hx-sync`, and `data-*` allowlists per template or module.
 - 🖍️ **Styles & tokens.** Use generated CSS custom-property tokens (`ui::tokens::*`), themes (`ui::Theme`), and type-checked inline styles right inside templates.
-- 📦 **Packages in `Cargo.toml`.** Declare npm or local libraries under `[package.metadata.sofi]` with transitive `sha512` pins in `sofi.lock` and `SOFI_REGISTRY_TOKEN` auth without `.npmrc`.
+- 📦 **Packages in `Cargo.toml`.** Declare npm or local libraries under `[package.metadata.sofi]` with transitive `sha512` pins in `sofi.lock` and `SOFI_REGISTRY_TOKEN` authentication.
 - 🌳 **Selective bundling.** Bundle only used components and their reachable ESM graph with `@__PURE__` dead-code elimination, Lit ``css`...` `` minification, and JS/CSS size budgets.
 - 🔄 **Cargo build & Axum delivery.** From `build.rs`, Sofi reads `Cargo.toml` and `sofi.lock`, auto-fetches missing pins, generates Rust bindings, and serves pre-compressed `.gz` bundles, CSS, and deferred scripts via `ui::assets_router()`, `ui::bundle_head_markup()`, and `ui::scripts_markup()`.
 - ✨ **rust-analyzer.** Autocomplete custom-element tags, attributes, and values as you type inside `html!`.

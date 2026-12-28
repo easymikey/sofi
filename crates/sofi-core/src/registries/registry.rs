@@ -5,20 +5,20 @@ use alloc::collections::BTreeMap;
 use sofi_types::registry_url::{RegistryUrl, TarballUrl};
 
 use crate::{
-    npmrc::{
+    registries::{
         Tokens,
         registry::CertificateVerification::{Relaxed, Required},
     },
     secret::Bearer,
 };
 
-/// The registry a package is asked from, and the tokens of `.npmrc` a request
+/// The registry a package is asked from, and the scoped tokens a request
 /// to it may take.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{npmrc::Registry, registry_url::RegistryUrl};
+/// # use sofi_core::{registries::Registry, registry_url::RegistryUrl};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
 /// let z = Registry::new(RegistryUrl::try_from("https://z.dev")?, Default::default());
@@ -30,9 +30,9 @@ use crate::{
 pub struct Registry {
     /// The registry to ask.
     pub url: RegistryUrl,
-    /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
+    /// Scoped tokens: a tarball may sit under another path than the registry.
     pub tokens: Tokens,
-    pub(in crate::npmrc) verification: CertificateVerification,
+    pub(in crate::registries) verification: CertificateVerification,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,7 +43,7 @@ pub(crate) enum TlsVerification {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::npmrc) enum CertificateVerification {
+pub(in crate::registries) enum CertificateVerification {
     Required,
     Relaxed { nested: BTreeMap<String, TlsVerification> },
 }
@@ -54,7 +54,7 @@ impl Registry {
     /// # Examples
     ///
     /// ```
-    /// use sofi_core::{npmrc::Registry, registry_url::RegistryUrl};
+    /// use sofi_core::{registries::Registry, registry_url::RegistryUrl};
     /// assert!(Registry::new(RegistryUrl::npmjs(), Default::default()).strict_ssl());
     /// ```
     #[must_use]
@@ -74,7 +74,7 @@ impl Registry {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{npmrc::Registry, registry_url::RegistryUrl};
+    /// # use sofi_core::{registries::Registry, registry_url::RegistryUrl};
     /// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
     /// assert!(!registry.allows_unverified_https("registry.npmjs.org", "/lit"));
     /// ```
@@ -86,15 +86,15 @@ impl Registry {
         }
     }
 
-    /// The token for a request to the registry itself, if `.npmrc` has one.
+    /// The token for a request to the registry itself, if one is configured.
     #[must_use]
     pub fn token(&self) -> Option<&Bearer> {
         let base = self.url.as_str().split(['?', '#']).next()?.trim_end_matches('/');
         self.tokens.for_url(&format!("{base}/"))
     }
 
-    /// The token for the download of `tarball`, if a key of `.npmrc` prefixes
-    /// its URL: only a host with a key gets a token.
+    /// The token for the download of `tarball`, if a configured credential
+    /// prefixes its URL: only a host and path with a credential gets it.
     #[must_use]
     pub fn tarball_token(&self, tarball: &TarballUrl) -> Option<&Bearer> {
         self.tokens.for_url(tarball.as_str())

@@ -17,10 +17,8 @@ mod tests {
     }
 
     #[test]
-    fn registry_add_creates_the_named_table_and_leaves_npmrc_alone() {
+    fn registry_add_creates_the_named_table() {
         let project = tempfile::tempdir().unwrap();
-        let npmrc = project.path().join(".npmrc");
-        std::fs::write(&npmrc, "registry=https://elsewhere.example/\n").unwrap();
         let output = registry_add(
             project.path(),
             "acme",
@@ -33,10 +31,7 @@ mod tests {
             cfg,
             "[registries.acme]\nurl = \"https://npm.acme.dev\"\nscopes = [\"@acme\", \"@icons\"]\nstrict-ssl = false\n"
         );
-        assert_eq!(
-            std::fs::read_to_string(npmrc).unwrap(),
-            "registry=https://elsewhere.example/\n"
-        );
+        assert!(!project.path().join(".npmrc").exists());
     }
 
     #[rstest::rstest]
@@ -82,9 +77,12 @@ mod tests {
         assert!(output.status.success(), "{}", stderr(&output));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("# keep\n"), "{text}");
-        let config =
-            sofi_core::config::Config::read(&path, &text, sofi_core::npmrc::Registries::default())
-                .unwrap();
+        let config = sofi_core::config::Config::read(
+            &path,
+            &text,
+            sofi_core::registries::Registries::default(),
+        )
+        .unwrap();
         let route = |name: &str| config.registries().of(&name.parse().unwrap()).url;
         assert_eq!(route("@two/ui").as_str(), "https://two.example");
         if filename == "sofi.toml" {

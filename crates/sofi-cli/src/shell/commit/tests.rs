@@ -125,19 +125,19 @@ fn staging_failure_rolls_back_earlier_generated_writes_without_leaving_temp_file
 #[rstest]
 fn publication_orders_project_edits_outputs_module_roots_and_removals(dir: tempfile::TempDir) {
     let config = dir.path().join("sofi.toml");
-    let npmrc = dir.path().join(".npmrc");
+    let lock = dir.path().join("sofi.lock");
     let first = dir.path().join("gen/btn.rs");
     let last = dir.path().join("gen/table.rs");
     let module = dir.path().join("gen/mod.rs");
     let obsolete = dir.path().join("a_old.rs");
     fs::write(&obsolete, "old").unwrap();
-    let originals = [&config, &npmrc]
+    let originals = [&config, &lock]
         .into_iter()
         .map(|path| (path.clone(), filesystem::read_file(path)))
         .collect();
     let changes = FileChanges::new()
         .with_write(
-            npmrc.clone(),
+            lock.clone(),
             b"rc".to_vec(),
             WritePolicy::guarded_project(Expected::OriginalRead, 1),
         )
@@ -146,7 +146,7 @@ fn publication_orders_project_edits_outputs_module_roots_and_removals(dir: tempf
         .with_generated_write(last.clone(), b"struct Table;".to_vec(), None)
         .with_generated_write(first.clone(), b"struct Btn;".to_vec(), None)
         .with_generated_remove(obsolete.clone(), dir.path().to_owned());
-    let mut expected = [config, npmrc, first, last, module].into_iter();
+    let mut expected = [config, lock, first, last, module].into_iter();
     commit::apply(changes, &originals, |event| {
         let path = expected.next().unwrap();
         assert!(path.is_file());
@@ -263,25 +263,25 @@ fn a_report_rechecks_its_removals(dir: tempfile::TempDir) {
 #[rstest]
 fn a_stale_registry_edit_leaves_both_project_files_untouched(dir: tempfile::TempDir) {
     let config = dir.path().join("sofi.toml");
-    let registry = dir.path().join(".npmrc");
-    fs::write(&registry, "# old").unwrap();
-    let originals = [&config, &registry]
+    let lock = dir.path().join("sofi.lock");
+    fs::write(&lock, "# old").unwrap();
+    let originals = [&config, &lock]
         .into_iter()
         .map(|path| (path.clone(), filesystem::read_file(path)))
         .collect();
     let changes = FileChanges::new()
         .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
         .with_write(
-            registry.clone(),
+            lock.clone(),
             b"planned".to_vec(),
             WritePolicy::guarded_project(Expected::OriginalRead, 1),
         );
-    fs::write(&registry, "# concurrent edit").unwrap();
+    fs::write(&lock, "# concurrent edit").unwrap();
     assert_eq!(
         commit::apply(changes, &originals, drop),
-        Err(file::Error::ConfigChanged { path: registry.clone() })
+        Err(file::Error::ConfigChanged { path: lock.clone() })
     );
-    assert_eq!(fs::read(registry).unwrap(), b"# concurrent edit");
+    assert_eq!(fs::read(lock).unwrap(), b"# concurrent edit");
     assert_eq!(filesystem::read_file(&config), Ok(file::File::Missing { path: config }));
 }
 

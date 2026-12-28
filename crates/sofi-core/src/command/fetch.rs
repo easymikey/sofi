@@ -12,12 +12,12 @@ use crate::{
     config, error,
     fetch::{FetchStatus, Package, Packages, pinned_packages},
     file::{self, File, Paths},
-    npmrc::{Registries, Routes},
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
         stage::{self, Loaded},
     },
+    registries::{Registries, Routes},
     report::Report,
     resolve::{PreferredVersions, Requirements},
 };
@@ -37,7 +37,7 @@ impl Command for Fetch {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let fetched = match &self.manifest {
             Some(path) => resolve_manifest_dependencies(project, path).map(FetchList::from).fetch(),
-            None => config_packages(project, self).read().map(FetchList::from).fetch(),
+            None => config_packages(project, self).map(FetchList::from).fetch(),
         };
         fetched.map(|result| FetchList::report_downloads(&result)).report()
     }
@@ -76,6 +76,7 @@ pub(in crate::command) struct ProjectPackages {
     pub(in crate::command) vendor: Option<config::VendorConfig>,
     pub(in crate::command) pins: Pins,
     routes: Routes,
+    registries: Registries,
 }
 
 impl ProjectPackages {
@@ -90,6 +91,7 @@ impl ProjectPackages {
             vendor: None,
             pins,
             routes: Routes::default(),
+            registries: Registries::default(),
         }
     }
 
@@ -98,13 +100,6 @@ impl ProjectPackages {
             PackageSource::Config(path) => path.parent(),
             PackageSource::Manifest(_) => None,
         }
-    }
-}
-
-/// Only the `.npmrc` beside the config file is read; it routes the packages.
-impl Paths for ProjectPackages {
-    fn npmrc(&self) -> Option<PathBuf> {
-        self.config_dir().map(Path::to_owned)
     }
 }
 
@@ -124,7 +119,7 @@ impl Paths for ManifestDirectory {
 impl ManifestDirectory {
     /// The nearest package.json read: its folder is the library, and its
     /// dependencies are what the search starts from.
-    fn nearest_library(read: Read<Self>) -> Result<ManifestRoots, error::Error> {
+    fn nearest_library(read: Read<Self>) -> Result<ManifestPackage, error::Error> {
         let (Self { dir }, files) = read.into_parts();
         let (library, file) = dir
             .ancestors()
@@ -133,7 +128,7 @@ impl ManifestDirectory {
             .ok_or_else(|| file::Error::Missing { path: dir.join("package.json") })?;
         let library = explicit_directory(library);
         let roots = add::library_roots(&library.display().to_string(), file)?;
-        Ok(ManifestRoots { dir: library.to_owned(), roots })
+        Ok(ManifestPackage { dir: library.to_owned(), roots, registries: Registries::default() })
     }
 }
 
@@ -141,36 +136,13 @@ fn explicit_directory(dir: &Path) -> &Path {
     if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
 }
 
-/// The library folder and what its package.json asks for, before its `.npmrc` is read.
-#[derive(Debug)]
-#[must_use = "a value does nothing until the plan goes on from it"]
-struct ManifestRoots {
-    dir: PathBuf,
-    roots: Requirements,
-}
-
-/// The `.npmrc` that routes the library's packages is the one in its folder.
-impl Paths for ManifestRoots {
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.dir.clone())
-    }
-}
-
-/// The library folder of a manifest, what its package.json asks for, and
-/// the registries of the `.npmrc` in the folder.
+/// The library folder of a manifest and what its package.json asks for.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 pub(in crate::command) struct ManifestPackage {
     dir: PathBuf,
     roots: Requirements,
     registries: Registries,
-}
-
-impl ManifestPackage {
-    fn with_registries(read: Read<ManifestRoots>) -> Self {
-        let (ManifestRoots { dir, roots }, _, registries) = read.into_parts_with_registries();
-        Self { dir, roots, registries }
-    }
 }
 
 impl Resolvable for ManifestPackage {
@@ -198,8 +170,6 @@ pub(in crate::command) fn resolve_manifest_dependencies<'w>(
         .ready(ManifestDirectory { dir }) //            pure:   the folder
         .read() //                                      effect: its package.json
         .try_map(ManifestDirectory::nearest_library) // pure:   the dependencies it asks for
-        .read() //                                      effect: .npmrc in the folder
-        .map(ManifestPackage::with_registries) //       pure:   the registries join the library
         .resolve() //                                   effect: packuments of the tree
 }
 
@@ -291,12 +261,12 @@ impl Paths for Fetch {
 impl Fetch {
     /// The config file read: its path libraries and its pins.
     fn read_config(read: Read<Self>) -> Result<Libraries, error::Error> {
-        let (command, config, lockfile, _, _) = read.into_config_and_lock_parts();
+        let (command, config, lockfile, _, registries) = read.into_config_and_lock_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
         let (mut entries, dependencies) = config::fetch_inputs(&path, &text)?;
         entries.pins = Lockfile::read_pins(lockfile)?.unwrap_or(entries.pins);
-        Ok(Libraries { config: path, entries, dependencies })
+        Ok(Libraries { config: path, entries, dependencies, registries })
     }
 }
 
@@ -306,6 +276,7 @@ struct Libraries {
     config: PathBuf,
     entries: config::FetchEntries,
     dependencies: BTreeMap<PackageName, config::Dependency>,
+    registries: Registries,
 }
 
 impl Paths for Libraries {
@@ -331,7 +302,7 @@ impl EntryError {
 
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
-    let (Libraries { config, entries, dependencies }, files) = read.into_parts();
+    let (Libraries { config, entries, dependencies, registries }, files) = read.into_parts();
     let config::FetchEntries { libraries, assets, bundles, dependency_order, vendor, pins, routes } =
         entries;
     let problems = libraries
@@ -352,6 +323,7 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
         vendor,
         pins,
         routes,
+        registries,
     })
 }
 
@@ -396,11 +368,11 @@ pub(in crate::command) struct FetchList {
     packages: Vec<Package>,
 }
 
-impl From<Read<ProjectPackages>> for FetchList {
-    /// The `.npmrc` read: each package with the registry that serves it.
-    fn from(read: Read<ProjectPackages>) -> Self {
-        let (pinned, _, registries) = read.into_parts_with_registries();
-        let packages = pinned_packages(&pinned.pins, &registries.with_routes(&pinned.routes));
+impl From<ProjectPackages> for FetchList {
+    /// Each pinned package with the configured registry that serves it.
+    fn from(pinned: ProjectPackages) -> Self {
+        let packages =
+            pinned_packages(&pinned.pins, &pinned.registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
     }
 }

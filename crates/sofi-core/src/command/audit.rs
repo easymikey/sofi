@@ -78,9 +78,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{ExitStatus, Format, Report},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]
@@ -117,7 +116,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let records = vec![AdvisoryRecord { id: "GHSA-2".into(), title: "xss".into() }];
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", LIBRARY), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((lit, registry), Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
@@ -144,7 +142,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             .collect();
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [(key, Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
@@ -169,7 +166,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))

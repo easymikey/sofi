@@ -7,7 +7,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         help: "drop --registry to add a library folder",
         explanation: "A folder supplies its own package.json. The registry flag sets a route for \
             a scoped registry package, not for the dependencies of a local folder. Configure \
-            those routes in .npmrc instead.",
+            those routes under [registries] in sofi.toml or Cargo.toml instead.",
         incorrect: "sofi add ./ui --registry https://npm.example.org/",
         correct: "sofi add ./ui",
         related: &["SOFI0901"],
@@ -16,7 +16,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         code: "SOFI0901",
         title: "Registry override for an unscoped package",
         help: "give a scoped name such as @scope/name",
-        explanation: "The registry flag writes a scope route to .npmrc. Use the full published \
+        explanation: "The registry flag writes a scope route under [registries] in the Sofi config. Use the full published \
             package name including its scope. If the package really is unscoped, omit the \
             flag and use the default registry.",
         incorrect: "sofi add ui --registry https://npm.example.org/",

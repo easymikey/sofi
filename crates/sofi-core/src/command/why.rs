@@ -218,9 +218,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::Format,
-        secret::Text,
     };
 
     /// `kit` asks for `icons`, `icons` for `kit` again; `lit` for nothing; the
@@ -256,7 +255,6 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         })
@@ -276,7 +274,6 @@ ui = { path = \"ui\", output = \"ui.rs\" }
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))
@@ -402,7 +399,6 @@ ui = { path = "ui", output = "ui.rs" }
         let ui = r#"{"dependencies":{"root":"^1","target":"^1"}}"#;
         let responses = Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", ui)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         };

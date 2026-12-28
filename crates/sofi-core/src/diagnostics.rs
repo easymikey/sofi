@@ -181,6 +181,7 @@ impl<'a> Details<'a> {
     pub(crate) fn caused_by(self, cause: &'a dyn Diagnostic) -> Self {
         Self { cause: Some(cause), ..self }
     }
+    #[cfg(feature = "cli")]
     pub(crate) fn with_related<D: Diagnostic + 'a>(
         self,
         problems: impl IntoIterator<Item = &'a D, IntoIter: 'a>,
@@ -193,6 +194,7 @@ impl<'a> Details<'a> {
     }
 }
 
+#[cfg(feature = "cli")]
 fn as_diagnostic(error: &impl Diagnostic) -> &dyn Diagnostic {
     error
 }
@@ -200,7 +202,7 @@ fn as_diagnostic(error: &impl Diagnostic) -> &dyn Diagnostic {
 impl Diagnostic for ParseError {
     fn details(&self) -> Details<'_> {
         const HTTPS: &str = "start the URL with https, as in https://npm.acme.dev";
-        const CREDENTIALS: &str = "remove the user name and password, and put a token in .npmrc";
+        const CREDENTIALS: &str = "remove the user name and password, and pass credentials via SOFI_REGISTRY_TOKEN or SOFI_REGISTRIES_<NAME>_TOKEN";
         let detail = Details::coded(self.diagnostic_code());
         let hint = match self {
             Self::UnsupportedOrigin { .. } => HTTPS,

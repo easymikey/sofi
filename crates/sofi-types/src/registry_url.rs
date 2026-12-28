@@ -18,14 +18,6 @@ pub fn encode_basic_auth(auth: &str) -> String {
     if auth.contains(':') { BASE64.encode(auth.as_bytes()) } else { auth.to_owned() }
 }
 
-/// Basic-auth payload from a user and a base64 `_password`; `None` when it is not base64.
-#[must_use]
-pub fn encode_basic_password(user: &str, pass_b64: &str) -> Option<String> {
-    let pass = BASE64.decode(pass_b64.trim().as_bytes()).ok()?;
-    let raw: Vec<u8> = user.bytes().chain(*b":").chain(pass).collect();
-    Some(BASE64.encode(&raw))
-}
-
 /// URL text for diagnostics, with user information, query, and fragment removed.
 ///
 /// # Examples
@@ -243,7 +235,7 @@ impl RegistryUrl {
         }
     }
 
-    /// The `//host/path/` key under which `.npmrc` keeps the token.
+    /// The `//host/path/` key used to match credentials for this registry.
     ///
     /// # Examples
     ///
@@ -346,7 +338,7 @@ impl TarballUrl {
         self.0.authority()
     }
 
-    /// The `//host/path` key the `.npmrc` token for this URL is looked up by.
+    /// The `//host/path` key used to match credentials for this tarball URL.
     ///
     /// # Examples
     ///

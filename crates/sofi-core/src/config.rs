@@ -32,10 +32,10 @@ pub use validation::{read_file, read_lockfile, select_config_file};
 pub(crate) use vendor::Bundles;
 pub use vendor::{AssetPath, AssetPathError, Assets};
 
-use crate::npmrc::Routes;
+use crate::registries::Routes;
 #[cfg(feature = "cli")]
 use crate::{
-    npmrc::Registries,
+    registries::Registries,
     resolve::{self, Requester, Requirement},
 };
 
@@ -642,7 +642,7 @@ pub(crate) fn has_inline_cargo_pins(text: &str) -> bool {
 #[cfg(feature = "cli")]
 /// A config read for the resolver: the directory its paths are relative to,
 /// the registry packages its libraries ask for, its pins, and the registry
-/// routes from TOML and `.npmrc`.
+/// routes from TOML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a config does nothing until the plan goes on from it"]
 pub struct Config {
@@ -660,7 +660,7 @@ impl Config {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// assert!(Config::empty("app".into(), Registries::default()).requirements().is_empty());
     /// ```
     pub const fn empty(dir: PathBuf, registries: Registries) -> Self {
@@ -678,7 +678,7 @@ impl Config {
         }
     }
 
-    /// The config file `path` with `text`, and the `registries` of the `.npmrc` beside it.
+    /// The config file `path` with `text`, and `registries` carrying environment credentials.
     ///
     /// # Errors
     ///
@@ -688,7 +688,7 @@ impl Config {
     ///
     /// ```
     /// # use std::path::Path;
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// let text = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
     /// let config = Config::read(Path::new("app/sofi.toml"), text, Registries::default())
     ///     .map_err(|p| format!("{p:?}"))?;
@@ -739,14 +739,13 @@ impl Config {
         })
     }
 
-    /// The same config with `scope` sent to `registry` as well: all a pure
-    /// step may change of what `.npmrc` answered. It adds or moves one scope;
-    /// it cannot drop a registry or touch a token.
+    /// The same config with `scope` sent to `registry` as well: it adds or
+    /// moves one scope and touches no token.
     pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
         Self { registries: self.registries.scoped(scope, registry), ..self }
     }
 
-    /// The registries of TOML and `.npmrc`, and the tokens of `.npmrc`.
+    /// The configured registries and environment credentials.
     #[must_use]
     pub const fn registries(&self) -> &Registries {
         &self.registries
@@ -769,7 +768,7 @@ impl Config {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// let config = Config::empty("app".into(), Registries::default());
     /// assert!(config.preferred_versions().is_empty());
     /// ```
@@ -866,7 +865,7 @@ mod tests {
     use crate::{
         config::{Config, has_inline_cargo_pins},
         error,
-        npmrc::Registries,
+        registries::Registries,
     };
 
     #[test]
@@ -1718,8 +1717,9 @@ scopes = ['@second']
 ";
         let doc = ConfigDocument::parse(Path::new("sofi.toml"), text)?;
         let url = RegistryUrl::try_from("https://new.example/")?;
-        let edited =
-            doc.with_scope_registry("@move", &url, crate::npmrc::TlsVerification::Required)?.text();
+        let edited = doc
+            .with_scope_registry("@move", &url, crate::registries::TlsVerification::Required)?
+            .text();
         let expected = text
             .replace("  '@move', # remove\n", "")
             .replace("  '@move', # remove again\n", "")

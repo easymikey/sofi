@@ -26,7 +26,7 @@ pub struct Init {
     pub backend: Option<Backend>,
     /// Where the generated code is written.
     pub output: Option<PathBuf>,
-    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file
     pub registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code.
     pub build_rs: bool,
@@ -414,8 +414,7 @@ mod tests {
         exchange::{Request, Responses},
         fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
         file::{self, File},
-        npmrc::{Registry, Tokens},
-        secret::Text,
+        registries::{Registry, Tokens},
     };
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
@@ -458,7 +457,6 @@ mod tests {
         let found = files.iter().map(|(path, text)| found(path, text));
         Ok(Responses {
             read: sofi_toml_only([missing].into_iter().chain(found)),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()

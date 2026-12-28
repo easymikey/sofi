@@ -11,10 +11,12 @@ pub(crate) mod registry;
 use sofi_core::fetch::{self, RegistryError};
 #[cfg(test)]
 use sofi_core::{
-    npmrc::Registries,
+    config::Config,
     package_name::{PackageId, PackageName},
-    secret::Text,
+    registries::{EnvCredentials, Registries},
 };
+#[cfg(test)]
+use std::path::Path;
 
 /// `package` could not be put into the cache because of `source`.
 fn download_error(package: &fetch::Package, source: RegistryError) -> fetch::Error {
@@ -25,11 +27,26 @@ fn download_error(package: &fetch::Package, source: RegistryError) -> fetch::Err
 const TINY_INTEGRITY: &str = "sha512-7ThNhg4gUCTAuGM7jg15U0fXNM8vaueI+ubaBtyoPbImJEEXborKjBM0skz1LLPeDia5py+conHqJf0m++lgZQ==";
 
 #[cfg(test)]
-/// `registry=…` and `tokens` of an `.npmrc` for the package `tiny`.
-fn tiny(npmrc: &str) -> fetch::Package {
+/// `sofi.toml` routes for the package `tiny`.
+fn tiny(toml: &str) -> fetch::Package {
+    tiny_with_env(toml, &[])
+}
+
+#[cfg(test)]
+/// `sofi.toml` routes and environment credentials for the package `tiny`.
+fn tiny_with_env(toml: &str, vars: &[(&str, &str)]) -> fetch::Package {
     let name = "tiny".parse::<PackageName>().unwrap();
+    let registry = if toml.is_empty() {
+        Registries::default().of(&name)
+    } else {
+        let creds = EnvCredentials::from_vars(vars.iter().copied());
+        Config::read(Path::new("sofi.toml"), toml, Registries::from_env(creds))
+            .unwrap()
+            .registries()
+            .of(&name)
+    };
     fetch::Package {
-        registry: Registries::read(&Text::new(npmrc.to_owned())).unwrap().of(&name),
+        registry,
         id: PackageId { name, version: "1.0.0".parse().unwrap() },
         integrity: TINY_INTEGRITY.parse().unwrap(),
     }

@@ -41,7 +41,7 @@ fn pin_listing(
         String,
         crate::config::ConfigDocument,
         Option<crate::command::Lockfile>,
-        crate::npmrc::Registries,
+        crate::registries::Registries,
     ),
 ) -> PinListing {
     PinListing(lock.map(|l| l.pins).unwrap_or_else(|| doc.pins()))

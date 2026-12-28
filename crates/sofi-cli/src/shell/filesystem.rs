@@ -10,8 +10,8 @@ use std::{
 
 use sofi_core::{
     file::{Cause, CopyPair, CopyStatus, Error, File},
+    registries::EnvCredentials,
     report::Expected,
-    secret::Text,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,31 +330,9 @@ pub(crate) const fn chmod(_: &Path, _: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The text of the `.npmrc` in `dir`; a missing file is an empty one.
-fn read_npmrc_or_empty(dir: &Path) -> Result<String, Error> {
-    let path = dir.join(".npmrc");
-    match read_text(&path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(Error::Read { path, cause: Cause::from(&error) }),
-    }
-}
-
-/// The `.npmrc` of the project in `dir` over the one of the home directory,
-/// with the environment values the plan needs to resolve active settings.
-pub(crate) fn read_merged_npmrc(dir: &Path) -> Result<Text, Error> {
-    let home_npmrc = std::env::var_os("HOME")
-        .map(|home| read_npmrc_or_empty(Path::new(&home)))
-        .transpose()?
-        .unwrap_or_default();
-    let text = format!("{home_npmrc}\n{}", read_npmrc_or_empty(dir)?);
-    let named_registry_vars = std::env::vars().filter(|(key, value)| {
-        let is_named_cred = key.starts_with("SOFI_REGISTRIES_")
-            && (key.ends_with("_TOKEN") || key.ends_with("_AUTH"));
-        is_named_cred && !value.trim().is_empty()
-    });
-    Ok(Text::with_env(text, |name| std::env::var(name).ok())
-        .with_variables(named_registry_vars.map(|(key, value)| (key, value.trim().to_owned()))))
+/// Collects `SOFI_REGISTRY_*` and `SOFI_REGISTRIES_*` credentials from the process environment.
+pub(crate) fn read_registry_credentials() -> EnvCredentials {
+    EnvCredentials::from_vars(std::env::vars())
 }
 
 #[cfg(test)]
@@ -371,7 +349,7 @@ mod tests {
     #[cfg(unix)]
     use crate::shell::{
         chain,
-        filesystem::{check_copy, chmod, read_npmrc_or_empty},
+        filesystem::{check_copy, chmod},
     };
 
     #[test]
@@ -411,14 +389,14 @@ mod tests {
     #[test]
     fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(".npmrc");
-        std::fs::write(&path, "//h/:_authToken=secret\n").unwrap();
+        let path = dir.path().join("sofi.toml");
+        std::fs::write(&path, "registry = \"https://old/\"\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(
-            replace_project_file(&read_file(&path).unwrap(), b"registry=https://h/\n"),
+            replace_project_file(&read_file(&path).unwrap(), b"registry = \"https://h/\"\n"),
             Ok(FileEditOutcome::Replaced)
         );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "registry=https://h/\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "registry = \"https://h/\"\n");
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -447,16 +425,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_os_text() {
+    fn a_file_that_cannot_be_read_names_its_path_then_the_os_text() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".npmrc")).unwrap();
-        let error = read_npmrc_or_empty(dir.path()).err().ok_or("a directory was read").unwrap();
+        let path = dir.path().join("sofi.toml");
+        std::fs::create_dir(&path).unwrap();
+        let error = read_file(&path).err().ok_or("a directory was read").unwrap();
         assert_eq!(
             chain(&error),
-            [
-                format!("cannot read {}", dir.path().join(".npmrc").display()),
-                "Is a directory (os error 21)".to_owned()
-            ]
+            [format!("cannot read {}", path.display()), "Is a directory (os error 21)".to_owned()]
         );
     }
 
