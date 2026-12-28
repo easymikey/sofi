@@ -4,6 +4,7 @@
   <p><em>High fashion. Strict types.</em></p>
   <p>
     <a href="docs/guides/axum-maud-htmx.md">Axum + Maud + HTMX playbook</a> ·
+    <a href="docs/guides/for-react-devs.md">For React developers</a> ·
     <a href="docs/getting-started.md">Get started</a> ·
     <a href="docs/index.md">Docs</a> ·
     <a href="examples/">Examples</a> ·
@@ -88,7 +89,7 @@ fn main() -> Result<(), sofi::build::BuildError> {
 }
 ```
 
-`sofi add`, `sofi update`, `sofi remove`, and `sofi prune` write resolved transitive versions and `sha512` checksums to `sofi.lock` beside `Cargo.toml`. Sofi infers CSS and minified browser scripts from `package.json`, auto-fetches missing pins during online `cargo build` / `cargo run`, and serves them from memory via `ui::bundle_head_markup()`, `ui::scripts_markup()`, and `ui::assets_router()`. See the [Axum + Maud + HTMX drop-in playbook](docs/guides/axum-maud-htmx.md), [Cargo.toml and sofi.lock guide](docs/guides/cargo-toml.md), and [Cargo bundling guide](docs/guides/cargo-bundle.md).
+`sofi add`, `sofi update`, `sofi remove`, and `sofi prune` write resolved transitive versions and `sha512` checksums to `sofi.lock` beside `Cargo.toml`. Sofi infers CSS and minified browser scripts from `package.json`, auto-fetches missing pins during online `cargo build` / `cargo run`, and serves them from memory via `ui::bundle_head_markup()`, `ui::scripts_markup()`, and `ui::assets_router()`. See the [Axum + Maud + HTMX drop-in playbook](docs/guides/axum-maud-htmx.md), [Sofi for React & TypeScript developers](docs/guides/for-react-devs.md), [Cargo.toml and sofi.lock guide](docs/guides/cargo-toml.md), and [Cargo bundling guide](docs/guides/cargo-bundle.md).
 
 ## Core commands
 

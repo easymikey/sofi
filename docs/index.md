@@ -3,11 +3,13 @@
 ## Getting started
 
 - [Axum + Maud + HTMX drop-in playbook](guides/axum-maud-htmx.md) — incremental adoption from zero `build.rs` to bundled Web Components and production Docker builds.
+- [Sofi for React & TypeScript developers](guides/for-react-devs.md) — JSX, props, state, bundling, and HMR mapped to Sofi, Maud, HTMX, and Axum.
 - [Run a starter page with Axum, Maud, and htmx](getting-started.md) using a local Web Component.
 
 ## Guides
 
 - [Axum + Maud + HTMX drop-in playbook](guides/axum-maud-htmx.md)
+- [Sofi for React & TypeScript developers](guides/for-react-devs.md)
 - [Configure `Cargo.toml` and `sofi.lock`](guides/cargo-toml.md)
 - [Install npm or local packages and configure registry auth](guides/packages.md)
 - [Choose a backend, typed Maud templates, and local components](guides/backends.md)

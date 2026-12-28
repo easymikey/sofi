@@ -30,7 +30,7 @@ sofi = { version = "0.8", features = ["htmx"] }
 
 ### 2. Swap the prelude and keep migrating incrementally
 
-Replace `use maud::html;` with `use sofi::prelude::*;` in modules you want checked. Any unmigrated handler can keep calling `maud::html!` directly without conflict.
+Replace `use maud::html;` with `use sofi::prelude::*;` in modules you want checked. `sofi::prelude::*` re-exports `html!`, `Markup`, `Render`, `DOCTYPE`, `PreEscaped`, `Props`, `component`, `Attrs`, and `render_fn` (plus `HxSwap`, `HxTriggers`, and `hx_swap!` with the `htmx` feature). Any unmigrated handler can keep calling `maud::html!` directly without conflict.
 
 ```rust
 use std::borrow::Cow;
@@ -149,7 +149,6 @@ Sofi scans your Rust sources (`src/` and `templates/` by default), traces only t
 
 ```rust
 use axum::{Router, routing::{get, post}};
-use maud::DOCTYPE;
 
 sofi::ui!(htmx);
 use ui::prelude::*;
@@ -191,6 +190,7 @@ fn app() -> Router {
 }
 ```
 
+- `ui::prelude::*` re-exports `DOCTYPE`, `PreEscaped`, `Render`, `Markup`, `Attrs`, `Props`, `component`, and all generated kit builders—no separate `use maud::DOCTYPE;` import is needed.
 - `(ui::bundle_head_markup())` emits stylesheet `<link>` tags and the single `<script type="module">` bundle.
 - `(ui::scripts_markup())` emits `<script defer src="...">` for plain scripts inferred from `package.json` (like `htmx.min.js`).
 - Place both once in `<head>`—never repeat them in HTMX fragment responses.
@@ -203,6 +203,68 @@ fn app() -> Router {
 ---
 
 ## Step 3: Production patterns
+
+### Zero-allocation buffer streaming (`render_fn` and `SlotText`)
+
+When rendering large lists, custom HTML fragments, or slotted text, stream directly into Maud's output `String` instead of allocating an intermediate `Markup` per item:
+
+```rust
+use std::borrow::Cow;
+use sofi::components::{SlotText, render_fn};
+use sofi::prelude::*;
+
+fn rows_fragment<'a>(items: &'a [(u64, Cow<'a, str>)]) -> Markup {
+    html! {
+        ul {
+            @for (id, label) in items {
+                li {
+                    (render_fn(|buf| {
+                        use std::fmt::Write as _;
+                        let _ = write!(buf, "<span data-id=\"{id}\">");
+                    }))
+                    (SlotText::new(label.as_ref()))
+                    (PreEscaped("</span>"))
+                }
+            }
+        }
+    }
+}
+```
+
+- `render_fn(|buf| ...)` (re-exported in `sofi::prelude` and `sofi::components`) returns `impl Render` that appends raw HTML straight into Maud's buffer.
+- `SlotText<'a>` (`sofi::components::SlotText`) accepts `&'a str`, `String`, or `Cow<'a, str>` and writes HTML-escaped text straight into Maud's buffer with no intermediate `Markup` allocation.
+
+### Multi-line HTMX SSE framing (`sofi::sse::event`)
+
+Server-Sent Events require every line of a multi-line HTML fragment to carry its own `data: ` prefix, followed by a blank line (`\n\n`). Use `sofi::sse::event(name, &markup)` to frame any `Markup` (including pretty-printed or multi-element fragments) for HTMX's `sse` extension:
+
+```rust
+use std::convert::Infallible;
+use axum::{body::Body, http::header, response::IntoResponse};
+use sofi::prelude::*;
+
+fn sse_page() -> Markup {
+    html! {
+        div hx-ext="sse" sse-connect="/events" {
+            tbody id="rows" sse-swap="row" hx-swap="beforeend" {}
+        }
+    }
+}
+
+async fn events() -> impl IntoResponse {
+    let row = html! {
+        tr {
+            td { "INV-1042" }
+            td { "Paid" }
+        }
+    };
+    let frame = sofi::sse::event("row", &row);
+    let stream = futures_util::stream::once(async move { Ok::<_, Infallible>(frame) });
+    ([(header::CONTENT_TYPE, "text/event-stream")], Body::from_stream(stream))
+}
+```
+
+`sofi::sse::event("row", &row)` strips `\r`/`\n` from the event name, splits `row` across `data: ...` lines (emitting an empty `data: ` line when the markup is empty), and terminates the frame with `\n\n`.
 
 ### CSS tokens and themes
 
