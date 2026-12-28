@@ -1,0 +1,22 @@
+---
+source: crates/sofi-types/src/reconcile.rs
+expression: conflicts
+---
+NonEmptyVec(
+    (
+        ForeignFileConflict {
+            output: SingleFile(
+                "a.rs",
+            ),
+            path: "a.rs",
+        },
+        [
+            ForeignFileConflict {
+                output: ModuleDir(
+                    "ui",
+                ),
+                path: "ui/bin.rs",
+            },
+        ],
+    ),
+)

@@ -1,0 +1,16 @@
+---
+source: crates/sofi-types/src/reconcile.rs
+expression: conflicts
+---
+NonEmptyVec(
+    (
+        FeatureConflict {
+            feature: "sl-card",
+            existing: [],
+            incoming: [
+                "sl-badge",
+            ],
+        },
+        [],
+    ),
+)

@@ -5,28 +5,35 @@ use sofi_types::package_name::PackageId;
 use crate::fetch::RegistryError;
 
 /// Why the advisories of a release are not known.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The registry did not answer.
     #[error("the advisories of {id} could not be read")]
-    #[diagnostic(forward(source))]
     Lookup {
         /// The package release.
         id: PackageId,
         /// Why the registry did not answer.
         #[source]
-        #[diagnostic_source]
         source: RegistryError,
     },
     /// A line of the answer is not an advisory.
     #[error("`{line}` is not an advisory of {id}: an id, a space, a title")]
-    #[diagnostic(code(SOFI0410))]
     Line {
         /// The package release.
         id: PackageId,
         /// The line as sent.
         line: String,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Lookup { source, .. } => source.details().caused_by(source),
+            Self::Line { .. } => Details::coded("SOFI0410"),
+        }
+    }
 }
 
 /// A registry warning returned in [`crate::exchange::Responses::advisories`].
@@ -47,9 +54,8 @@ pub struct AdvisoryRecord {
 }
 
 /// One warning of a registry about one release.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{} {}: {id} {title}", package.name, package.version)]
-#[diagnostic(code(SOFI0411), severity(Warning))]
 pub struct Advisory {
     /// The package release.
     pub package: PackageId,
@@ -57,6 +63,13 @@ pub struct Advisory {
     pub id: String,
     /// What it says.
     pub title: String,
+}
+
+impl crate::diagnostics::Diagnostic for Advisory {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        Details::coded("SOFI0411").warning()
+    }
 }
 
 impl Advisory {
@@ -101,7 +114,7 @@ impl Advisory {
 
 #[cfg(test)]
 mod tests {
-    use miette::{Diagnostic as _, Severity};
+    use crate::diagnostics::Diagnostic as _;
     use sofi_types::{package_name::PackageId, range::Version};
 
     use crate::{
@@ -114,11 +127,11 @@ mod tests {
         let id =
             PackageId { name: "lit".parse().unwrap(), version: Version::parse("3.0.0").unwrap() };
         let error = Advisory::parse(&id, "GHSA-1").unwrap_err();
-        assert_eq!(error.code().unwrap().to_string(), "SOFI0410");
+        assert_eq!(error.code().unwrap(), "SOFI0410");
         let warnings = Advisory::parse(&id, "GHSA-1 Input validation").unwrap();
         let warning = warnings.first().unwrap();
-        assert_eq!(warning.code().unwrap().to_string(), "SOFI0411");
-        assert_eq!(warning.severity(), Some(Severity::Warning));
+        assert_eq!(warning.code().unwrap(), "SOFI0411");
+        assert!(warning.details().warning);
     }
 
     #[test]
@@ -133,8 +146,8 @@ mod tests {
             help: help.into(),
         };
         let error = Error::Lookup { id, source };
-        assert_eq!(error.code().unwrap().to_string(), "SOFI0315");
+        assert_eq!(error.code().unwrap(), "SOFI0315");
         assert_eq!(error.help().unwrap().to_string(), help);
-        assert_eq!(error.diagnostic_source().unwrap().code().unwrap().to_string(), "SOFI0315");
+        assert_eq!(error.diagnostic_source().unwrap().code().unwrap(), "SOFI0315");
     }
 }

@@ -1,11 +1,6 @@
-//! Where generated modules go: a [`Codegen`] says which [`Elements`] land at
-//! which path under an output root it does not know, and `run`, `write_to`,
-//! `reconcile` and `output` interpret it. Everything here is pure except the calls into
-//! `files::write` (writes), `files::read` and `packages` (reads) and
-//! `build_host` (formatting and Cargo) and `build_script` (`run`).
+//! Places generated [`Elements`] modules under an output root via [`Codegen`].
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
     iter::once,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -16,7 +11,6 @@ use sofi_codegen::engine::{Gating, Link, ModuleLayout};
 #[cfg(feature = "tooling")]
 use sofi_codegen::ir::Element;
 use sofi_codegen::{Backend, engine::RustFile};
-use sofi_fs::OutputSnapshot;
 use sofi_types::{
     codegen::{CodegenOutput, Diagnostic, Error, Errors, Input, Member, PlacementProblem},
     element::TagName,
@@ -27,33 +21,28 @@ use sofi_types::{
 use crate::{
     GeneratedModule, build_host,
     error::{GenerationError, all, both, check},
-    files::write,
+    files::{stage::OutputSnapshot, write},
     plan::{
         elements::{Elements, GeneratedSource},
         reconcile::{OutputFilePlan, compare},
     },
 };
 
-/// Where the modules of several [`Elements`] go, relative to an output root
-/// that the interpreters choose: [`run`](Self::run) takes `OUT_DIR`,
-/// [`write_to`](Self::write_to) takes a directory, [`reconcile`](Self::reconcile)
-/// a text snapshot and [`output`](Self::output) neither.
+/// Maps one or more [`Elements`] plans to relative output paths and executes them atomically.
 ///
-/// A plan is a value: building it reads nothing, and plans combine with
-/// [`FromIterator`] and `From<[Codegen; N]>`, so combining is associative and
-/// total. The interpreters check the placements, generate every one, and only
-/// when nothing failed compare with the target and write.
+/// Plans combine via [`FromIterator`] or `From<[Codegen; N]>` and run via [`Self::run`],
+/// [`Self::write_to`], [`Self::reconcile`], or [`Self::output`].
+///
+/// # Examples
 ///
 /// ```no_run
 /// use sofi::{Codegen, html::Elements};
-///
-/// fn main() -> Result<(), sofi::Errors> {
-///     Codegen::from([
-///         Codegen::file("shoelace.rs", Elements::new("a/custom-elements.json")),
-///         Codegen::file("material.rs", Elements::new("b/custom-elements.json")),
-///     ])
-///     .run()
-/// }
+/// # fn main() -> Result<(), sofi::Errors> {
+/// Codegen::from([
+///     Codegen::file("a.rs", Elements::new("a.json")),
+///     Codegen::file("b.rs", Elements::new("b.json")),
+/// ]).run()
+/// # }
 /// ```
 #[derive(Debug, Clone, Default)]
 #[must_use]
@@ -125,7 +114,7 @@ fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
 struct Placement {
     path: PathBuf,
     layout: Layout,
-    elements: Arc<dyn ModuleGenerator>,
+    elements: PlacementElements,
 }
 
 /// What the path of a placement names.
@@ -140,32 +129,120 @@ enum Layout {
 
 /// A description of one generation, whatever its backend: what lets a plan
 /// mix backends.
-trait ModuleGenerator: fmt::Debug + Send + Sync {
-    fn manifest_path(&self) -> &Path;
-    fn generate_files(
-        &self,
-        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
-    ) -> Result<GeneratedSource, Errors>;
+#[derive(Debug, Clone)]
+enum PlacementElements {
+    Html(Elements<sofi_codegen::Html>),
+    #[cfg(feature = "maud")]
+    Maud(Elements<sofi_codegen::Maud>),
+    #[cfg(feature = "maud")]
+    TypedMaud(Elements<sofi_codegen::TypedMaud>),
+    #[cfg(feature = "leptos")]
+    Leptos(Elements<sofi_codegen::Leptos>),
+    #[cfg(feature = "dioxus")]
+    Dioxus(Elements<sofi_codegen::Dioxus>),
+    #[cfg(test)]
+    Counting(CountingGenerator),
 }
 
-impl<B: Backend + Default + 'static> ModuleGenerator for Elements<B> {
+struct ElementsMapper;
+
+impl sofi_codegen::engine::BackendFamily for ElementsMapper {
+    type Item<B> = Elements<B>;
+    type Out = PlacementElements;
+
+    fn html(item: Elements<sofi_codegen::Html>) -> PlacementElements {
+        PlacementElements::Html(item)
+    }
+
+    #[cfg(feature = "maud")]
+    fn maud(item: Elements<sofi_codegen::Maud>) -> PlacementElements {
+        PlacementElements::Maud(item)
+    }
+
+    #[cfg(feature = "maud")]
+    fn typed_maud(item: Elements<sofi_codegen::TypedMaud>) -> PlacementElements {
+        PlacementElements::TypedMaud(item)
+    }
+
+    #[cfg(feature = "leptos")]
+    fn leptos(item: Elements<sofi_codegen::Leptos>) -> PlacementElements {
+        PlacementElements::Leptos(item)
+    }
+
+    #[cfg(feature = "dioxus")]
+    fn dioxus(item: Elements<sofi_codegen::Dioxus>) -> PlacementElements {
+        PlacementElements::Dioxus(item)
+    }
+}
+
+impl PlacementElements {
+    fn from_elements<B: Backend + Default + 'static>(elements: Elements<B>) -> Self {
+        sofi_codegen::engine::map_backend::<B, ElementsMapper>(elements)
+    }
+
     fn manifest_path(&self) -> &Path {
-        &self.manifest
+        match self {
+            Self::Html(elements) => &elements.manifest,
+            #[cfg(feature = "maud")]
+            Self::Maud(elements) => &elements.manifest,
+            #[cfg(feature = "maud")]
+            Self::TypedMaud(elements) => &elements.manifest,
+            #[cfg(feature = "leptos")]
+            Self::Leptos(elements) => &elements.manifest,
+            #[cfg(feature = "dioxus")]
+            Self::Dioxus(elements) => &elements.manifest,
+            #[cfg(test)]
+            Self::Counting(counter) => counter.manifest_path(),
+        }
     }
 
     fn generate_files(
         &self,
         #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
     ) -> Result<GeneratedSource, Errors> {
-        self.generate_source(
-            #[cfg(feature = "pretty")]
-            split,
-        )
+        match self {
+            Self::Html(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "maud")]
+            Self::Maud(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "maud")]
+            Self::TypedMaud(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "leptos")]
+            Self::Leptos(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "dioxus")]
+            Self::Dioxus(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(test)]
+            Self::Counting(counter) => counter.generate_files(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+        }
     }
 }
 
 impl Codegen {
-    /// The module of `elements` as one file at `path`.
+    /// Places `elements` as a single Rust module file at `path`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::Codegen::file("ui.rs", sofi::html::Elements::new("kit.json"));
+    /// # let _ = plan;
+    /// ```
     pub fn file<B: Backend + Default + 'static>(
         path: impl Into<PathBuf>,
         elements: Elements<B>,
@@ -173,9 +250,14 @@ impl Codegen {
         Self::placed(path, Layout::File, elements)
     }
 
-    /// The module of `elements` as the directory `dir`: `mod.rs` for what
-    /// several elements share and a file per element holding its struct and
-    /// the types only it uses.
+    /// Places `elements` in directory `dir` with `mod.rs` and one file per element.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::Codegen::modules("ui", sofi::html::Elements::new("kit.json"));
+    /// # let _ = plan;
+    /// ```
     #[cfg(feature = "pretty")]
     pub fn modules<B: Backend + Default + 'static>(
         dir: impl Into<PathBuf>,
@@ -184,9 +266,14 @@ impl Codegen {
         Self::placed(dir, Layout::Modules(Gating::Ungated), elements)
     }
 
-    /// As [`modules`](Self::modules), each element module behind the cargo
-    /// feature named after its tag; the `[features]` table of a crate that
-    /// includes it is [`CodegenOutput::features`].
+    /// Places `elements` in `dir` with each element module gated by a Cargo feature named after its tag.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::Codegen::features("ui", sofi::html::Elements::new("kit.json"));
+    /// # let _ = plan;
+    /// ```
     #[cfg(feature = "pretty")]
     pub fn features<B: Backend + Default + 'static>(
         dir: impl Into<PathBuf>,
@@ -206,43 +293,37 @@ impl Codegen {
             placements: vec![Placement {
                 path: normal(&path),
                 layout,
-                elements: Arc::new(elements),
+                elements: PlacementElements::from_elements(elements),
             }],
         }
     }
 
-    /// Suppresses manifest diagnostics and `[features]` hints from [`Self::run`].
-    ///
-    /// Cargo still receives `cargo::rerun-if-changed=` directives and warnings
-    /// for paths it cannot watch safely. Errors still fail the build.
-    /// Combining plans makes the whole plan quiet if any input is quiet.
-    /// An empty collection leaves other plans unchanged.
+    /// Suppresses manifest diagnostics and `[features]` hints during [`Self::run`].
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use sofi::{Codegen, html::Elements};
-    ///
-    /// fn main() -> Result<(), sofi::Errors> {
-    ///     Codegen::file("ui.rs", Elements::new("custom-elements.json")).quiet().run()
-    /// }
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// sofi::Codegen::file("ui.rs", sofi::html::Elements::new("kit.json")).quiet().run()
+    /// # }
     /// ```
     pub fn quiet(self) -> Self {
         Self { warnings: Warnings::Suppress, ..self }
     }
 
-    /// For a build script: writes the plan into `OUT_DIR` and tells cargo
-    /// what to watch. Prints `cargo::rerun-if-changed=` for every manifest,
-    /// also of a placement that failed, so cargo runs the script again once
-    /// the manifest is fixed, and for the package.json and `.d.ts` files that
-    /// were read; then, when nothing failed, `cargo::warning=` for every
-    /// diagnostic unless [`Self::quiet`] is set. With `packages` enabled,
-    /// feature hints omit entries already satisfied by the crate's `Cargo.toml`.
+    /// Writes the plan into Cargo's `OUT_DIR` and emits `cargo::rerun-if-changed=` and warnings.
     ///
     /// # Errors
     ///
-    /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
-    /// is not set, as outside a build script, together with the rest.
+    /// Returns [`Error::OutDir`] when `OUT_DIR` is unset, along with any errors from [`Self::write_to`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// sofi::Codegen::file("ui.rs", sofi::html::Elements::new("kit.json")).run()
+    /// # }
+    /// ```
     pub fn run(&self) -> Result<(), Errors> {
         crate::plan::build_script::run_in(
             self,
@@ -251,25 +332,19 @@ impl Codegen {
         )
     }
 
-    /// The files, `[features]` table, diagnostics and inputs of every placement
-    /// merged, reading no target and writing nothing, and generating each
-    /// placement once; a path is relative to the output root. A diagnostic
-    /// carries the manifest it is about. To preview changes including module
-    /// cleanup, use [`Self::reconcile`] instead.
+    /// Generates all placements in memory without reading or modifying the target directory.
     ///
     /// # Errors
     ///
-    /// Every bad placement and every failed generation together.
+    /// Returns [`Errors`] aggregating any placement or generation failures.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use std::path::Path;
-    /// use sofi::{Codegen, html::Elements};
-    ///
+    /// # use std::path::Path;
     /// # fn main() -> Result<(), sofi::Errors> {
-    /// let plan = Codegen::file("shoelace.rs", Elements::new("a/custom-elements.json"));
-    /// assert!(plan.output()?.files.contains_key(Path::new("shoelace.rs")));
+    /// let out = sofi::Codegen::file("ui.rs", sofi::html::Elements::new("kit.json")).output()?;
+    /// assert!(out.files.contains_key(Path::new("ui.rs")));
     /// # Ok(())
     /// # }
     /// ```
@@ -277,21 +352,11 @@ impl Codegen {
         self.output_for(HeaderFormat::Standalone).map(|(output, _)| output)
     }
 
-    /// Generates each placement once and compares the files with a text snapshot.
-    ///
-    /// Paths in `disk` are relative to the output root. In module directories,
-    /// immediate `.rs` files no longer generated by the plan go in
-    /// [`OutputFilePlan::remove`] if they have the generated header, or
-    /// [`OutputFilePlan::keep`] otherwise. A standalone file never manages
-    /// siblings, even when named `mod.rs`.
-    ///
-    /// Like [`crate::reconcile`], this reports differences even at handwritten
-    /// target paths. It does not read or modify the target. [`Self::write_to`]
-    /// checks for conflicts before writing.
+    /// Compares generated files against a relative-path text snapshot `disk`, including module cleanup.
     ///
     /// # Errors
     ///
-    /// Reports every bad placement and failed generation together, as [`Self::output`].
+    /// Returns [`Errors`] aggregating any placement or generation failures.
     ///
     /// # Examples
     ///
@@ -299,10 +364,8 @@ impl Codegen {
     /// # fn main() -> Result<(), sofi::Errors> {
     /// # #[cfg(feature = "pretty")]
     /// # {
-    /// use std::{collections::BTreeMap, path::Path};
-    /// use sofi::{Codegen, html::Elements};
-    ///
-    /// let plan = Codegen::modules("ui", Elements::new("custom-elements.json"));
+    /// # use std::{collections::BTreeMap, path::Path};
+    /// let plan = sofi::Codegen::modules("ui", sofi::html::Elements::new("kit.json"));
     /// let disk = BTreeMap::from([("ui/old.rs".into(), "// Generated by sofi\n".into())]);
     /// assert!(plan.reconcile(&disk)?.remove.contains(Path::new("ui/old.rs")));
     /// # }
@@ -368,11 +431,7 @@ impl Codegen {
         editor_data: bool,
     ) -> impl Iterator<Item = Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors>>
     {
-        let batches: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
-        let mut formatter = Formatter::standalone(&batches);
-        batches
-            .into_iter()
-            .map(move |batch| finish_batch(batch.render_files(&mut formatter), editor_data))
+        standalone_outputs(plans, editor_data)
     }
 
     #[cfg(feature = "tooling")]
@@ -395,16 +454,20 @@ impl Codegen {
         validation.map(|()| (output, placements))
     }
 
-    /// Writes into `root` the files that differ from what is there, removes
-    /// the stale files of module directories and returns the output it wrote.
-    /// Nothing is written when any placement or generation fails. Files that
-    /// do not change are not touched, so their modification times stay.
+    /// Writes changed files under `root`, removes stale generated module siblings, and leaves identical files untouched.
     ///
     /// # Errors
     ///
-    /// Every bad placement and every failed generation together, a file or
-    /// directory of `root` that cannot be read, a file that cannot be written
-    /// or removed.
+    /// Returns [`Errors`] if any placement, generation, conflict check, read, or write fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// sofi::Codegen::file("ui.rs", sofi::html::Elements::new("kit.json")).write_to("src")?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
         let batch = self.generate_placements(HeaderFormat::Standalone, |_| Link::Mod);
@@ -520,16 +583,34 @@ fn custom_data(placements: &[PlacementMetadata]) -> crate::custom_data::CustomDa
 }
 
 #[cfg(feature = "tooling")]
+#[derive(Clone, Copy, Default)]
+enum EditorData {
+    #[default]
+    Omit,
+    Collect,
+}
+
+#[cfg(feature = "tooling")]
+fn standalone_outputs(
+    plans: impl IntoIterator<Item = Codegen>,
+    editor_data: bool,
+) -> impl Iterator<Item = Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors>> {
+    let batches: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
+    let mut formatter = Formatter::standalone(&batches);
+    let mode = if editor_data { EditorData::Collect } else { EditorData::Omit };
+    batches.into_iter().map(move |batch| finish_batch(batch.render_files(&mut formatter), mode))
+}
+
+#[cfg(feature = "tooling")]
 fn finish_batch(
     batch: Batch,
-    editor_data: bool,
+    editor_data: EditorData,
 ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
     let (validation, placements, output) = merge_placements(batch);
     validation?;
-    let data = if editor_data {
-        custom_data(&placements)
-    } else {
-        crate::custom_data::CustomDataElements(Vec::new())
+    let data = match editor_data {
+        EditorData::Collect => custom_data(&placements),
+        EditorData::Omit => crate::custom_data::CustomDataElements(Vec::new()),
     };
     Ok((output, data))
 }
@@ -574,7 +655,7 @@ fn render_module(
         .into_iter()
         .map(|(path, file)| formatter.render(&file).map(|text| (path, text)))
         .collect::<Result<_, _>>()
-        .map_err(|error| in_manifest(error.into(), &placement.manifest))?;
+        .map_err(|error| error.in_manifest(&placement.manifest))?;
     Ok((placement, files))
 }
 
@@ -637,19 +718,23 @@ fn merge_placements(
     (both(validation, check(feature_errors)).map(|_| ()), placements, output)
 }
 
-type UnresolvedKey = (PathBuf, TagName, bool, String, String);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MemberKind {
+    Property,
+    Attribute,
+}
+
+type UnresolvedKey = (PathBuf, TagName, MemberKind, String, String);
 
 fn unresolved_key(manifest: &Path, diagnostic: &Diagnostic) -> Option<UnresolvedKey> {
     let Diagnostic::Unresolved { tag, member, name, ty } = diagnostic else {
         return None;
     };
-    Some((
-        manifest.to_path_buf(),
-        tag.clone(),
-        matches!(member, Member::Property),
-        name.clone(),
-        ty.clone(),
-    ))
+    let kind = match member {
+        Member::Property => MemberKind::Property,
+        Member::Attribute => MemberKind::Attribute,
+    };
+    Some((manifest.to_path_buf(), tag.clone(), kind, name.clone(), ty.clone()))
 }
 
 fn is_unseen(manifest: &Path, diagnostic: &Diagnostic, seen: &crate::Seen<UnresolvedKey>) -> bool {
@@ -663,7 +748,7 @@ fn record_unresolved(
 ) {
     diagnostics.iter().filter_map(|diagnostic| unresolved_key(manifest, diagnostic)).for_each(
         |key| {
-            seen.record(key);
+            crate::record(seen, key);
         },
     );
 }
@@ -860,9 +945,9 @@ fn emit_module(
     Ok((generated, files))
 }
 
-/// `error` naming `manifest`; a read or JSON error names its file already.
+/// `error` naming `manifest`; read, JSON and internal errors name their file already.
 fn in_manifest(error: Error, manifest: &Path) -> Error {
-    if matches!(error, Error::Json { .. } | Error::Read { .. }) {
+    if matches!(error, Error::Json { .. } | Error::Read { .. } | Error::Internal { .. }) {
         error
     } else {
         Error::In { manifest: manifest.to_path_buf(), error: Box::new(error) }
@@ -966,16 +1051,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const BUTTON: &str = include_str!("../../../../tests/fixtures/button.json");
 
 #[cfg(test)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct CountingGenerator {
     inner: Elements<sofi_codegen::Html>,
     generation_count: Arc<AtomicUsize>,
 }
 
 #[cfg(test)]
-impl ModuleGenerator for CountingGenerator {
+impl CountingGenerator {
     fn manifest_path(&self) -> &Path {
-        self.inner.manifest_path()
+        &self.inner.manifest
     }
 
     fn generate_files(
@@ -993,20 +1078,20 @@ impl ModuleGenerator for CountingGenerator {
 #[cfg(test)]
 fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen {
     let inner = Elements::from_manifest_json(BUTTON);
-    let elements =
-        Arc::new(CountingGenerator { inner, generation_count: Arc::clone(generation_count) });
+    let elements = PlacementElements::Counting(CountingGenerator {
+        inner,
+        generation_count: Arc::clone(generation_count),
+    });
     let placement = Placement { path: path.into(), layout: Layout::File, elements };
     Codegen { placements: vec![placement], warnings: Warnings::Emit }
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "pretty")]
-    use std::path::Path;
     use std::{
         collections::{BTreeMap, BTreeSet},
         iter::once,
-        path::PathBuf,
+        path::{Path, PathBuf},
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -1018,15 +1103,15 @@ mod tests {
     use sofi_codegen::engine::Link;
     use sofi_test_common::fixture;
     use sofi_types::{
-        codegen::{CodegenOutput, Diagnostic, Errors},
+        codegen::{CodegenOutput, Diagnostic, Error, Errors},
         reconcile::ManagedOutput,
     };
 
     use crate::plan::{
         elements::Elements,
         placement::{
-            BUTTON, Codegen, Destination, HeaderFormat, PlacementMetadata, RelativePath, WritePlan,
-            counted_placement, deduplicate_diagnostics,
+            BUTTON, Codegen, Destination, Formatter, HeaderFormat, PlacementMetadata, RelativePath,
+            WritePlan, counted_placement, deduplicate_diagnostics,
         },
     };
 
@@ -1046,14 +1131,11 @@ mod tests {
         let path = dir.path().join("ui/mod.rs");
         let alias = dir.path().join("ui/MOD.rs");
         let expected = &generated.files[Path::new("ui/mod.rs")];
-        sofi_fs::remove_file(&path).unwrap();
+        fixture::remove_conflict(&path).unwrap();
         fixture::write(alias, old.unwrap_or(expected)).unwrap();
         plan.write_to(dir.path()).unwrap();
         assert_eq!(fixture::read_text(path).unwrap(), *expected);
-        assert_eq!(
-            sofi_fs::read_dir(dir.path().join("ui")).unwrap().count(),
-            generated.files.len()
-        );
+        assert_eq!(fixture::entries(dir.path().join("ui")).unwrap().len(), generated.files.len());
     }
 
     #[test]
@@ -1080,19 +1162,18 @@ mod tests {
         let changed = plan(larger);
         changed.apply().unwrap();
         assert_eq!(
-            sofi_fs::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
+            crate::files::bounded::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
             std::io::ErrorKind::FileTooLarge
         );
         let file = dir.path().join(&path);
-        fixture::set_modified(&file, std::time::Duration::from_mins(1)).unwrap();
-        let before = sofi_fs::metadata(&file).unwrap().modified().unwrap();
+        fixture::mark_unchanged(&file).unwrap();
         let repeated = plan(changed.output);
         repeated.apply().unwrap();
-        assert_eq!(sofi_fs::metadata(&file).unwrap().modified().unwrap(), before);
+        assert!(fixture::still_marked(&file).unwrap());
 
         let smaller = Codegen::file(&path, Elements::<Html>::from_manifest_json(BUTTON));
         let output = smaller.write_to(dir.path()).unwrap();
-        assert!(sofi_fs::unchanged(&file, output.files[&path].as_bytes()).unwrap());
+        assert!(crate::files::output::unchanged(&file, output.files[&path].as_bytes()).unwrap());
     }
 
     #[cfg(feature = "tooling")]
@@ -1128,9 +1209,12 @@ mod tests {
         let plan: Codegen =
             ["a.rs", "b.rs"].map(|path| counted_placement(path, &generation_count)).into();
 
-        let output = generated(&plan);
+        let output = generated(&plan).unwrap();
 
-        assert!(output.is_ok(), "{:?}", output.as_ref().err());
+        assert_eq!(
+            output.files.keys().map(PathBuf::as_path).collect::<Vec<_>>(),
+            [Path::new("a.rs"), Path::new("b.rs")]
+        );
         assert_eq!(generation_count.load(Ordering::SeqCst), 2);
     }
 
@@ -1219,5 +1303,32 @@ mod tests {
         assert_eq!(deduped[0].diagnostics.len(), unresolved.len() + 1);
         assert!(deduped[1..20].iter().all(|p| p.diagnostics == vec![unused.clone()]));
         assert_eq!(deduped[20].diagnostics, unresolved);
+    }
+
+    #[test]
+    fn formatter_failure_reports_internal_error_with_real_manifest_path() {
+        let mut elements = Elements::<Html>::from_manifest_json(BUTTON);
+        elements.manifest = PathBuf::from("kit/custom-elements.json");
+        let plan = Codegen::file("ui.rs", elements);
+        #[cfg(feature = "pretty")]
+        let prepared = plan.prepare_placements(|_| Link::Mod);
+        #[cfg(not(feature = "pretty"))]
+        let prepared = plan.prepare_placements();
+        let mut formatter = Formatter::Failed(Arc::new(std::io::Error::other("rustfmt failed")));
+        let errors = prepared
+            .render_files(&mut formatter)
+            .results
+            .into_iter()
+            .next()
+            .unwrap()
+            .err()
+            .unwrap();
+        let error = errors.iter().next().unwrap();
+        assert_eq!(error.diagnostic_code(), "SOFI0512");
+        assert_eq!(error.diagnostic_path(), Some(Path::new("kit/custom-elements.json")));
+        assert!(matches!(
+            error,
+            Error::Internal { manifest, .. } if manifest == Path::new("kit/custom-elements.json")
+        ));
     }
 }

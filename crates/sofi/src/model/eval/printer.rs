@@ -38,6 +38,7 @@ fn write_ts_type(
         return output.write_str(span.source_text(source));
     };
     let mut printer = TypePrinter {
+        allocator: scope.ctx.allocator,
         source,
         env,
         cursor: span.start,
@@ -63,6 +64,7 @@ pub(in crate::model::eval) fn format_union_arms<'a>(
 }
 
 struct TypePrinter<'s, 'a, 'env> {
+    allocator: Option<&'s Allocator>,
     source: &'s str,
     env: &'s Rc<EnvFrame<'env>>,
     cursor: u32,
@@ -133,7 +135,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
     }
 
     fn visit_ts_infer_type(&mut self, it: &TSInferType<'a>) {
-        self.inferred.record(it.type_parameter.name.name.as_str());
+        crate::record(&mut self.inferred, it.type_parameter.name.name.as_str());
         walk::walk_ts_infer_type(self, it);
     }
 
@@ -146,7 +148,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
         self.context = Precedence::Loose;
         let depth = self.shadowed.len();
         let bindings = core::mem::replace(&mut self.inferred, outer);
-        shadow(&mut self.shadowed, bindings.into_keys());
+        shadow(&mut self.shadowed, bindings);
         self.visit_ts_type(&it.true_type);
         restore(&mut self.shadowed, depth);
         self.visit_ts_type(&it.false_type);
@@ -174,7 +176,10 @@ fn substitute_reference<'a>(
     let before = Span::new(printer.cursor, id.span.start).source_text(printer.source);
     // The environment is fixed for this visit; only the use-site context varies.
     let group = printer.context != Precedence::Loose
-        && *printer.arguments.entry(name).or_insert_with(|| argument_precedence(&bound.text))
+        && *printer
+            .arguments
+            .entry(name)
+            .or_insert_with(|| argument_precedence(printer.allocator, &bound.text))
             < printer.context;
     let (open, close) = if group { ("(", ")") } else { ("", "") };
     let () = write!(printer.output, "{before}{open}{}{close}", bound.text).unwrap_or(());
@@ -216,7 +221,7 @@ fn type_precedence(ty: &TSType<'_>, fallback: Precedence) -> Precedence {
     }
 }
 
-fn argument_precedence(text: &str) -> Precedence {
+fn argument_precedence(allocator: Option<&Allocator>, text: &str) -> Precedence {
     // Leading separators are legal at the start of a type, not after another separator.
     if text.starts_with(['|', '&']) {
         return Precedence::Loose;
@@ -224,8 +229,14 @@ fn argument_precedence(text: &str) -> Precedence {
     if oxc_syntax::identifier::is_identifier_name(text) {
         return Precedence::Postfix;
     }
-    let allocator = Allocator::default();
-    parse_type_in_arena(&allocator, text)
+    let fallback;
+    let allocator = if let Some(allocator) = allocator {
+        allocator
+    } else {
+        fallback = Allocator::default();
+        &fallback
+    };
+    parse_type_in_arena(allocator, text)
         .map(|(ty, _)| type_precedence(ty, Precedence::Postfix))
         .unwrap_or(Precedence::Loose)
 }

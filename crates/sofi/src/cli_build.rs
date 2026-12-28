@@ -1,14 +1,18 @@
-//! Zero-dependency Cargo build-script shim that delegates to the `sofi` CLI binary.
+//! Recommended Cargo bundle integration: delegate to the installed `sofi` CLI.
 //!
 //! Downstream crates can depend on `sofi` with `default-features = false` under
 //! `[build-dependencies]` and call [`sync_out_dir`] without pulling parser,
-//! minifier, or codegen crates into their `Cargo.lock`.
+//! minifier, or codegen crates into their `Cargo.lock`. Use [`sync_out_dir_axum`]
+//! for an Axum router. If a separate CLI is undesirable, enable `build` instead
+//! and call `sofi::build::sync_used_bundle` in process.
 
 use std::{
-    env, error, fmt, io,
+    error, fmt, io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
 };
+
+use crate::build_host;
 
 /// Failure while delegating a build script run to the `sofi` CLI binary.
 #[non_exhaustive]
@@ -50,8 +54,9 @@ impl fmt::Display for CliBuildError {
             Self::MissingOutDir => f.write_str(MISSING_OUT_DIR),
             Self::MissingCli { bin, source } => write!(
                 f,
-                "`{}` was not found ({source}); install the `sofi` CLI with `cargo binstall sofi-cli` or set `SOFI_BIN` to its path",
-                bin.display()
+                "`{}` was not found ({source}); install the `sofi` CLI with `cargo binstall sofi-cli` or set `SOFI_BIN` to its path for a CLI release built against sofi {}",
+                bin.display(),
+                crate::VERSION
             ),
             Self::Spawn { bin, source } => write!(f, "failed to run `{}`: {source}", bin.display()),
             Self::Failed { bin, status, stderr } => write_failed(f, bin, *status, stderr),
@@ -68,10 +73,19 @@ fn write_failed(
 ) -> fmt::Result {
     let detail = stderr.trim();
     if detail.is_empty() {
-        write!(f, "`{}` build failed ({status})", bin.display())
-    } else {
-        write!(f, "`{}` build failed ({status}): {detail}", bin.display())
+        return write!(f, "`{}` build failed ({status})", bin.display());
     }
+    write!(f, "`{}` build failed ({status}): {detail}", bin.display())?;
+    if stderr.contains("unexpected argument '--axum'")
+        || stderr.contains("unrecognized subcommand 'build'")
+    {
+        write!(
+            f,
+            "; install a CLI release built against sofi {} with `cargo binstall sofi-cli` or set `SOFI_BIN`",
+            crate::VERSION
+        )?;
+    }
+    Ok(())
 }
 
 // Rust reports a build script's `main() -> Result` using Debug; show the actionable message.
@@ -83,21 +97,16 @@ impl fmt::Debug for CliBuildError {
 
 impl error::Error for CliBuildError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        error_source(self)
-    }
-}
-
-fn error_source(err: &CliBuildError) -> Option<&(dyn error::Error + 'static)> {
-    match err {
-        CliBuildError::MissingCli { source, .. }
-        | CliBuildError::Spawn { source, .. }
-        | CliBuildError::Io(source) => Some(source),
-        CliBuildError::MissingOutDir | CliBuildError::Failed { .. } => None,
+        use CliBuildError::{Failed, Io, MissingCli, MissingOutDir, Spawn};
+        match self {
+            Io(source) | MissingCli { source, .. } | Spawn { source, .. } => Some(source),
+            MissingOutDir | Failed { .. } => None,
+        }
     }
 }
 
 /// Runs `sofi build --workspace <workspace_root> --out-dir <OUT_DIR> --emit-cargo-rerun`
-/// and forwards its Cargo `rerun-if-*` stdout lines.
+/// and forwards Cargo warnings and rebuild directives. No web framework is required.
 ///
 /// Honors `SOFI_BIN` when set and non-empty, otherwise invokes `"sofi"` from `PATH`.
 ///
@@ -117,30 +126,59 @@ fn error_source(err: &CliBuildError) -> Option<&(dyn error::Error + 'static)> {
 /// }
 /// ```
 pub fn sync_out_dir(workspace_root: &Path) -> Result<(), CliBuildError> {
-    let out_dir = non_empty_env("OUT_DIR").ok_or(CliBuildError::MissingOutDir)?;
-    let bin = non_empty_env("SOFI_BIN").unwrap_or_else(|| PathBuf::from("sofi"));
-    sync_to_writer(workspace_root, &out_dir, &bin, &mut io::stdout().lock())
+    sync(workspace_root, Mode::Plain)
 }
 
-fn non_empty_env(name: &str) -> Option<PathBuf> {
-    env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+/// Generates the bundle plus an Axum 0.8 router using `sofi build --axum`.
+///
+/// Add Axum to the application, not to the build dependencies. The generated
+/// `assets_router` includes live reload only with debug assertions enabled.
+///
+/// # Errors
+/// Returns the same errors as [`sync_out_dir`], including [`CliBuildError::Failed`]
+/// if the installed CLI does not support `--axum`.
+///
+/// # Examples
+/// ```no_run
+/// fn main() -> Result<(), sofi::cli_build::CliBuildError> {
+///     sofi::cli_build::sync_out_dir_axum(std::path::Path::new("."))
+/// }
+/// ```
+pub fn sync_out_dir_axum(workspace_root: &Path) -> Result<(), CliBuildError> {
+    sync(workspace_root, Mode::Axum)
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Plain,
+    Axum,
+}
+
+fn sync(workspace_root: &Path, mode: Mode) -> Result<(), CliBuildError> {
+    let out_dir = build_host::env_path("OUT_DIR").ok_or(CliBuildError::MissingOutDir)?;
+    let bin = build_host::env_path("SOFI_BIN").unwrap_or_else(|| PathBuf::from("sofi"));
+    sync_to_writer((workspace_root, &out_dir), &bin, mode, &mut io::stdout().lock())
 }
 
 fn sync_to_writer(
-    workspace_root: &Path,
-    out_dir: &Path,
+    (workspace_root, out_dir): (&Path, &Path),
     bin: &Path,
+    mode: Mode,
     stdout: &mut impl io::Write,
 ) -> Result<(), CliBuildError> {
-    let output = Command::new(bin)
+    let mut command = Command::new(bin);
+    command
         .arg("build")
         .arg("--workspace")
         .arg(workspace_root)
         .arg("--out-dir")
         .arg(out_dir)
         .arg("--emit-cargo-rerun")
-        .output()
-        .map_err(|source| spawn_error(bin, source))?;
+        .env("SOFI_BUILD_VERSION", crate::VERSION);
+    if matches!(mode, Mode::Axum) {
+        command.arg("--axum");
+    }
+    let output = command.output().map_err(|source| spawn_error(bin, source))?;
     if !output.status.success() {
         let stderr = String::from_utf8(output.stderr)
             .map_err(io::Error::other)
@@ -151,7 +189,27 @@ fn sync_to_writer(
             stderr,
         });
     }
-    stdout.write_all(&output.stdout).map_err(CliBuildError::Io)
+    forward(bin, stdout, &output.stdout).map_err(CliBuildError::Io)
+}
+
+fn forward(bin: &Path, stdout: &mut impl io::Write, bytes: &[u8]) -> io::Result<()> {
+    writeln!(stdout, "cargo:rerun-if-env-changed=SOFI_BIN")?;
+    if bin.components().count() == 1 {
+        writeln!(stdout, "cargo:rerun-if-env-changed=PATH")?;
+        return stdout.write_all(bytes);
+    }
+    // Also watch an explicit wrapper or symlink, which may not be the running CLI.
+    let watch = format!("cargo:rerun-if-changed={}", watch_path(bin)?);
+    if !bytes.split(|&b| b == b'\n').any(|line| line == watch.as_bytes()) {
+        writeln!(stdout, "{watch}")?;
+    }
+    stdout.write_all(bytes)
+}
+
+pub(crate) fn watch_path(path: &Path) -> io::Result<&str> {
+    path.to_str().filter(|s| !s.contains(['\n', '\r'])).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "Cargo watch paths must be single-line UTF-8")
+    })
 }
 
 fn spawn_error(bin: &Path, source: io::Error) -> CliBuildError {
@@ -166,7 +224,7 @@ fn spawn_error(bin: &Path, source: io::Error) -> CliBuildError {
 mod tests {
     use std::path::Path;
 
-    use crate::cli_build::{CliBuildError, sync_out_dir, sync_to_writer};
+    use crate::cli_build::{CliBuildError, Mode, sync_out_dir, sync_to_writer};
 
     #[test]
     fn missing_out_dir_returns_clear_error() {
@@ -193,11 +251,17 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("definitely-missing-sofi-binary");
         let mut stdout = Vec::new();
-        let err = sync_to_writer(temp.path(), &temp.path().join("out"), &missing, &mut stdout)
-            .unwrap_err();
+        let err = sync_to_writer(
+            (temp.path(), &temp.path().join("out")),
+            &missing,
+            Mode::Plain,
+            &mut stdout,
+        )
+        .unwrap_err();
         assert!(matches!(err, CliBuildError::MissingCli { .. }), "{err}");
         let text = err.to_string();
         assert!(text.contains("cargo binstall sofi-cli"), "{text}");
+        assert!(!text.contains(&format!("--version '={}'", crate::VERSION)), "{text}");
         assert!(format!("{err:?}").contains("cargo binstall sofi-cli"), "{err:?}");
         assert_eq!(stdout, b"");
     }

@@ -1,17 +1,17 @@
 error: unknown data attribute `data-other`
-  --> tests/ui_data/unlisted.rs:11:40
+  --> tests/ui_data/unlisted.rs:11:46
    |
-11 |     let _ = kitgen::maud_html!(ui; div data-other="x" {});
-   |                                        ^^^^^^^^^^
+11 |     let _ = kitgen::maud_html!(htmx; ui; div data-other="x" {});
+   |                                              ^^^^^^^^^^
 
 error: unknown data attribute `data-di`; did you mean `data-id`?
-  --> tests/ui_data/unlisted.rs:12:43
+  --> tests/ui_data/unlisted.rs:12:49
    |
-12 |     let _ = kitgen::maud_html!(ui; x-card data-di=[Some("a")];);
-   |                                           ^^^^^^^
+12 |     let _ = kitgen::maud_html!(htmx; ui; x-card data-di=[Some("a")];);
+   |                                                 ^^^^^^^
 
 error: unknown data attribute `data-unlisted`
-  --> tests/ui_data/unlisted.rs:13:47
+  --> tests/ui_data/unlisted.rs:13:53
    |
-13 |     let _ = kitgen::maud_html!(ui; kit-notice data-unlisted[true];);
-   |                                               ^^^^^^^^^^^^^
+13 |     let _ = kitgen::maud_html!(htmx; ui; kit-notice data-unlisted[true];);
+   |                                                     ^^^^^^^^^^^^^

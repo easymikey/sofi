@@ -1,0 +1,10 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: stderr(&output)
+---
+error: invalid value for '--registry <URL>': remove the user name and password, and pass credentials via SOFI_REGISTRY_TOKEN or SOFI_REGISTRIES_<NAME>_TOKEN
+
+Usage: sofi add [OPTIONS] <SPEC>
+
+For more information, try '--help'.
+Run `sofi explain SOFI0259` for more information.

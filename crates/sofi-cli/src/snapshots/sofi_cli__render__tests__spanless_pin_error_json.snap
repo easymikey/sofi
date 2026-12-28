@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: rendered
+---
+{"message":"cannot read sofi.toml","code":"SOFI0200","severity":"error","causes":["invalid TOML configuration"],"help":"Check the reported location for invalid TOML, unknown keys or a value of the wrong type.","labels":[],"related":[],"kind":"error"}

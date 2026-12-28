@@ -37,8 +37,6 @@ macro_rules! __sofi_globals {
         name.into(), & value.into()); self })* }
     };
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -57,7 +55,11 @@ struct ElementBuf {
 impl ElementBuf {
     #[allow(clippy::disallowed_methods)]
     fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+        if let Some(entry) = self
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+        {
             entry.1 = val;
         } else {
             self.attrs.push((name, val));
@@ -74,7 +76,7 @@ impl ElementBuf {
         }
     }
     fn remove(&mut self, name: &str) {
-        self.attrs.retain(|(k, _)| k != name);
+        self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
     }
     fn set_num(&mut self, name: &'static str, val: f64) {
         let mut out = String::new();
@@ -89,7 +91,7 @@ impl ElementBuf {
         if class.is_empty() {
             return;
         }
-        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+        match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
             Some((_, Some(existing))) if !existing.trim().is_empty() => {
                 let _ = core::fmt::Write::write_char(existing, ' ');
                 let _ = core::fmt::Write::write_str(existing, class);
@@ -121,7 +123,7 @@ impl ElementBuf {
             self.slots.push((slot, val));
         }
     }
-    fn write_to<W: core::fmt::Write + ?Sized>(
+    fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
         &self,
         f: &mut W,
         open: &str,
@@ -140,7 +142,7 @@ impl ElementBuf {
     }
 }
 #[allow(dead_code)]
-fn write_attr<W: core::fmt::Write + ?Sized>(
+fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     name: &str,
     val: Option<&str>,
@@ -166,7 +168,7 @@ impl OptStr for str {
     }
 }
 #[allow(dead_code)]
-impl<T: OptStr + ?Sized> OptStr for &T {
+impl<T: OptStr + ?core::marker::Sized> OptStr for &T {
     fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
         (**self).as_opt_cow()
     }
@@ -634,7 +636,7 @@ impl core::fmt::Display for SlDialogRequestCloseDetailSource {
 #[allow(dead_code)]
 impl core::str::FromStr for SlDialogRequestCloseDetailSource {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "close-button" => Self::CloseButton,
@@ -682,7 +684,7 @@ impl core::fmt::Display for SlDrawerRequestCloseDetailSource {
 #[allow(dead_code)]
 impl core::str::FromStr for SlDrawerRequestCloseDetailSource {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "close-button" => Self::CloseButton,
@@ -735,7 +737,7 @@ impl core::fmt::Display for SlRatingHoverDetailPhase {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRatingHoverDetailPhase {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -799,7 +801,7 @@ impl core::fmt::Display for SlAlertVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlAlertVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "primary" => Self::Primary,
@@ -844,7 +846,7 @@ impl core::fmt::Display for SlAlertCountdown {
 #[allow(dead_code)]
 impl core::str::FromStr for SlAlertCountdown {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "rtl" => Self::Rtl,
@@ -895,7 +897,10 @@ impl SlAlert {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlAlert.record();
         self.0.write_to(f, "<sl-alert", "</sl-alert>")
     }
@@ -1052,7 +1057,10 @@ impl SlAnimatedImage {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlAnimatedImage.record();
         self.0.write_to(f, "<sl-animated-image", "</sl-animated-image>")
     }
@@ -1178,16 +1186,22 @@ impl SlAnimatedImageStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--control-box-size`.
     ///
@@ -1267,7 +1281,10 @@ impl SlAnimation {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlAnimation.record();
         self.0.write_to(f, "<sl-animation", "</sl-animation>")
     }
@@ -1443,7 +1460,7 @@ impl core::fmt::Display for SlAvatarLoading {
 #[allow(dead_code)]
 impl core::str::FromStr for SlAvatarLoading {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "eager" => Self::Eager,
@@ -1486,7 +1503,7 @@ impl core::fmt::Display for SlAvatarShape {
 #[allow(dead_code)]
 impl core::str::FromStr for SlAvatarShape {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "circle" => Self::Circle,
@@ -1533,7 +1550,10 @@ impl SlAvatar {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlAvatar.record();
         self.0.write_to(f, "<sl-avatar", "</sl-avatar>")
     }
@@ -1648,16 +1668,22 @@ impl SlAvatarStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--size`.
     ///
@@ -1733,7 +1759,7 @@ impl core::fmt::Display for SlBadgeVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlBadgeVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "primary" => Self::Primary,
@@ -1767,7 +1793,10 @@ impl SlBadge {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlBadge.record();
         self.0.write_to(f, "<sl-badge", "</sl-badge>")
     }
@@ -1847,7 +1876,10 @@ impl SlBreadcrumb {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlBreadcrumb.record();
         self.0.write_to(f, "<sl-breadcrumb", "</sl-breadcrumb>")
     }
@@ -1955,7 +1987,7 @@ impl core::fmt::Display for SlButtonVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "default" => Self::Default,
@@ -2003,7 +2035,7 @@ impl core::fmt::Display for SlButtonSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -2048,7 +2080,7 @@ impl core::fmt::Display for SlButtonType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "button" => Self::Button,
@@ -2094,7 +2126,7 @@ impl core::fmt::Display for SlButtonTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -2139,7 +2171,7 @@ impl core::fmt::Display for SlButtonFormenctype {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonFormenctype {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "application/x-www-form-urlencoded" => {
@@ -2183,7 +2215,7 @@ impl core::fmt::Display for SlButtonFormmethod {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonFormmethod {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "post" => Self::Post,
@@ -2261,7 +2293,10 @@ impl SlButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlButton.record();
         self.0.write_to(f, "<sl-button", "</sl-button>")
     }
@@ -2582,7 +2617,7 @@ impl core::fmt::Display for SlBreadcrumbItemTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for SlBreadcrumbItemTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -2627,7 +2662,10 @@ impl SlBreadcrumbItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlBreadcrumbItem.record();
         self.0.write_to(f, "<sl-breadcrumb-item", "</sl-breadcrumb-item>")
     }
@@ -2779,7 +2817,10 @@ impl SlButtonGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlButtonGroup.record();
         self.0.write_to(f, "<sl-button-group", "</sl-button-group>")
     }
@@ -2857,7 +2898,10 @@ impl SlCard {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlCard.record();
         self.0.write_to(f, "<sl-card", "</sl-card>")
     }
@@ -2972,16 +3016,22 @@ impl SlCardStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--border-color`.
     ///
@@ -3081,7 +3131,7 @@ impl core::fmt::Display for SlCarouselOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for SlCarouselOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -3142,7 +3192,10 @@ impl SlCarousel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlCarousel.record();
         self.0.write_to(f, "<sl-carousel", "</sl-carousel>")
     }
@@ -3330,16 +3383,22 @@ impl SlCarouselStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--slide-gap`.
     ///
@@ -3421,7 +3480,10 @@ impl SlCarouselItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlCarouselItem.record();
         self.0.write_to(f, "<sl-carousel-item", "</sl-carousel-item>")
     }
@@ -3464,16 +3526,22 @@ impl SlCarouselItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--aspect-ratio`.
     ///
@@ -3545,7 +3613,7 @@ impl core::fmt::Display for SlCheckboxSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlCheckboxSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -3605,7 +3673,10 @@ impl SlCheckbox {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlCheckbox.record();
         self.0.write_to(f, "<sl-checkbox", "</sl-checkbox>")
     }
@@ -3801,7 +3872,7 @@ impl core::fmt::Display for SlColorPickerFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for SlColorPickerFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "hex" => Self::Hex,
@@ -3846,7 +3917,7 @@ impl core::fmt::Display for SlColorPickerSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlColorPickerSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -3933,7 +4004,10 @@ impl SlColorPicker {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlColorPicker.record();
         self.0.write_to(f, "<sl-color-picker", "</sl-color-picker>")
     }
@@ -4137,16 +4211,22 @@ impl SlColorPickerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--grid-width`.
     ///
@@ -4270,7 +4350,7 @@ impl core::fmt::Display for SlCopyButtonTooltipPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlCopyButtonTooltipPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -4322,7 +4402,10 @@ impl SlCopyButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlCopyButton.record();
         self.0.write_to(f, "<sl-copy-button", "</sl-copy-button>")
     }
@@ -4531,16 +4614,22 @@ impl SlCopyButtonStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--success-color`.
     ///
@@ -4630,7 +4719,10 @@ impl SlDetails {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlDetails.record();
         self.0.write_to(f, "<sl-details", "</sl-details>")
     }
@@ -4842,7 +4934,10 @@ impl SlDialog {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlDialog.record();
         self.0.write_to(f, "<sl-dialog", "</sl-dialog>")
     }
@@ -5007,16 +5102,22 @@ impl SlDialogStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--width`.
     ///
@@ -5108,7 +5209,10 @@ impl SlDivider {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlDivider.record();
         self.0.write_to(f, "<sl-divider", "</sl-divider>")
     }
@@ -5159,16 +5263,22 @@ impl SlDividerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--color`.
     ///
@@ -5262,7 +5372,7 @@ impl core::fmt::Display for SlDrawerPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlDrawerPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -5330,7 +5440,10 @@ impl SlDrawer {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlDrawer.record();
         self.0.write_to(f, "<sl-drawer", "</sl-drawer>")
     }
@@ -5512,16 +5625,22 @@ impl SlDrawerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--size`.
     ///
@@ -5642,7 +5761,7 @@ impl core::fmt::Display for SlDropdownPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlDropdownPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -5695,7 +5814,7 @@ impl core::fmt::Display for SlDropdownSync {
 #[allow(dead_code)]
 impl core::str::FromStr for SlDropdownSync {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "width" => Self::Width,
@@ -5754,7 +5873,10 @@ impl SlDropdown {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlDropdown.record();
         self.0.write_to(f, "<sl-dropdown", "</sl-dropdown>")
     }
@@ -5932,7 +6054,7 @@ impl core::fmt::Display for SlFormatBytesUnit {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatBytesUnit {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "byte" => Self::Byte,
@@ -5975,7 +6097,7 @@ impl core::fmt::Display for SlFormatBytesDisplay {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatBytesDisplay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "long" => Self::Long,
@@ -5997,7 +6119,10 @@ impl SlFormatBytes {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlFormatBytes.record();
         self.0.write_to(f, "<sl-format-bytes", "</sl-format-bytes>")
     }
@@ -6088,7 +6213,7 @@ impl core::fmt::Display for SlFormatDateWeekday {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateWeekday {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "narrow" => Self::Narrow,
@@ -6132,7 +6257,7 @@ impl core::fmt::Display for SlFormatDateEra {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateEra {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "narrow" => Self::Narrow,
@@ -6174,7 +6299,7 @@ impl core::fmt::Display for SlFormatDateYear {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateYear {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6221,7 +6346,7 @@ impl core::fmt::Display for SlFormatDateMonth {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateMonth {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6265,7 +6390,7 @@ impl core::fmt::Display for SlFormatDateDay {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateDay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6306,7 +6431,7 @@ impl core::fmt::Display for SlFormatDateHour {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateHour {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6347,7 +6472,7 @@ impl core::fmt::Display for SlFormatDateMinute {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateMinute {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6388,7 +6513,7 @@ impl core::fmt::Display for SlFormatDateSecond {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateSecond {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -6429,7 +6554,7 @@ impl core::fmt::Display for SlFormatDateTimeZoneName {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateTimeZoneName {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "short" => Self::Short,
@@ -6472,7 +6597,7 @@ impl core::fmt::Display for SlFormatDateHourFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatDateHourFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "auto" => Self::Auto,
@@ -6494,7 +6619,10 @@ impl SlFormatDate {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlFormatDate.record();
         self.0.write_to(f, "<sl-format-date", "</sl-format-date>")
     }
@@ -6665,7 +6793,7 @@ impl core::fmt::Display for SlFormatNumberType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatNumberType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "currency" => Self::Currency,
@@ -6711,7 +6839,7 @@ impl core::fmt::Display for SlFormatNumberCurrencyDisplay {
 #[allow(dead_code)]
 impl core::str::FromStr for SlFormatNumberCurrencyDisplay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "symbol" => Self::Symbol,
@@ -6734,7 +6862,10 @@ impl SlFormatNumber {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlFormatNumber.record();
         self.0.write_to(f, "<sl-format-number", "</sl-format-number>")
     }
@@ -6885,7 +7016,10 @@ impl SlIcon {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlIcon.record();
         self.0.write_to(f, "<sl-icon", "</sl-icon>")
     }
@@ -7004,7 +7138,7 @@ impl core::fmt::Display for SlIncludeMode {
 #[allow(dead_code)]
 impl core::str::FromStr for SlIncludeMode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "cors" => Self::Cors,
@@ -7037,7 +7171,10 @@ impl SlInclude {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlInclude.record();
         self.0.write_to(f, "<sl-include", "</sl-include>")
     }
@@ -7150,7 +7287,7 @@ impl core::fmt::Display for SlIconButtonTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for SlIconButtonTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -7190,7 +7327,10 @@ impl SlIconButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlIconButton.record();
         self.0.write_to(f, "<sl-icon-button", "</sl-icon-button>")
     }
@@ -7348,7 +7488,10 @@ impl SlImageComparer {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlImageComparer.record();
         self.0.write_to(f, "<sl-image-comparer", "</sl-image-comparer>")
     }
@@ -7479,16 +7622,22 @@ impl SlImageComparerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--divider-width`.
     ///
@@ -7585,7 +7734,7 @@ impl core::fmt::Display for SlInputType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "date" => Self::Date,
@@ -7636,7 +7785,7 @@ impl core::fmt::Display for SlInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -7738,7 +7887,7 @@ impl core::fmt::Display for SlInputAutocapitalize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputAutocapitalize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -7783,7 +7932,7 @@ impl core::fmt::Display for SlInputAutocorrect {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputAutocorrect {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -7834,7 +7983,7 @@ impl core::fmt::Display for SlInputEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -7893,7 +8042,7 @@ impl core::fmt::Display for SlInputInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for SlInputInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -7972,7 +8121,10 @@ impl SlInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlInput.record();
         self.0.write_to(f, "<sl-input", "</sl-input>")
     }
@@ -8483,7 +8635,10 @@ impl SlMenu {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlMenu.record();
         self.0.write_to(f, "<sl-menu", "</sl-menu>")
     }
@@ -8556,7 +8711,10 @@ impl SlMenuLabel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlMenuLabel.record();
         self.0.write_to(f, "<sl-menu-label", "</sl-menu-label>")
     }
@@ -8616,7 +8774,10 @@ impl SlMutationObserver {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlMutationObserver.record();
         self.0.write_to(f, "<sl-mutation-observer", "</sl-mutation-observer>")
     }
@@ -8755,7 +8916,7 @@ impl core::fmt::Display for SlMenuItemType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlMenuItemType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "normal" => Self::Normal,
@@ -8808,7 +8969,10 @@ impl SlMenuItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlMenuItem.record();
         self.0.write_to(f, "<sl-menu-item", "</sl-menu-item>")
     }
@@ -8963,16 +9127,22 @@ impl SlMenuItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--submenu-offset`.
     ///
@@ -9047,7 +9217,10 @@ impl SlOption {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlOption.record();
         self.0.write_to(f, "<sl-option", "</sl-option>")
     }
@@ -9199,7 +9372,7 @@ impl core::fmt::Display for SlPopupPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -9251,7 +9424,7 @@ impl core::fmt::Display for SlPopupStrategy {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupStrategy {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "absolute" => Self::Absolute,
@@ -9298,7 +9471,7 @@ impl core::fmt::Display for SlPopupArrowPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupArrowPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -9343,7 +9516,7 @@ impl core::fmt::Display for SlPopupFlipFallbackStrategy {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupFlipFallbackStrategy {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "best-fit" => Self::BestFit,
@@ -9386,7 +9559,7 @@ impl core::fmt::Display for SlPopupAutoSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupAutoSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -9430,7 +9603,7 @@ impl core::fmt::Display for SlPopupSync {
 #[allow(dead_code)]
 impl core::str::FromStr for SlPopupSync {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "width" => Self::Width,
@@ -9480,7 +9653,10 @@ impl SlPopup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlPopup.record();
         self.0.write_to(f, "<sl-popup", "</sl-popup>")
     }
@@ -9776,16 +9952,22 @@ impl SlPopupStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--arrow-size`.
     ///
@@ -9888,7 +10070,10 @@ impl SlProgressBar {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlProgressBar.record();
         self.0.write_to(f, "<sl-progress-bar", "</sl-progress-bar>")
     }
@@ -9955,16 +10140,22 @@ impl SlProgressBarStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--height`.
     ///
@@ -10064,7 +10255,10 @@ impl SlProgressRing {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlProgressRing.record();
         self.0.write_to(f, "<sl-progress-ring", "</sl-progress-ring>")
     }
@@ -10123,16 +10317,22 @@ impl SlProgressRingStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--size`.
     ///
@@ -10258,7 +10458,7 @@ impl core::fmt::Display for SlRadioSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRadioSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -10304,7 +10504,10 @@ impl SlRadio {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRadio.record();
         self.0.write_to(f, "<sl-radio", "</sl-radio>")
     }
@@ -10416,7 +10619,7 @@ impl core::fmt::Display for SlQrCodeErrorCorrection {
 #[allow(dead_code)]
 impl core::str::FromStr for SlQrCodeErrorCorrection {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "L" => Self::L,
@@ -10449,7 +10652,10 @@ impl SlQrCode {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlQrCode.record();
         self.0.write_to(f, "<sl-qr-code", "</sl-qr-code>")
     }
@@ -10576,7 +10782,7 @@ impl core::fmt::Display for SlRadioButtonSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRadioButtonSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -10626,7 +10832,10 @@ impl SlRadioButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRadioButton.record();
         self.0.write_to(f, "<sl-radio-button", "</sl-radio-button>")
     }
@@ -10792,7 +11001,7 @@ impl core::fmt::Display for SlRadioGroupSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRadioGroupSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -10847,7 +11056,10 @@ impl SlRadioGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRadioGroup.record();
         self.0.write_to(f, "<sl-radio-group", "</sl-radio-group>")
     }
@@ -11043,7 +11255,7 @@ impl core::fmt::Display for SlRangeTooltip {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRangeTooltip {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -11113,7 +11325,10 @@ impl SlRange {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRange.record();
         self.0.write_to(f, "<sl-range", "</sl-range>")
     }
@@ -11305,16 +11520,22 @@ impl SlRangeStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--thumb-size`.
     ///
@@ -11439,7 +11660,10 @@ impl SlRating {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRating.record();
         self.0.write_to(f, "<sl-rating", "</sl-rating>")
     }
@@ -11559,16 +11783,22 @@ impl SlRatingStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--symbol-color`.
     ///
@@ -11670,7 +11900,7 @@ impl core::fmt::Display for SlRelativeTimeFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRelativeTimeFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "long" => Self::Long,
@@ -11713,7 +11943,7 @@ impl core::fmt::Display for SlRelativeTimeNumeric {
 #[allow(dead_code)]
 impl core::str::FromStr for SlRelativeTimeNumeric {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "always" => Self::Always,
@@ -11734,7 +11964,10 @@ impl SlRelativeTime {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlRelativeTime.record();
         self.0.write_to(f, "<sl-relative-time", "</sl-relative-time>")
     }
@@ -11828,7 +12061,10 @@ impl SlResizeObserver {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlResizeObserver.record();
         self.0.write_to(f, "<sl-resize-observer", "</sl-resize-observer>")
     }
@@ -11921,7 +12157,7 @@ impl core::fmt::Display for SlSkeletonEffect {
 #[allow(dead_code)]
 impl core::str::FromStr for SlSkeletonEffect {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "pulse" => Self::Pulse,
@@ -11956,7 +12192,10 @@ impl SlSkeleton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlSkeleton.record();
         self.0.write_to(f, "<sl-skeleton", "</sl-skeleton>")
     }
@@ -12007,16 +12246,22 @@ impl SlSkeletonStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--border-radius`.
     ///
@@ -12108,7 +12353,7 @@ impl core::fmt::Display for SlSelectSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlSelectSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -12151,7 +12396,7 @@ impl core::fmt::Display for SlSelectPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlSelectPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -12232,7 +12477,10 @@ impl SlSelect {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlSelect.record();
         self.0.write_to(f, "<sl-select", "</sl-select>")
     }
@@ -12620,7 +12868,10 @@ impl SlSpinner {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlSpinner.record();
         self.0.write_to(f, "<sl-spinner", "</sl-spinner>")
     }
@@ -12663,16 +12914,22 @@ impl SlSpinnerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--track-width`.
     ///
@@ -12774,7 +13031,7 @@ impl core::fmt::Display for SlSwitchSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlSwitchSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -12837,7 +13094,10 @@ impl SlSwitch {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlSwitch.record();
         self.0.write_to(f, "<sl-switch", "</sl-switch>")
     }
@@ -12997,16 +13257,22 @@ impl SlSwitchStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--width`.
     ///
@@ -13098,7 +13364,7 @@ impl core::fmt::Display for SlSplitPanelPrimary {
 #[allow(dead_code)]
 impl core::str::FromStr for SlSplitPanelPrimary {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -13151,7 +13417,10 @@ impl SlSplitPanel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlSplitPanel.record();
         self.0.write_to(f, "<sl-split-panel", "</sl-split-panel>")
     }
@@ -13334,16 +13603,22 @@ impl SlSplitPanelStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--divider-width`.
     ///
@@ -13455,7 +13730,7 @@ impl core::fmt::Display for SlTabGroupPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTabGroupPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -13499,7 +13774,7 @@ impl core::fmt::Display for SlTabGroupActivation {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTabGroupActivation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "auto" => Self::Auto,
@@ -13556,7 +13831,10 @@ impl SlTabGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTabGroup.record();
         self.0.write_to(f, "<sl-tab-group", "</sl-tab-group>")
     }
@@ -13683,16 +13961,22 @@ impl SlTabGroupStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--indicator-color`.
     ///
@@ -13783,7 +14067,10 @@ impl SlTab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTab.record();
         self.0.write_to(f, "<sl-tab", "</sl-tab>")
     }
@@ -13896,7 +14183,10 @@ impl SlTabPanel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTabPanel.record();
         self.0.write_to(f, "<sl-tab-panel", "</sl-tab-panel>")
     }
@@ -13955,16 +14245,22 @@ impl SlTabPanelStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--padding`.
     ///
@@ -14036,7 +14332,7 @@ impl core::fmt::Display for SlTextareaSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTextareaSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -14080,7 +14376,7 @@ impl core::fmt::Display for SlTextareaResize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTextareaResize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -14130,7 +14426,7 @@ impl core::fmt::Display for SlTextareaAutocapitalize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTextareaAutocapitalize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -14185,7 +14481,7 @@ impl core::fmt::Display for SlTextareaEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTextareaEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -14244,7 +14540,7 @@ impl core::fmt::Display for SlTextareaInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTextareaInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -14311,7 +14607,10 @@ impl SlTextarea {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTextarea.record();
         self.0.write_to(f, "<sl-textarea", "</sl-textarea>")
     }
@@ -14636,7 +14935,7 @@ impl core::fmt::Display for SlTagVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTagVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "primary" => Self::Primary,
@@ -14683,7 +14982,7 @@ impl core::fmt::Display for SlTagSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTagSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "small" => Self::Small,
@@ -14722,7 +15021,10 @@ impl SlTag {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTag.record();
         self.0.write_to(f, "<sl-tag", "</sl-tag>")
     }
@@ -14858,7 +15160,7 @@ impl core::fmt::Display for SlTooltipPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTooltipPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -14924,7 +15226,10 @@ impl SlTooltip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTooltip.record();
         self.0.write_to(f, "<sl-tooltip", "</sl-tooltip>")
     }
@@ -15080,16 +15385,22 @@ impl SlTooltipStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--max-width`.
     ///
@@ -15182,7 +15493,7 @@ impl core::fmt::Display for SlTreeSelection {
 #[allow(dead_code)]
 impl core::str::FromStr for SlTreeSelection {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "single" => Self::Single,
@@ -15233,7 +15544,10 @@ impl SlTree {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTree.record();
         self.0.write_to(f, "<sl-tree", "</sl-tree>")
     }
@@ -15357,16 +15671,22 @@ impl SlTreeStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--indent-size`.
     ///
@@ -15516,7 +15836,10 @@ impl SlTreeItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlTreeItem.record();
         self.0.write_to(f, "<sl-tree-item", "</sl-tree-item>")
     }
@@ -15671,7 +15994,10 @@ impl SlVisuallyHidden {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlVisuallyHidden.record();
         self.0.write_to(f, "<sl-visually-hidden", "</sl-visually-hidden>")
     }
@@ -18129,7 +18455,7 @@ fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

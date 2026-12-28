@@ -65,36 +65,26 @@ fn generate_selection(
     let (path, manifest_cache) = resolve_manifest(cache, manifest)?;
     let selected = sofi::html::Elements::new(&path)
         .only(selection.only.iter().cloned())
-        .except(selection.except.iter().cloned());
-    let typed = selection.types.iter().fold(selected, sofi::Elements::types);
-    let elements = manifest_cache
-        .into_iter()
-        .fold(typed, |builder, package_cache| builder.cache(package_cache.clone()));
+        .except(selection.except.iter().cloned())
+        .cache(manifest_cache.cloned());
+    let elements = selection.types.iter().fold(selected, sofi::Elements::types);
     let is_empty_selection = |error: &sofi::Error| {
         matches!(error, sofi::Error::NothingSelected { .. } | sofi::Error::NoElements { .. })
     };
-    elements.generate().map(Some).or_else(|errors| {
-        let errors: Vec<sofi::Error> = errors.into_iter().collect();
-        let reasons = errors.iter().map(error_chain).collect();
-        errors
-            .iter()
-            .all(is_empty_selection)
-            .then_some(None)
-            .ok_or_else(|| elements::Error::Generator { manifest: manifest.clone(), reasons })
-    })
+    match elements.generate() {
+        Ok(module) => Ok(Some(module)),
+        Err(errors) if errors.iter().all(is_empty_selection) => Ok(None),
+        Err(errors) => Err(manifest_error(manifest.clone(), &errors)),
+    }
 }
 
 /// What the generator said of the manifest `manifest`: no element, or each
 /// of its errors.
-fn manifest_error(manifest: &Manifest, errors: sofi::Errors) -> elements::Error {
-    let errors: Vec<sofi::Error> = errors.into_iter().collect();
+fn manifest_error(manifest: Manifest, errors: &sofi::Errors) -> elements::Error {
     if errors.iter().all(|error| matches!(error, sofi::Error::NoElements { .. })) {
-        return elements::Error::NoElements { manifest: manifest.clone() };
+        return elements::Error::NoElements { manifest };
     }
-    elements::Error::Generator {
-        manifest: manifest.clone(),
-        reasons: errors.iter().map(error_chain).collect(),
-    }
+    elements::Error::Generator { manifest, reasons: errors.iter().map(error_chain).collect() }
 }
 
 /// The text of `error` and of each error under it, as `a: b: c`.
@@ -123,7 +113,7 @@ pub(crate) fn lint_markup(
                     .cache(cache.cloned())
                     .pins(request.pins.clone());
                 target.types.iter().fold(elements, sofi::Elements::types).generate().map_err(
-                    |errors| manifest_error(&Manifest::File(target.manifest.clone()), errors),
+                    |errors| manifest_error(Manifest::File(target.manifest.clone()), &errors),
                 )
             })
             .collect::<Result<_, _>>()?;

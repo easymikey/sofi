@@ -1,10 +1,10 @@
-//! `sofi audit`: registry advisories for resolved dependencies.
+//! `sofi audit`: registry advisories for pinned dependencies.
 
 use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, ProjectRoots, resolve_project},
+    command::{Command, ProjectRoots, pinned},
     diagnostics,
     plan::{
         Plan, Project,
@@ -14,21 +14,17 @@ use crate::{
 };
 
 /// Tells what the registries warn of each package the config resolves to.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Audit {
     /// The config file to read
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the advisories are printed
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        resolve_project(project, self, |read| ProjectRoots::from_config(read, drop))
-            .audit() //                                          effect: advisories of every pin
-            .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
+        pinned::project(project, self, |_, _| ()).audit_pinned().report()
     }
 
     fn format(&self) -> Format {
@@ -82,9 +78,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::{ExitStatus, Format, Report},
-        secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]
@@ -121,7 +116,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let records = vec![AdvisoryRecord { id: "GHSA-2".into(), title: "xss".into() }];
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", LIBRARY), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((lit, registry), Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
@@ -148,7 +142,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             .collect();
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [(key, Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
@@ -173,7 +166,6 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))

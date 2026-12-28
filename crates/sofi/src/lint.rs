@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sofi_codegen::ir::{Element, Slot, ValueKind};
+use sofi_types::element::TagName;
 pub use sofi_types::lint::{MarkupFinding, Syntax};
 
 use crate::GeneratedModule;
@@ -23,7 +24,7 @@ use crate::GeneratedModule;
 /// ```
 #[derive(Debug)]
 pub struct Linter {
-    elements: BTreeMap<String, ElementSchema>,
+    elements: BTreeMap<TagName, ElementSchema>,
     /// `sl-` for `sl-button`: tags with one of these are the library's.
     prefixes: BTreeSet<String>,
 }
@@ -38,7 +39,7 @@ impl Linter {
     /// A linter for the combined elements of `modules`.
     #[must_use]
     pub fn from_modules<'a>(modules: impl IntoIterator<Item = &'a GeneratedModule>) -> Self {
-        let elements: BTreeMap<String, ElementSchema> = modules
+        let elements: BTreeMap<TagName, ElementSchema> = modules
             .into_iter()
             .flat_map(|generated| generated.elements().iter().map(element_schema))
             .collect();
@@ -71,7 +72,7 @@ struct ElementSchema {
 }
 
 /// What markup may use of `element`, under its tag.
-fn element_schema(element: &Element) -> (String, ElementSchema) {
+fn element_schema(element: &Element) -> (TagName, ElementSchema) {
     let attributes = element
         .attributes
         .iter()
@@ -85,34 +86,33 @@ fn element_schema(element: &Element) -> (String, ElementSchema) {
         .map(|s| s.name.clone())
         .chain(default.then(String::new))
         .collect();
-    (element.tag.to_string(), ElementSchema { attributes, slots })
+    (element.tag.clone(), ElementSchema { attributes, slots })
 }
 
 /// Every mistake in one tag: its slot in the parent, then the element or its
 /// attributes.
 fn tag_findings(linter: &Linter, tag: &StartTag) -> Vec<MarkupFinding> {
     let slot = unknown_slot(linter, tag);
-    let Some(schema) = linter.elements.get(&tag.name) else {
+    let Some((known_tag, schema)) = linter.elements.get_key_value(tag.name.as_str()) else {
         return slot.into_iter().chain(unknown_element(linter, tag)).collect();
     };
     let attributes = tag
         .attributes
         .iter()
-        .filter_map(|(name, value)| attribute_finding(tag, schema, name, value.as_ref()));
+        .filter_map(|attribute| attribute_finding(known_tag, tag.line, schema, attribute));
     slot.into_iter().chain(attributes).collect()
 }
 
 /// A `slot` value the library parent of `tag` does not have.
 fn unknown_slot(linter: &Linter, tag: &StartTag) -> Option<MarkupFinding> {
-    let parent = tag.parent.as_ref()?;
-    let schema = linter.elements.get(parent)?;
+    let parent = tag.parent.as_deref()?;
+    let (known_parent, schema) = linter.elements.get_key_value(parent)?;
     let slot = tag.attributes.iter().find(|(name, _)| name == "slot")?.1.as_ref()?;
-    let parent = parent.parse().ok()?;
     (!schema.slots.contains(slot)).then(|| MarkupFinding::UnknownSlot {
         line: tag.line,
-        tag: parent,
+        tag: known_parent.clone(),
         slot: slot.clone(),
-        suggestion: closest(slot, schema.slots.iter()).map(str::to_owned),
+        suggestion: closest(slot, schema.slots.iter()).cloned(),
     })
 }
 
@@ -123,35 +123,34 @@ fn unknown_element(linter: &Linter, tag: &StartTag) -> Option<MarkupFinding> {
     library.then(|| MarkupFinding::UnknownElement {
         line: tag.line,
         tag: name,
-        suggestion: closest(&tag.name, linter.elements.keys()).map(str::to_owned),
+        suggestion: closest(&tag.name, linter.elements.keys()).map(|t| t.as_str().to_owned()),
     })
 }
 
 /// The mistake in attribute `name` of `tag`: unknown, or a value outside its
 /// literals.
 fn attribute_finding(
-    tag: &StartTag,
+    tag: &TagName,
+    line: usize,
     schema: &ElementSchema,
-    name: &str,
-    value: Option<&String>,
+    (name, value): &(String, Option<String>),
 ) -> Option<MarkupFinding> {
-    let line = tag.line;
     match schema.attributes.get(name) {
         None if !is_global_attribute(name) => Some(MarkupFinding::UnknownAttribute {
             line,
-            tag: tag.name.parse().ok()?,
-            name: name.to_owned(),
-            suggestion: closest(name, schema.attributes.keys()).map(str::to_owned),
+            tag: tag.clone(),
+            name: name.clone(),
+            suggestion: closest(name, schema.attributes.keys()).cloned(),
         }),
-        Some(Some(allowed)) => value.filter(|value| !allowed.contains(*value)).and_then(|value| {
-            Some(MarkupFinding::BadValue {
+        Some(Some(allowed)) => {
+            value.as_ref().filter(|v| !allowed.contains(*v)).map(|value| MarkupFinding::BadValue {
                 line,
-                tag: tag.name.parse().ok()?,
-                name: name.to_owned(),
+                tag: tag.clone(),
+                name: name.clone(),
                 value: value.clone(),
                 allowed: allowed.clone(),
             })
-        }),
+        }
         None | Some(None) => None,
     }
 }
@@ -174,13 +173,15 @@ fn is_global_attribute(name: &str) -> bool {
 }
 
 /// The candidate within edit distance 2 of `name`, the nearest first.
-pub(crate) fn closest<'a, T: AsRef<str> + ?Sized + 'a>(
+pub(crate) fn closest<'a, T: AsRef<str> + Ord + ?Sized + 'a>(
     name: &str,
     candidates: impl Iterator<Item = &'a T>,
-) -> Option<&'a str> {
+) -> Option<&'a T> {
     candidates
-        .map(|candidate| (strsim::levenshtein(name, candidate.as_ref()), candidate.as_ref()))
-        .filter(|(d, _)| *d <= 2)
+        .filter_map(|candidate| {
+            sofi_types::text::bounded_levenshtein(name, candidate.as_ref(), 2)
+                .map(|d| (d, candidate))
+        })
         .min()
         .map(|(_, candidate)| candidate)
 }
@@ -203,7 +204,7 @@ const VOID: &[&str] = &[
 ];
 
 fn is_name(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':'
+    c == ':' || sofi_types::element::is_tag_char(c.to_ascii_lowercase())
 }
 
 /// A position in source text that knows its line; every move returns the new
@@ -324,34 +325,62 @@ fn html_tag<'s>(
     if raw.is_empty() {
         return Some((None, cursor));
     }
-    let (attributes, self_closing, cursor) = html_attributes(cursor);
+    let ParsedAttributes { attributes, closing, cursor } = html_attributes(cursor);
     let cursor = cursor.bump();
     let parent = open.active().last().map(|name| name.to_ascii_lowercase());
     let tag = StartTag { parent, name: raw.to_ascii_lowercase(), line, attributes };
     if matches!(tag.name.as_str(), "script" | "style") {
-        let end = cursor.skip_past(&format!("</{}", tag.name));
+        let end = skip_raw_text(cursor, &tag.name);
         return Some((Some(tag), end));
     }
-    if !self_closing && !VOID.contains(&tag.name.as_str()) {
+    if closing == TagClosing::Open && !VOID.contains(&tag.name.as_str()) {
         enter(open, raw);
     }
     Some((Some(tag), cursor))
 }
 
+// A longer name like `</scripture>` does not end a raw-text element.
+fn skip_raw_text<'s>(cursor: Cursor<'s>, name: &str) -> Cursor<'s> {
+    let end = cursor.rest.match_indices("</").find_map(|(offset, prefix)| {
+        let start = offset + prefix.len();
+        let (candidate, tail) = cursor.rest.get(start..)?.split_at_checked(name.len())?;
+        (candidate.eq_ignore_ascii_case(name)
+            && tail.starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>')))
+        .then_some(start + name.len())
+    });
+    cursor.advance(end.unwrap_or(cursor.rest.len()))
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TagClosing {
+    #[default]
+    Open,
+    SelfClosing,
+}
+
+struct ParsedAttributes<'s> {
+    attributes: Vec<Attribute>,
+    closing: TagClosing,
+    cursor: Cursor<'s>,
+}
+
 /// Stops at `>` without consuming it. Only a final slash closes the tag.
-fn html_attributes(mut cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
-    let mut self_closing = false;
+fn html_attributes(mut cursor: Cursor<'_>) -> ParsedAttributes<'_> {
+    let mut closing = TagClosing::Open;
     let attributes = std::iter::from_fn(|| {
         cursor = cursor.skip_space();
         let c = cursor.peek().filter(|c| *c != '>')?;
-        self_closing = c == '/';
+        closing = match c {
+            '/' => TagClosing::SelfClosing,
+            _ => TagClosing::Open,
+        };
         let (attr, next) = html_attribute(cursor);
         cursor = next;
         Some(attr)
     })
     .flatten()
     .collect();
-    (attributes, self_closing, cursor)
+    ParsedAttributes { attributes, closing, cursor }
 }
 
 fn html_attribute(cursor: Cursor<'_>) -> (Option<Attribute>, Cursor<'_>) {
@@ -486,7 +515,7 @@ mod tests {
     )]
     #[case::maud_blocks_escaped_quote_and_shorthands(
         Syntax::Maud,
-        r#"html! { sl-button.primary#cta[is_active] variant="a\"b" { @let x = 1; sl-icon name="x"; } }"#,
+        r#"html! { sl-button.primary #cta[is_active] variant="a\"b" { @let x = 1; sl-icon name="x"; } }"#,
         &[("sl-button", &[("variant", Some("a\"b"))][..]), ("sl-icon", &[("name", Some("x"))][..])],
     )]
     fn zero_alloc_fold_steps_parses_html_and_maud(
@@ -511,5 +540,43 @@ mod tests {
         let wanted: Vec<ActualTag<'_>> =
             expected.iter().map(|(n, attrs)| (*n, attrs.to_vec())).collect();
         assert_eq!(summary, wanted);
+    }
+
+    #[test]
+    fn findings_preserve_tag_names_and_closest_suggestions() {
+        let generated = html::Elements::new("../../tests/fixtures/button.json").generate().unwrap();
+        let findings = Linter::new(&generated).check(
+            "<sl-buton></sl-buton>\n<sl-button varint=\"x\" variant=\"oops\"><span slot=\"prefx\"></span></sl-button>",
+            Syntax::Html,
+        );
+        assert_eq!(
+            findings,
+            [
+                MarkupFinding::UnknownElement {
+                    line: 1,
+                    tag: "sl-buton".parse().unwrap(),
+                    suggestion: Some("sl-button".to_owned()),
+                },
+                MarkupFinding::UnknownAttribute {
+                    line: 2,
+                    tag: "sl-button".parse().unwrap(),
+                    name: "varint".to_owned(),
+                    suggestion: Some("variant".to_owned()),
+                },
+                MarkupFinding::BadValue {
+                    line: 2,
+                    tag: "sl-button".parse().unwrap(),
+                    name: "variant".to_owned(),
+                    value: "oops".to_owned(),
+                    allowed: ["primary", "danger", "2x"].map(str::to_owned).to_vec(),
+                },
+                MarkupFinding::UnknownSlot {
+                    line: 2,
+                    tag: "sl-button".parse().unwrap(),
+                    slot: "prefx".to_owned(),
+                    suggestion: Some("prefix".to_owned()),
+                },
+            ]
+        );
     }
 }

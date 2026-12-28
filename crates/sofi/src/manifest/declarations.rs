@@ -268,8 +268,12 @@ pub(crate) trait DeclarationSource {
 }
 
 impl DeclarationSource for LoadedDeclarations<'_> {
-    fn arena<'a>(&'a self, _allocator: &'a Allocator) -> ArenaDeclarations<'a> {
-        ArenaDeclarations { declarations: &self.graph, modules: ModuleIndex::Loaded(&self.modules) }
+    fn arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a> {
+        ArenaDeclarations {
+            allocator,
+            declarations: &self.graph,
+            modules: ModuleIndex::Loaded(&self.modules),
+        }
     }
 }
 
@@ -281,9 +285,9 @@ impl DeclarationSource for Declarations {
             .iter()
             .filter_map(|(path, file)| Some((path.as_path(), file.source.as_deref()?)))
             .filter_map(|(path, source)| Some((path, parse_program(allocator, source)?)))
-            .map(|(path, program)| (path, build_arena_module(program)))
+            .map(|(path, program)| (path, build_arena_module(allocator, program)))
             .collect();
-        ArenaDeclarations { declarations: self, modules: ModuleIndex::Fixture(modules) }
+        ArenaDeclarations { allocator, declarations: self, modules: ModuleIndex::Fixture(modules) }
     }
 }
 
@@ -318,6 +322,7 @@ pub(crate) struct ArenaModule<'a> {
 /// All `.d.ts` files of a [`Declarations`] parsed once into a single stack-scoped
 /// [`oxc_allocator::Allocator`] with zero `unsafe`.
 pub(crate) struct ArenaDeclarations<'a> {
+    allocator: &'a Allocator,
     declarations: &'a Declarations,
     modules: ModuleIndex<'a>,
 }
@@ -343,6 +348,7 @@ fn preferred_entry(types_dir: &Path, module: &str) -> PathBuf {
 /// The declaration files that `manifest` names: its modules and the modules
 /// its types refer to.
 pub(crate) fn entries(types_dir: &Path, manifest: &Manifest) -> BTreeSet<PathBuf> {
+    let local = manifest.local_packages();
     manifest
         .modules
         .iter()
@@ -351,7 +357,7 @@ pub(crate) fn entries(types_dir: &Path, manifest: &Manifest) -> BTreeSet<PathBuf
                 .declarations
                 .iter()
                 .flat_map(type_references)
-                .filter(|reference| reference.package.is_none())
+                .filter(|reference| local.is_local(reference))
                 .filter_map(|reference| reference.module.as_deref());
             std::iter::once(module.path.as_str()).chain(referenced)
         })
@@ -364,7 +370,9 @@ fn type_references(declaration: &cem::Declaration) -> impl Iterator<Item = &Refe
     let attributes = declaration.attributes.iter().map(|item| &item.ty);
     let members = declaration.members.iter().map(|item| &item.ty);
     let events = declaration.events.iter().map(|item| &item.ty);
-    attributes.chain(members).chain(events).flatten().flat_map(|ty| &ty.references)
+    attributes.chain(members).chain(events).flatten().flat_map(|ty| {
+        ty.references.iter().chain(ty.fallback.iter().flat_map(|fb| fb.references.iter()))
+    })
 }
 
 impl Declarations {
@@ -502,6 +510,10 @@ pub(crate) struct TargetQuery<'a, 'n> {
 }
 
 impl<'a> ArenaDeclarations<'a> {
+    pub(crate) const fn allocator(&self) -> &'a Allocator {
+        self.allocator
+    }
+
     pub(crate) fn declarations(&self) -> &'a Declarations {
         self.declarations
     }
@@ -694,7 +706,7 @@ fn search_binding<'a>(
             .collect::<BTreeSet<_>>()
     };
     if module.stars.len() > 1
-        && !visits.record((file, link.name.to_owned(), link.namespace, depth, packages()))
+        && !crate::record(visits, (file, link.name.to_owned(), link.namespace, depth, packages()))
     {
         return None;
     }
@@ -771,7 +783,7 @@ pub(crate) fn parse_in<'a>(
     let Some(program) = parse_program(allocator, allocator.alloc_str(source)) else {
         return (DeclarationFile::default(), None);
     };
-    let module = build_arena_module(program);
+    let module = build_arena_module(allocator, program);
     let file = bindings(&module, program, resolve);
     (file, Some(module))
 }
@@ -860,9 +872,10 @@ fn parse_program<'a>(allocator: &'a Allocator, source: &'a str) -> Option<&'a Pr
 }
 
 // Unlike import edges, bindings belong only to the outer module, not nested scopes.
-fn build_arena_module<'a>(program: &'a Program<'a>) -> ArenaModule<'a> {
+fn build_arena_module<'a>(allocator: &'a Allocator, program: &'a Program<'a>) -> ArenaModule<'a> {
     let statements = program.body.iter().map(module_statement);
-    let types: BTreeMap<_, _> = statements.clone().flat_map(type_bindings).collect();
+    let types: BTreeMap<_, _> =
+        statements.clone().flat_map(|stmt| type_bindings(allocator, stmt)).collect();
     let values = statements.clone().flat_map(variables).filter_map(value_binding).collect();
     let class_params = statements
         .filter_map(class_declaration)
@@ -945,7 +958,10 @@ fn interface_declaration<'a>(stmt: &'a Statement<'a>) -> Option<&'a TSInterfaceD
     Some(iface)
 }
 
-fn type_bindings<'a>(stmt: &'a Statement<'a>) -> impl Iterator<Item = (&'a str, ArenaTypeDef<'a>)> {
+fn type_bindings<'a>(
+    allocator: &'a Allocator,
+    stmt: &'a Statement<'a>,
+) -> impl Iterator<Item = (&'a str, ArenaTypeDef<'a>)> {
     let import = if let Statement::ImportDeclaration(import) = stmt { Some(import) } else { None };
     import
         .into_iter()
@@ -958,7 +974,7 @@ fn type_bindings<'a>(stmt: &'a Statement<'a>) -> impl Iterator<Item = (&'a str, 
                 .filter_map(import_names)
                 .map(move |(local, name)| (local, ArenaTypeDef::Import { from, name }))
         })
-        .chain(local_type(stmt))
+        .chain(local_type(allocator, stmt))
 }
 
 fn import_names<'a>(spec: &ImportDeclarationSpecifier<'a>) -> Option<(&'a str, &'a str)> {
@@ -970,12 +986,15 @@ fn import_names<'a>(spec: &ImportDeclarationSpecifier<'a>) -> Option<(&'a str, &
     Some((spec.name().as_str(), name))
 }
 
-fn local_type<'a>(stmt: &'a Statement<'a>) -> Option<(&'a str, ArenaTypeDef<'a>)> {
+fn local_type<'a>(
+    allocator: &'a Allocator,
+    stmt: &'a Statement<'a>,
+) -> Option<(&'a str, ArenaTypeDef<'a>)> {
     if let Statement::TSTypeAliasDeclaration(alias) = stmt {
         return Some((alias.id.name.as_str(), alias_def(alias)));
     }
     if let Statement::TSEnumDeclaration(en) = stmt {
-        return Some((en.id.name.as_str(), ArenaTypeDef::Enum(enum_members(en)?)));
+        return Some((en.id.name.as_str(), ArenaTypeDef::Enum(enum_members(allocator, en)?)));
     }
     let iface = interface_declaration(stmt)?;
     Some((iface.id.name.as_str(), ArenaTypeDef::Interface(iface)))
@@ -1008,13 +1027,13 @@ fn value_binding<'a>(decl: &'a VariableDeclarator<'a>) -> Option<(&'a str, Arena
     Some((id.name.as_str(), value))
 }
 
-fn enum_members(en: &TSEnumDeclaration<'_>) -> Option<Vec<UnionMember>> {
+fn enum_members(allocator: &Allocator, en: &TSEnumDeclaration<'_>) -> Option<Vec<UnionMember>> {
     let name = en.id.name.as_str();
     en.body
         .members
         .iter()
         .scan((Some(0.0), BTreeMap::new()), |(next, prior), member| {
-            Some(enum_member(member, name, next, prior))
+            Some(enum_member(allocator, member, name, (next, prior)))
         })
         .collect()
 }
@@ -1028,10 +1047,10 @@ fn enum_reference<'a>(expr: &Expression<'a>, name: &str) -> Option<&'a str> {
 }
 
 fn enum_member<'a>(
+    allocator: &Allocator,
     member: &TSEnumMember<'a>,
     name: &str,
-    next: &mut Option<f64>,
-    prior: &mut BTreeMap<&'a str, f64>,
+    (next, prior): (&mut Option<f64>, &mut BTreeMap<&'a str, f64>),
 ) -> Option<UnionMember> {
     if matches!(member.id, TSEnumMemberName::ComputedTemplateString(_)) {
         return None;
@@ -1045,7 +1064,7 @@ fn enum_member<'a>(
                 label: Some(label.to_owned()),
             });
         }
-        Some(expr) => crate::numbers::evaluate(expr, |reference| {
+        Some(expr) => crate::numbers::evaluate(allocator, expr, |reference| {
             prior.get(enum_reference(reference, name)?).copied()
         })?,
         None => (*next)?,
@@ -1245,7 +1264,7 @@ mod tests {
         assert_eq!(read("Pair<U, boolean>"), read("[number, boolean, string]"));
         assert_eq!(read("Wrapped<Local>"), read("Boxed<Local[]>"));
         assert_eq!(read("MaybeMany<number | undefined>"), read("number | undefined | number[]"));
-        assert!(read("MaybeMany<number | undefined>[]").kind.is_unknown());
+        assert!(read("MaybeMany<number | undefined>[]").kind.unmodelled().is_some());
         assert_eq!(
             ["Callbacks<(value: string) => void>", "Callbacks<Handler>"]
                 .map(|text| read(text).kind),
@@ -1261,8 +1280,8 @@ mod tests {
                 }
             ))
         );
-        assert!(read("Id<Missing>").kind.is_unknown());
-        assert!(read("Loop<Local>").kind.is_unknown());
+        assert!(read("Id<Missing>").kind.unmodelled().is_some());
+        assert!(read("Loop<Local>").kind.unmodelled().is_some());
     }
 
     #[cfg(feature = "packages")]
@@ -1440,5 +1459,19 @@ mod tests {
             ),
             LookupOutcome::OpaqueOrCutoff
         ));
+    }
+
+    #[test]
+    fn entries_discovers_modules_referenced_only_by_expanded_type_fallback() {
+        let json = r#"{"modules": [{"path": "root.js", "declarations": [
+            {"name": "El", "customElement": true, "tagName": "x-el", "attributes": [
+                {"name": "kind", "type": {"text": "PrimaryOpaque"},
+                 "expandedType": {"text": "FallbackAlias", "references": [{"name": "FallbackAlias", "module": "fallback.js"}]}}
+            ]}
+        ]}]}"#;
+        let manifest: crate::manifest::cem::Manifest = serde_json::from_str(json).unwrap();
+        let discovered = crate::manifest::declarations::entries(Path::new(""), &manifest);
+        assert!(discovered.contains(Path::new("root.d.ts")));
+        assert!(discovered.contains(Path::new("fallback.d.ts")));
     }
 }

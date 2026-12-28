@@ -12,7 +12,6 @@ use sofi_types::{
     element::TagName,
     reconcile::GENERATED_HEADER,
 };
-use syn::ext::IdentExt as _;
 
 use crate::lint::{
     self,
@@ -22,7 +21,7 @@ use crate::lint::{
 /// Kind of project source file scanned for component mentions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    /// HTML, Askama, or Jinja template markup.
+    /// HTML or Jinja template markup.
     Html,
     /// Rust source (`.rs`), including Maud `html!`, identifiers, and quoted tags.
     Rust,
@@ -37,6 +36,20 @@ pub struct SourceFile {
     pub text: String,
 }
 
+/// Whether all source files were tokenized and scanned completely.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ScanCompleteness {
+    #[default]
+    Complete,
+    Incomplete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenContext {
+    Normal,
+    AfterTick,
+}
+
 /// Custom element tags and Rust identifiers discovered in project source files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsedMentions {
@@ -44,7 +57,7 @@ pub struct UsedMentions {
     markup: BTreeSet<String>,
     idents: BTreeSet<String>,
     data_attributes: BTreeSet<String>,
-    incomplete: bool,
+    completeness: ScanCompleteness,
 }
 
 #[derive(Default)]
@@ -53,7 +66,7 @@ struct Scan {
     markup: crate::Seen<String>,
     idents: crate::Seen<String>,
     data_attributes: crate::Seen<String>,
-    incomplete: bool,
+    completeness: ScanCompleteness,
 }
 
 impl UsedMentions {
@@ -99,7 +112,7 @@ impl UsedMentions {
     ) -> Self {
         match crate::files::read::project_sources(root, skip_vendor_dir, scan) {
             Ok(files) => Self::scan(&files),
-            Err(_) => Self { incomplete: true, ..Self::default() },
+            Err(_) => Self { completeness: ScanCompleteness::Incomplete, ..Self::default() },
         }
     }
 
@@ -108,13 +121,17 @@ impl UsedMentions {
     /// from other files remain available but pruning is disabled.
     #[must_use]
     pub fn scan(files: &[SourceFile]) -> Self {
-        let scan = files.iter().filter(|f| !is_generated(&f.text)).fold(Scan::default(), scan_file);
+        Self::scan_iter(files.iter())
+    }
+
+    pub(crate) fn scan_iter<'a>(files: impl Iterator<Item = &'a SourceFile>) -> Self {
+        let scan = files.filter(|f| !is_generated(&f.text)).fold(Scan::default(), scan_file);
         Self {
-            tags: scan.quoted.into_keys().chain(scan.markup.iter().cloned()).collect(),
-            markup: scan.markup.into_keys().collect(),
-            idents: scan.idents.into_keys().collect(),
-            data_attributes: scan.data_attributes.into_keys().collect(),
-            incomplete: scan.incomplete,
+            tags: scan.quoted.into_iter().chain(scan.markup.iter().cloned()).collect(),
+            markup: scan.markup,
+            idents: scan.idents,
+            data_attributes: scan.data_attributes,
+            completeness: scan.completeness,
         }
     }
 
@@ -143,11 +160,12 @@ impl UsedMentions {
     }
 
     fn matches_name(&self, tag: &str, struct_name: &str) -> bool {
-        self.incomplete || self.tags.contains(tag) || self.idents.contains(struct_name)
+        self.completeness == ScanCompleteness::Incomplete
+            || self.tags.contains(tag)
+            || self.idents.contains(struct_name)
     }
 
     /// Retains components mentioned by tag, struct or variant, or all if scanning was incomplete.
-    #[cfg(any(feature = "build", test))]
     pub(crate) fn matches(&self, tag: &str, struct_name: &str, variant_name: &str) -> bool {
         self.matches_name(tag, struct_name) || self.idents.contains(variant_name)
     }
@@ -158,22 +176,17 @@ impl UsedMentions {
 pub(crate) fn reachable_tags<'a>(
     elements: &'a [Element],
     renamed_tags: impl Iterator<Item = &'a str>,
-    struct_names: &[String],
+    names: impl Iterator<Item = (String, String)>,
     mentions: &UsedMentions,
 ) -> BTreeSet<String> {
     let mut frontier: BTreeSet<usize> = elements
         .iter()
         .zip(renamed_tags)
-        .zip(struct_names)
+        .zip(names)
         .enumerate()
-        .filter(|(_, ((el, renamed_tag), struct_name))| {
+        .filter(|(_, ((el, renamed_tag), (struct_name, variant)))| {
             let original = el.manifest_tag.as_str();
-            mentions.matches_name(renamed_tag, struct_name)
-                || (original != *renamed_tag && mentions.tags.contains(original))
-                || (!mentions.idents.is_empty()
-                    && mentions
-                        .idents
-                        .contains(&sofi_codegen::engine::tooling::variant_base(&el.manifest_tag)))
+            mentions.matches(renamed_tag, struct_name, variant) || mentions.tags.contains(original)
         })
         .map(|(idx, _)| idx)
         .collect();
@@ -192,10 +205,10 @@ pub(crate) fn reachable_tags<'a>(
             .filter_map(|&idx| elements.get(idx))
             .flat_map(|el| el.dependency_tags.iter())
             .filter_map(|dep| by_tag.get_or_insert_with(index).get(dep.as_str()).copied())
-            .filter(|&idx| visited.record(idx))
+            .filter(|&idx| crate::record(&mut visited, idx))
             .collect();
     }
-    visited.into_keys().filter_map(|idx| elements.get(idx).map(|el| el.tag.to_string())).collect()
+    visited.into_iter().filter_map(|idx| elements.get(idx).map(|el| el.tag.to_string())).collect()
 }
 
 /// Returns [`Diagnostic::UnusedDataAttribute`] for each configured name absent from complete scans.
@@ -204,7 +217,7 @@ pub fn unused_data_attributes(
     configured: &BTreeSet<DataAttributeName>,
     mentions: &UsedMentions,
 ) -> Vec<Diagnostic> {
-    if mentions.incomplete {
+    if mentions.completeness == ScanCompleteness::Incomplete {
         return Vec::new();
     }
     configured
@@ -235,10 +248,10 @@ fn record_markup(mentions: &mut Scan, tags: impl IntoIterator<Item = lint::Start
 
 fn record_tag(mentions: &mut Scan, tag: lint::StartTag) {
     if is_custom_tag(&tag.name) {
-        mentions.markup.record(tag.name);
+        crate::record(&mut mentions.markup, tag.name);
     }
     for (attr, _) in tag.attributes.into_iter().filter(|(attr, _)| attr.starts_with("data-")) {
-        mentions.data_attributes.record(attr);
+        crate::record(&mut mentions.data_attributes, attr);
     }
 }
 
@@ -249,29 +262,33 @@ fn is_custom_tag(name: &str) -> bool {
 fn scan_rust(text: &str, mentions: &mut Scan) {
     let Ok(stream) = text.parse::<TokenStream>() else {
         // Missing mentions are not evidence of unused components in an unfinished file.
-        mentions.incomplete = true;
+        mentions.completeness = ScanCompleteness::Incomplete;
         return;
     };
-    maud_invocations::walk(text, stream).fold(false, |lifetime, event| match event {
-        Event::Token(token) => scan_token(token, lifetime, mentions),
+    maud_invocations::walk(text, stream).fold(TokenContext::Normal, |context, event| match event {
+        Event::Token(token) => scan_token(token, context, mentions),
         Event::Tag(tag) => {
             record_markup(mentions, [tag]);
-            lifetime
+            context
         }
     });
 }
 
 // A tick marks the next identifier as a lifetime or label, not a component.
-fn scan_token(token: TokenTree, lifetime: bool, mentions: &mut Scan) -> bool {
+fn scan_token(token: TokenTree, context: TokenContext, mentions: &mut Scan) -> TokenContext {
     match token {
-        TokenTree::Ident(ident) if !lifetime => {
-            mentions.idents.record(ident.unraw().to_string());
+        TokenTree::Ident(ident) if context == TokenContext::Normal => {
+            let name = ident.to_string();
+            crate::record(
+                &mut mentions.idents,
+                name.strip_prefix("r#").map(str::to_owned).unwrap_or(name),
+            );
         }
-        TokenTree::Group(_) | TokenTree::Ident(_) => {}
         TokenTree::Literal(literal) => collect_literal(literal, mentions),
-        TokenTree::Punct(punct) => return punct.as_char() == '\'',
+        TokenTree::Punct(punct) if punct.as_char() == '\'' => return TokenContext::AfterTick,
+        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) => {}
     }
-    false
+    TokenContext::Normal
 }
 
 fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
@@ -279,10 +296,10 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
     let text = literal.value();
     record_markup(mentions, lint::html_tags(&text));
     if is_custom_tag(&text) {
-        mentions.quoted.record(text.clone());
+        crate::record(&mut mentions.quoted, text.clone());
     }
     if text.starts_with("data-") {
-        mentions.data_attributes.record(text);
+        crate::record(&mut mentions.data_attributes, text);
     }
 }
 
@@ -356,7 +373,9 @@ mod tests {
         let kept = reachable_tags(
             &elements,
             ["ui-a", "ui-b", "ui-c"].into_iter(),
-            &["First", "Second", "Other"].map(String::from),
+            [("First", "XA"), ("Second", "XB"), ("Other", "XC")]
+                .into_iter()
+                .map(|(builder, variant)| (builder.into(), variant.into())),
             &mentions,
         );
         assert_eq!(kept, BTreeSet::from(["x-a".into(), "x-b".into()]));

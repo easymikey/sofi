@@ -1,60 +1,13 @@
-//! Maud bindings and typed templates.
-//!
-//! [`Maud`] generates `maud::Render` implementations and `script_tags_markup`.
-//!
-//! A build script needs `sofi` with the `maud` feature as a build-dependency:
+//! Generates Maud bindings (`maud::Render` and `script_tags_markup`) and typed template schemas.
 //!
 //! ```no_run
-//! // build.rs: one file, every element
 //! fn main() -> Result<(), sofi::maud::Errors> {
 //!     sofi::maud::build("node_modules/x-kit/custom-elements.json")
 //! }
 //! ```
 //!
-//! With settings; a glob or a rename rule that does not parse fails where it
-//! is parsed:
-//!
-//! ```no_run
-//! use sofi::maud::{Elements, Codegen};
-//!
-//! fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
-//!         .only(["x-*".parse()?])
-//!         .except(["x-icon".parse()?])
-//!         .rename(["x-*=acme-*".parse()?]);
-//!     Ok(Codegen::file("elements.rs", elements).run()?)
-//! }
-//! ```
-//!
-//! Two libraries in one crate; nothing is written when either fails:
-//!
-//! ```no_run
-//! use sofi::maud::{Elements, Errors, Codegen};
-//!
-//! fn main() -> Result<(), Errors> {
-//!     Codegen::from([
-//!         Codegen::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
-//!         Codegen::file("material.rs", Elements::new("vendor/material.json")),
-//!     ])
-//!     .run()
-//! }
-//! ```
-//!
-//! The generated code needs `maud = "0.27"` in `[dependencies]`. The crate
-//! includes the file and uses `new()` and one setter per attribute. For example,
-//! with a kit that defines `sl-button` and its `danger` variant:
-//!
-//! ```ignore
-//! include!(concat!(env!("OUT_DIR"), "/elements.rs"));
-//!
-//! fn delete_form() -> maud::Markup {
-//!     maud::html! {
-//!         form {
-//!             (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" }))
-//!         }
-//!     }
-//! }
-//! ```
+// The typed-maud consumer runs this example with its generated OUT_DIR.
+#![doc = concat!("```text\n", include_str!("maud_delete_form.rs"), "```")]
 
 use std::path::PathBuf;
 
@@ -65,24 +18,21 @@ pub use crate::{Codegen, Errors};
 /// The elements of a manifest, generated with [`Maud`].
 pub type Elements = crate::Elements<Maud>;
 
-/// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
-/// `manifest` with [`TypedMaud`], and prints the cargo lines.
+/// Writes `$OUT_DIR/elements.rs` from `manifest` with [`TypedMaud`] and prints Cargo watch directives.
 ///
-/// Use [`Elements`] instead to include the same manifest more than once in a crate
-/// without exporting duplicate schema macros.
+/// Use [`Elements`] instead to include the same manifest multiple times without duplicate schema macros.
+///
+/// # Errors
+///
+/// Returns [`Errors`] if reading, generating, or writing fails.
 ///
 /// # Examples
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::maud::Errors> {
-/// sofi::maud::build("vendor/custom-elements.json")?;
-/// # Ok(())
+/// sofi::maud::build("vendor/custom-elements.json")
 /// # }
 /// ```
-///
-/// # Errors
-///
-/// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
     crate::Elements::<TypedMaud>::build(manifest)
 }

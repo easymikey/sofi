@@ -81,8 +81,8 @@ pub(in crate::engine) const RESERVED_METHODS: [&str; 7] =
     ["new", "default", "clone", "into", "to_string", "add_class", "map_if"];
 
 /// Names reserved on SSR element structs for streaming and global attributes.
-pub(in crate::engine) const SSR_RESERVED_METHODS: [&str; 8] =
-    ["new", "default", "clone", "into", "to_string", "add_class", "map_if", "attr"];
+pub(in crate::engine) const SSR_RESERVED_METHODS: [&str; 9] =
+    ["new", "default", "clone", "into", "to_string", "add_class", "map_if", "attr", "write_html"];
 
 /// What [`client`] gives an element struct.
 pub(in crate::engine) struct Globals {
@@ -258,15 +258,22 @@ fn ssr_schema_field((name, kind): (&str, Global)) -> TokenStream {
     quote! { #name #setter #flag }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum DeprecationAttrs {
+    Omit,
+    Forward,
+}
+
 /// `__sofi_globals!`, which the SSR element structs call for the setters of their
 /// global attributes, delegating to `self.0` (`ElementBuf`).
 ///
-/// With `deprecated`, a call may lead with attributes for its `impl`.
-pub(in crate::engine) fn setter_macro(deprecated: bool) -> TokenStream {
-    let (lead, attrs) = if deprecated {
-        (Some(quote! { $(#[$attr:meta])* }), Some(quote! { $(#[$attr])* }))
-    } else {
-        (None, None)
+/// With [`DeprecationAttrs::Forward`], a call may lead with attributes for its `impl`.
+pub(in crate::engine) fn setter_macro(deprecated: DeprecationAttrs) -> TokenStream {
+    let (lead, attrs) = match deprecated {
+        DeprecationAttrs::Forward => {
+            (Some(quote! { $(#[$attr:meta])* }), Some(quote! { $(#[$attr])* }))
+        }
+        DeprecationAttrs::Omit => (None, None),
     };
     quote! {
         /// Setters for the HTML global attributes an element struct has.
@@ -353,7 +360,7 @@ pub(in crate::engine) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) ->
                 Some(std::borrow::Cow::Borrowed(self))
             }
         }
-        impl<T: #opt_str + ?Sized> #opt_str for &T {
+        impl<T: #opt_str + ?core::marker::Sized> #opt_str for &T {
             fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
                 (**self).as_opt_cow()
             }
@@ -382,23 +389,30 @@ pub(in crate::engine) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) ->
     }
 }
 
+#[derive(Clone, Copy)]
+enum NumConversion {
+    Identity,
+    Widen,
+    LossyCast,
+}
+
 fn opt_num_tokens(opt_num: &Ident) -> TokenStream {
     let impls = [
-        ("f64", false),
-        ("f32", false),
-        ("i8", false),
-        ("i16", false),
-        ("i32", false),
-        ("u8", false),
-        ("u16", false),
-        ("u32", false),
-        ("i64", true),
-        ("isize", true),
-        ("u64", true),
-        ("usize", true),
+        ("f64", NumConversion::Identity),
+        ("f32", NumConversion::Widen),
+        ("i8", NumConversion::Widen),
+        ("i16", NumConversion::Widen),
+        ("i32", NumConversion::Widen),
+        ("u8", NumConversion::Widen),
+        ("u16", NumConversion::Widen),
+        ("u32", NumConversion::Widen),
+        ("i64", NumConversion::LossyCast),
+        ("isize", NumConversion::LossyCast),
+        ("u64", NumConversion::LossyCast),
+        ("usize", NumConversion::LossyCast),
     ]
     .into_iter()
-    .map(|(name, cast)| num_impl(opt_num, name, cast));
+    .map(|(name, conversion)| num_impl(opt_num, name, conversion));
     quote! {
         #[doc(hidden)]
         pub trait #opt_num: Copy {
@@ -413,17 +427,15 @@ fn opt_num_tokens(opt_num: &Ident) -> TokenStream {
     }
 }
 
-fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
+fn num_impl(opt_num: &Ident, name: &str, conversion: NumConversion) -> TokenStream {
     let ty = format_ident!("{name}");
-    let (allow, expr) = if cast {
-        (
+    let (allow, expr) = match conversion {
+        NumConversion::LossyCast => (
             Some(quote! { #[allow(clippy::as_conversions, clippy::cast_precision_loss)] }),
             quote! { Some(self as f64) },
-        )
-    } else if name == "f64" {
-        (None, quote! { Some(self) })
-    } else {
-        (None, quote! { Some(f64::from(self)) })
+        ),
+        NumConversion::Identity => (None, quote! { Some(self) }),
+        NumConversion::Widen => (None, quote! { Some(f64::from(self)) }),
     };
     quote! {
         impl #opt_num for #ty {
@@ -435,17 +447,24 @@ fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum JsNumberHelper {
+    Absent,
+    Included,
+}
+
 /// Standalone `ElementBuf` helper emitted once per generated SSR module.
-pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream {
-    let set_num = has_js_number.then(|| {
-        quote! {
+pub(in crate::engine) fn element_buf(buf_name: &Ident, js_number: JsNumberHelper) -> TokenStream {
+    let set_num = match js_number {
+        JsNumberHelper::Included => Some(quote! {
             fn set_num(&mut self, name: &'static str, val: f64) {
                 let mut out = String::new();
                 let _ = write_js_number(&mut out, val);
                 self.set_entry(std::borrow::Cow::Borrowed(name), Some(out));
             }
-        }
-    });
+        }),
+        JsNumberHelper::Absent => None,
+    };
     let slots_and_write = element_buf_slots_and_write();
     let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
@@ -461,7 +480,7 @@ pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> T
         impl #buf_name {
             #[allow(clippy::disallowed_methods)]
             fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-                if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+                if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&name)) {
                     entry.1 = val;
                 } else {
                     self.attrs.push((name, val));
@@ -481,7 +500,7 @@ pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> T
             }
 
             fn remove(&mut self, name: &str) {
-                self.attrs.retain(|(k, _)| k != name);
+                self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
             }
 
             #set_num
@@ -495,7 +514,7 @@ pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> T
                 if class.is_empty() {
                     return;
                 }
-                match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+                match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
                     Some((_, Some(existing))) if !existing.trim().is_empty() => {
                         let _ = core::fmt::Write::write_char(existing, ' ');
                         let _ = core::fmt::Write::write_str(existing, class);
@@ -520,7 +539,7 @@ pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> T
             #slots_and_write
         }
 
-        fn write_attr<W: core::fmt::Write + ?Sized>(
+        fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
             f: &mut W,
             name: &str,
             val: Option<&str>,
@@ -552,7 +571,7 @@ fn element_buf_slots_and_write() -> TokenStream {
             }
         }
 
-        fn write_to<W: core::fmt::Write + ?Sized>(
+        fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
             &self,
             f: &mut W,
             open: &str,

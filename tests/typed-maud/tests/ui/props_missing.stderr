@@ -1,0 +1,24 @@
+error[E0277]: `Label` is missing required prop `text`
+  --> tests/ui/props_missing.rs:17:34
+   |
+17 |     let _ = maud::Render::render(&Label::new());
+   |             -------------------- ^^^^^^^^^^^^^ set it with `text=...`
+   |             |
+   |             required by a bound introduced by this call
+   |
+help: the trait `____SofiPropsBuilderLabelPropsHasS0<String>` is not implemented for `____SofiPropsBuilderLabelPropsUnset`
+  --> tests/ui/props_missing.rs:2:14
+   |
+ 2 |     #[derive(kitgen::Props)]
+   |              ^^^^^^^^^^^^^
+help: the trait `____SofiPropsBuilderLabelPropsHasS0<T>` is implemented for `____SofiPropsBuilderLabelPropsSet<T>`
+  --> tests/ui/props_missing.rs:2:14
+   |
+ 2 |     #[derive(kitgen::Props)]
+   |              ^^^^^^^^^^^^^
+note: required for `__SofiPropsBuilderLabelProps<fn(LabelProps) -> PreEscaped<String>>` to implement `Render`
+  --> tests/ui/props_missing.rs:2:14
+   |
+ 2 |     #[derive(kitgen::Props)]
+   |              ^^^^^^^^^^^^^ type parameter would need to implement `Render`
+   = note: this error originates in the derive macro `kitgen::Props` (in Nightly builds, run with -Z macro-backtrace for more info)

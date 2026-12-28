@@ -1,0 +1,8 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "render(&error, format).join(\"\\n\")"
+---
+  × cannot download kit@1.0.0
+  ╰─▶   × packages.example returned HTTP 403 for kit
+        help: check read permission on packages.example
+              Run `sofi explain SOFI0315` for details.

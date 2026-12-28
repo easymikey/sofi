@@ -2,40 +2,49 @@
 
 use std::path::{Path, PathBuf};
 
-use sofi_types::{package_name::PackageName, range::Version};
+use sofi_types::{package_name::PackageName, pin};
 
 use crate::{
     command::{Command, read_document},
-    error,
     file::Paths,
-    plan::{Plan, Project, answer::Read},
+    plan::{Plan, Project},
     report::{Format, IntoReport, Report},
-    resolve::PreferredVersions,
 };
 
 /// Lists the pinned versions of the config.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Pins {
     /// The config file to read
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the pins are printed: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
 impl Command for Pins {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //                      pure:   the flags
-            .read() //                           effect: sofi.toml
-            .try_map(PinListing::from_config) // pure:   text -> PinListing
-            .report() //                         pure:   PinListing -> Report
+            .ready(self) //                                  pure:   the flags
+            .read() //                                       effect: sofi.toml
+            .try_map(read_document) //                       pure:   the validated document
+            .map(pin_listing) //                             pure:   the pins in name order
+            .report() //                                     pure:   PinListing -> Report
     }
 
     fn format(&self) -> Format {
         self.format
     }
+}
+
+fn pin_listing(
+    (_, _, doc, lock, _): (
+        Pins,
+        String,
+        crate::config::ConfigDocument,
+        Option<crate::command::Lockfile>,
+        crate::registries::Registries,
+    ),
+) -> PinListing {
+    PinListing(lock.map(|l| l.pins).unwrap_or_else(|| doc.pins()))
 }
 
 impl Paths for Pins {
@@ -47,37 +56,28 @@ impl Paths for Pins {
 /// The pins of a config, in the order of their names.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct PinListing {
-    versions: PreferredVersions,
-}
-
-impl PinListing {
-    /// The config file read: its pins, and nothing else of it.
-    fn from_config(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (_, _, doc, _) = read_document(read)?;
-        let versions = doc.stored_pins().versions();
-        Ok(Self { versions })
-    }
-}
+struct PinListing(pin::Pins);
 
 /// A line per pin; nothing is written.
 impl IntoReport for PinListing {
     fn report(self, format: Format) -> Report {
-        let line = |(name, version): (PackageName, Version)| match format {
-            Format::Text => format!("{name} {version}"),
+        let line = |(name, pin): (&PackageName, &pin::Pin)| match format {
+            Format::Text => format!("{name} {}", pin.version),
             Format::Json => serde_json::json!({
                 "kind": "pin",
-                "name": name.to_string(),
-                "version": version.to_string(),
+                "name": name.as_str(),
+                "version": pin.version,
             })
             .to_string(),
         };
-        Report { lines: self.versions.into_iter().map(line).collect(), ..Report::default() }
+        Report { lines: self.0.iter().map(line).collect(), ..Report::default() }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use rstest::rstest;
 
     use crate::{
@@ -173,5 +173,39 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[case::json(Format::Json)]
     fn the_format_of_the_command_is_the_flag(#[case] format: Format) {
         assert_eq!(Command::format(&pins(format)), format);
+    }
+
+    #[test]
+    fn cargo_toml_without_inline_pins_reads_pins_from_sofi_lock() -> TestResult {
+        let cargo =
+            "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nlit = \"^3\"\n";
+        let lock = "[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+        let answers = Responses {
+            read: [
+                (PathBuf::from("sofi.toml"), Ok(File::Missing { path: "sofi.toml".into() })),
+                (
+                    PathBuf::from("Cargo.toml"),
+                    Ok(File::Found {
+                        path: "Cargo.toml".into(),
+                        bytes: cargo.as_bytes().to_vec(),
+                        mode: None,
+                    }),
+                ),
+                (
+                    PathBuf::from("sofi.lock"),
+                    Ok(File::Found {
+                        path: "sofi.lock".into(),
+                        bytes: lock.as_bytes().to_vec(),
+                        mode: None,
+                    }),
+                ),
+            ]
+            .into(),
+            ..Responses::default()
+        };
+        let report =
+            round_report(run(pins(Format::Text), &answers, Verbosity::Normal)).ok_or("not done")?;
+        assert_eq!(report.lines, ["lit 3.0.0"]);
+        Ok(())
     }
 }

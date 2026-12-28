@@ -1,0 +1,5 @@
+error: unknown htmx attribute `hx-targt`; did you mean `hx-target`?
+ --> tests/ui_htmx/local_html.rs:4:31
+  |
+4 |     let _ = html! { htmx; div hx-targt="x" {} };
+  |                               ^^^^^^^^

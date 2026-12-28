@@ -23,8 +23,27 @@ use crate::{
 pub(crate) struct TypeAnalysis {
     pub(crate) ty: ValueType,
     pub(crate) lattice: TypeCertainty,
-    pub(crate) is_fn_type: bool,
-    pub(crate) is_never: bool,
+}
+
+/// Presence classification for unmodelled and JS-only property types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::model) enum UnmodelledPresence {
+    /// Known concrete non-nullish value required.
+    Required,
+    /// Non-nullish, but presence cannot be proven concrete.
+    UncheckedNonNull,
+    /// Permits at least one nullish value.
+    Nullable(Nullish),
+}
+
+impl UnmodelledPresence {
+    pub(in crate::model) const fn into_ir_fields(self) -> (Nullish, bool) {
+        match self {
+            Self::Required => (Nullish::Neither, true),
+            Self::UncheckedNonNull => (Nullish::Neither, false),
+            Self::Nullable(nullish) => (nullish, false),
+        }
+    }
 }
 
 /// Result of analyzing a manifest `TypeText` (and at most once its fallback).
@@ -32,7 +51,7 @@ pub(in crate::model) struct TypedAnalysis<'a> {
     pub(in crate::model) declared_ast: Option<(&'a TSType<'a>, &'a str)>,
     pub(in crate::model) effective: ValueType,
     pub(in crate::model) only_nullish: Option<Nullish>,
-    pub(in crate::model) required_value: bool,
+    pub(in crate::model) presence: UnmodelledPresence,
 }
 
 /// Where type names are looked up: a declaration file of the package and the
@@ -43,6 +62,7 @@ pub(crate) struct TypeLookup<'p> {
     file: PathBuf,
     declaration_file: Option<PathBuf>,
     references: &'p [cem::Reference],
+    local_packages: Option<&'p cem::LocalPackages<'p>>,
     range: LookupRange,
     class_name: Option<&'p str>,
 }
@@ -67,9 +87,17 @@ impl<'p> TypeLookup<'p> {
             file: file.into(),
             declaration_file: None,
             references,
+            local_packages: None,
             range: LookupRange::File,
             class_name: None,
         }
+    }
+
+    pub(in crate::model) fn with_local_packages(
+        self,
+        local_packages: Option<&'p cem::LocalPackages<'p>>,
+    ) -> Self {
+        Self { local_packages, ..self }
     }
 
     /// Also resolves type names in the declaration file defining `name`, when
@@ -85,16 +113,29 @@ impl<'p> TypeLookup<'p> {
         Self { range: LookupRange::Package, ..self }
     }
 
+    /// This scope with `references` replacing the manifest type references,
+    /// for evaluating `expandedType` fallbacks.
+    pub(in crate::model) fn with_references<'r>(
+        &'r self,
+        references: &'r [cem::Reference],
+    ) -> TypeLookup<'r> {
+        TypeLookup {
+            declarations: self.declarations,
+            file: self.file.clone(),
+            declaration_file: self.declaration_file.clone(),
+            references,
+            local_packages: self.local_packages,
+            range: self.range,
+            class_name: self.class_name,
+        }
+    }
+
     pub(in crate::model) fn file(&self) -> &Path {
         &self.file
     }
 
     pub(in crate::model) fn declaration_file(&self) -> Option<&Path> {
         self.declaration_file.as_deref()
-    }
-
-    pub(in crate::model) fn references(&self) -> &'p [cem::Reference] {
-        self.references
     }
 
     pub(in crate::model) fn is_package_range(&self) -> bool {
@@ -106,8 +147,19 @@ impl<'p> TypeLookup<'p> {
     }
 
     /// The file whose public exports a local manifest reference names.
+    /// A local reference without a module shadows later entries of the same name.
     pub(in crate::model) fn referenced_file(&self, name: &str) -> Option<PathBuf> {
-        local_reference_module(self.references, name).map(|module| self.declarations.entry(module))
+        self.references
+            .iter()
+            .find(|r| r.name == name && self.is_local_reference(r))
+            .and_then(|r| r.module.as_deref())
+            .map(|module| self.declarations.entry(module))
+    }
+
+    fn is_local_reference(&self, reference: &cem::Reference) -> bool {
+        self.local_packages
+            .map(|lp| lp.is_local(reference))
+            .unwrap_or_else(|| reference.package.is_none())
     }
 
     pub(in crate::model) fn declares(&self, name: &str) -> bool {
@@ -132,21 +184,13 @@ impl<'p> TypeLookup<'p> {
     }
 }
 
-// A local reference without a module shadows later entries of the same name.
-pub(in crate::model) fn local_reference_module<'a>(
-    refs: &'a [cem::Reference],
-    name: &str,
-) -> Option<&'a str> {
-    refs.iter().find(|r| r.name == name && r.package.is_none())?.module.as_deref()
-}
-
 /// Unwraps parentheses and `readonly` type operators.
 pub(in crate::model) fn unparen<'a>(ty: &'a TSType<'a>) -> &'a TSType<'a> {
-    let mut inner = ty.without_parenthesized();
-    while let TSType::TSTypeOperatorType(op) = inner
+    let inner = ty.without_parenthesized();
+    if let TSType::TSTypeOperatorType(op) = inner
         && op.operator == TSTypeOperatorOperator::Readonly
     {
-        inner = op.type_annotation.without_parenthesized();
+        return unparen(&op.type_annotation);
     }
     inner
 }
@@ -181,12 +225,10 @@ fn parse_alias_in_arena<'a>(allocator: &'a Allocator, source: &'a str) -> Option
 pub(in crate::model) fn unparsed_analysis(text: &str) -> TypeAnalysis {
     let trimmed = text.trim();
     let lattice =
-        if trimmed.is_empty() { TypeCertainty::UNRESOLVED } else { TypeCertainty::OPAQUE_OR_ANY };
+        if trimmed.is_empty() { TypeCertainty::Unresolved } else { TypeCertainty::Indeterminate };
     TypeAnalysis {
         ty: ValueType { kind: ValueKind::Unknown(trimmed.to_owned()), nullish: Nullish::Neither },
         lattice,
-        is_fn_type: false,
-        is_never: false,
     }
 }
 
@@ -215,52 +257,56 @@ pub(in crate::model) fn parse_typed_analysis_in<'a>(
     let parsed = declared_ast
         .map(|(ast, source)| eval::analyze_ast_in_arena(arena, ast, source, scope))
         .unwrap_or_else(|| unparsed_analysis(&ty.text));
-    let declared_only = (parsed.lattice.is_only_nullish() && parsed.ty.nullish != Nullish::Neither)
+    let declared_only = (parsed.lattice == TypeCertainty::Nullish
+        && parsed.ty.nullish != Nullish::Neither)
         .then_some(parsed.ty.nullish);
-    let fallback = ty
-        .fallback
-        .as_deref()
-        .filter(|_| parsed.ty.kind.is_unknown())
-        .map(|fb| eval::analyze_type_in_arena(allocator, arena, fb, scope));
+    let fallback =
+        ty.fallback.as_ref().filter(|_| parsed.ty.kind.unmodelled().is_some()).map(|fb| {
+            let fb_scope = scope.map(|s| s.with_references(&fb.references));
+            eval::analyze_type_in_arena(allocator, arena, &fb.text, fb_scope.as_ref())
+        });
     let Some(resolved) = fallback else {
-        let required_value = is_required_value(&parsed.ty, parsed.lattice, None);
+        let presence = unmodelled_presence(&parsed.ty, parsed.lattice, None);
         return TypedAnalysis {
             declared_ast,
             effective: parsed.ty,
             only_nullish: declared_only,
-            required_value,
+            presence,
         };
     };
     let nullish = parsed.ty.nullish.union(resolved.ty.nullish);
-    let fallback_only = (resolved.lattice.is_only_nullish()
+    let fallback_only = (resolved.lattice == TypeCertainty::Nullish
         && resolved.ty.nullish != Nullish::Neither
         && parsed.lattice.permits_fallback())
     .then_some(nullish);
-    let kind = if resolved.ty.kind.is_unknown() { parsed.ty.kind } else { resolved.ty.kind };
+    let kind =
+        if resolved.ty.kind.unmodelled().is_some() { parsed.ty.kind } else { resolved.ty.kind };
     let effective = ValueType { kind, nullish };
-    let required_value = is_required_value(&effective, parsed.lattice, Some(resolved.lattice));
+    let presence = unmodelled_presence(&effective, parsed.lattice, Some(resolved.lattice));
     TypedAnalysis {
         declared_ast,
         effective,
         only_nullish: declared_only.or(fallback_only),
-        required_value,
+        presence,
     }
 }
 
-fn is_required_value(
+fn unmodelled_presence(
     effective: &ValueType,
     declared: TypeCertainty,
     fallback: Option<TypeCertainty>,
-) -> bool {
-    if effective.nullish != Nullish::Neither
-        || !matches!(effective.kind, ValueKind::Unknown(_) | ValueKind::JsOnly(_))
-    {
-        return false;
+) -> UnmodelledPresence {
+    if effective.nullish != Nullish::Neither {
+        return UnmodelledPresence::Nullable(effective.nullish);
     }
-    declared.is_strictly_concrete()
-        || (declared.permits_fallback()
-            && declared.has_unresolved
-            && fallback.is_some_and(TypeCertainty::is_strictly_concrete))
+    if matches!(effective.kind, ValueKind::Unknown(_) | ValueKind::JsOnly(_))
+        && (declared == TypeCertainty::Concrete
+            || (declared == TypeCertainty::Unresolved && fallback == Some(TypeCertainty::Concrete)))
+    {
+        UnmodelledPresence::Required
+    } else {
+        UnmodelledPresence::UncheckedNonNull
+    }
 }
 
 /// The members of union `ty`, or `ty` itself when it is not a union.
@@ -287,25 +333,27 @@ mod tests {
             cem,
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::typescript::{TypeLookup, parse_typed_analysis_in},
+        model::typescript::{TypeLookup, UnmodelledPresence, parse_typed_analysis_in},
     };
+
+    fn package(files: &[(&str, &str)]) -> Declarations {
+        let nowhere = |_: &str| declarations::Resolution::Nowhere(None);
+        let modules = files
+            .iter()
+            .map(|&(path, src)| (path.into(), declarations::parse(src, nowhere)))
+            .collect();
+        Declarations::new(Path::new("").into(), modules, None, None)
+    }
 
     #[rstest::rstest]
     #[case::first_local_wins(Some("first.js"), ValueKind::Number)]
     #[case::moduleless_local_blocks_later_reference(None, ValueKind::String)]
     fn manifest_reference_order(#[case] module: Option<&str>, #[case] expected: ValueKind) {
-        let files = [
+        let package = package(&[
             ("root.d.ts", "type Choice = string;"),
             ("first.d.ts", "export type Choice = number;"),
             ("other.d.ts", "export type Choice = boolean;"),
-        ];
-        let modules = files
-            .into_iter()
-            .map(|(path, src)| {
-                (path.into(), declarations::parse(src, |_| declarations::Resolution::Nowhere(None)))
-            })
-            .collect();
-        let package = Declarations::new(Path::new("").into(), modules, None, None);
+        ]);
         let refs = [(Some("external"), Some("other.js")), (None, module), (None, Some("other.js"))]
             .map(|(external, module)| cem::Reference {
                 name: "Choice".to_owned(),
@@ -320,39 +368,61 @@ mod tests {
     #[case::string_union_with_missing_blocks_null_fallback(
         "string | Missing",
         Some("null"),
-        None,
-        false
+        (None, UnmodelledPresence::Nullable(Nullish::Null))
     )]
     #[case::generic_choice_with_missing_blocks_null_fallback(
         "Choice<Missing>",
         Some("null"),
-        None,
-        false
+        (None, UnmodelledPresence::Nullable(Nullish::Null))
     )]
-    #[case::only_undefined("undefined", None, Some(Nullish::Undefined), false)]
-    #[case::host_is_required("HTMLElement", None, None, true)]
-    #[case::concrete_with_unresolved_is_not_required("HTMLElement | Missing", None, None, false)]
+    #[case::only_undefined(
+        "undefined",
+        None,
+        (Some(Nullish::Undefined), UnmodelledPresence::Nullable(Nullish::Undefined))
+    )]
+    #[case::host_is_required("HTMLElement", None, (None, UnmodelledPresence::Required))]
+    #[case::concrete_with_unresolved_is_not_required(
+        "HTMLElement | Missing",
+        None,
+        (None, UnmodelledPresence::UncheckedNonNull)
+    )]
     fn parse_typed_analysis_lattice_certainty(
         #[case] text: &str,
         #[case] fallback: Option<&str>,
-        #[case] expected_only_nullish: Option<Nullish>,
-        #[case] expected_required: bool,
+        #[case] expected: (Option<Nullish>, UnmodelledPresence),
     ) {
-        let defs = declarations::parse("type Choice<T> = string | T;", |_| {
-            declarations::Resolution::Nowhere(None)
-        });
-        let package =
-            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let package = package(&[("a.d.ts", "type Choice<T> = string | T;")]);
         let allocator = Allocator::default();
         let arena = package.arena(&allocator);
         let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
         let ty = cem::TypeText {
             text: text.to_owned(),
-            fallback: fallback.map(str::to_owned),
+            fallback: fallback
+                .map(|fb| cem::ExpandedType { text: fb.to_owned(), references: Box::default() }),
             references: Box::default(),
         };
         let analyzed = parse_typed_analysis_in(&allocator, Some(&arena), &ty, Some(&scope));
-        assert_eq!(analyzed.only_nullish, expected_only_nullish);
-        assert_eq!(analyzed.required_value, expected_required);
+        assert_eq!((analyzed.only_nullish, analyzed.presence), expected);
+    }
+
+    #[test]
+    fn expanded_type_fallback_resolves_via_fallback_references() {
+        let package = package(&[
+            ("root.d.ts", ""),
+            ("fallback.d.ts", "export type FallbackAlias = 'x' | 'y';"),
+        ]);
+        let allocator = Allocator::default();
+        let arena = package.arena(&allocator);
+        let member: cem::Member = serde_json::from_str(
+            r#"{"type":{"text":"UnmodelledPrimary"},"expandedType":{"text":"FallbackAlias","references":[{"name":"FallbackAlias","module":"fallback.js"}]}}"#,
+        )
+        .unwrap();
+        let ty = member.ty.unwrap();
+        let scope = TypeLookup::new(&package, Path::new("root.d.ts"), &ty.references);
+        let analyzed = parse_typed_analysis_in(&allocator, Some(&arena), &ty, Some(&scope));
+        insta::assert_debug_snapshot!(
+            "expanded_type_fallback_resolves_via_fallback_references",
+            analyzed.effective.kind
+        );
     }
 }

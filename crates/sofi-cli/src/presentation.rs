@@ -4,12 +4,11 @@ use std::fmt::{self, Display, Write as _};
 
 use clap::builder::styling::{AnsiColor, Style};
 use sofi_core::{
-    Cli, Subcommand,
     event::{Event, Verbosity},
     report::{ExitStatus, Format},
 };
 
-use crate::{color::ColorChoice, render, shell::commit};
+use crate::{Cli, Subcommand, color::ColorChoice, render, shell::commit};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Presentation {
@@ -76,7 +75,6 @@ pub(crate) fn event_line(event: &Event, choice: ColorChoice) -> String {
     let green = AnsiColor::Green;
     match event {
         Event::Reading(path) => status("Reading", path.display(), green, choice),
-        Event::Npmrc(dir) => status("Routing", dir.join(".npmrc").display(), green, choice),
         Event::Listing(dir) => status("Listing", dir, green, choice),
         Event::Describing(manifest) => status("Inspecting", manifest, green, choice),
         Event::LookingUp { name, registry } => {
@@ -107,6 +105,7 @@ pub(crate) fn summary(
         | Subcommand::Init(_)
         | Subcommand::Fetch(_) => false,
         Subcommand::Build(_)
+        | Subcommand::Css(_)
         | Subcommand::New { .. }
         | Subcommand::Diff(_)
         | Subcommand::Lint(_)

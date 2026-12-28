@@ -25,6 +25,17 @@ mod tests {
     use crate::names::generated;
 
     #[test]
+    fn collisions_with_traits_and_serde_keep_user_names() {
+        use sofi_compile_tests::for_html::colliding_traits::{Sized, SizedStyle, Visitor};
+
+        let status: Visitor = serde_json::from_str(r#""err""#).unwrap();
+        assert_eq!(status, Visitor::Err);
+        assert_eq!("ok".parse::<Visitor>().unwrap(), Visitor::Ok);
+        assert_eq!(Sized::new().status(status), Sized::new().attr("status", "err"));
+        assert_ne!(SizedStyle::new().default("blue"), SizedStyle::new());
+    }
+
+    #[test]
     fn generated_code_snapshot() {
         insta::assert_snapshot!("names", generated("names", Some("names")));
     }
@@ -56,13 +67,10 @@ mod tests {
 
     #[test]
     fn cyrillic_and_cjk_attribute_names_become_ascii_fields() {
-        // given
         let element = XA::new().iolka("c").zhong("z");
 
-        // when
         let html = element.to_string();
 
-        // then
         assert!(html.contains(" Ёлка=\"c\""), "{html}");
         assert!(html.contains(" 中=\"z\""), "{html}");
     }
@@ -79,13 +87,10 @@ mod tests {
     #[case(f64::NAN, "NaN")]
     #[case(f64::NEG_INFINITY, "-Infinity")]
     fn numeric_attributes_print_like_js_string(#[case] number: f64, #[case] text: &str) {
-        // given
         let element = XA::new().foo_bar_2(number);
 
-        // when
         let html = element.to_string();
 
-        // then
         assert!(html.contains(&format!(" foo-bar=\"{text}\"")), "{html}");
     }
 

@@ -1,0 +1,17 @@
+---
+source: crates/sofi/src/model/typescript.rs
+expression: analyzed.effective.kind
+---
+Alias {
+    name: "FallbackAlias",
+    members: [
+        StringLiteral {
+            value: "x",
+            label: None,
+        },
+        StringLiteral {
+            value: "y",
+            label: None,
+        },
+    ],
+}

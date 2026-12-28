@@ -1,0 +1,8 @@
+---
+source: crates/sofi-cli/tests/registry_set.rs
+expression: text
+---
+registry = 'https://packages.example/private-proxy'
+[registries]
+first = { url = 'https://packages.example/private', scopes = ['@one', "@three"] , strict-ssl = false }
+second = { url = 'https://packages.example/private/', scopes = ['@two'] , strict-ssl = false }

@@ -3,7 +3,7 @@
 mod prop;
 
 use proc_macro2::TokenStream;
-use prop::{Parameters, Prop, Setter, Storage, ValueSpec};
+use prop::{Cardinality, ClassBorrow, Conversion, Parameters, Prop, Setter, Storage, ValueSpec};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
     Data, DeriveInput, Error, Fields, FnArg, GenericArgument, GenericParam, Ident, ItemFn,
@@ -12,7 +12,33 @@ use syn::{
 
 use crate::local;
 
-fn validate_common_signature(render_fn: &ItemFn, allow_single_lifetime: bool) -> Result<()> {
+fn facade_trait(crate_path: Option<&syn::Path>) -> TokenStream {
+    if let Some(path) = crate_path {
+        quote!(#path::components::PropsBuilder)
+    } else {
+        quote!(::sofi::components::PropsBuilder)
+    }
+}
+
+fn parse_crate_path(pair: &syn::MetaNameValue) -> Result<syn::Path> {
+    if let syn::Expr::Path(expr) = &pair.value
+        && expr.qself.is_none()
+    {
+        return Ok(expr.path.clone());
+    }
+    if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(lit), .. }) = &pair.value {
+        return lit.parse_with(syn::Path::parse_mod_style);
+    }
+    Err(Error::new_spanned(&pair.value, "expected a crate path, e.g. `crate = my_sofi`"))
+}
+
+fn invalid_generics(generics: &syn::Generics) -> bool {
+    generics.where_clause.is_some()
+        || generics.params.len() > 1
+        || generics.params.iter().any(|p| !matches!(p, GenericParam::Lifetime(_)))
+}
+
+fn validate_common_signature(render_fn: &ItemFn, mode: Mode) -> Result<()> {
     let sig = &render_fn.sig;
     if sig.asyncness.is_some() {
         return Err(Error::new(sig.asyncness.span(), "#[component] functions cannot be `async`"));
@@ -23,11 +49,9 @@ fn validate_common_signature(render_fn: &ItemFn, allow_single_lifetime: bool) ->
     if !matches!(sig.safety, syn::Safety::Default) || sig.abi.is_some() || sig.variadic.is_some() {
         return Err(Error::new(sig.span(), "#[component] requires a safe Rust function"));
     }
-    let invalid_generics = sig.generics.where_clause.is_some()
-        || sig.generics.params.iter().any(|p| !matches!(p, GenericParam::Lifetime(_)))
-        || (!allow_single_lifetime && !sig.generics.params.is_empty())
-        || sig.generics.lifetimes().count() > 1;
-    if invalid_generics {
+    if invalid_generics(&sig.generics)
+        || (matches!(mode, Mode::Positional) && !sig.generics.params.is_empty())
+    {
         return Err(Error::new(
             sig.generics.span(),
             "#[component] functions cannot be generic; reference props share one generated lifetime",
@@ -41,30 +65,62 @@ fn validate_common_signature(render_fn: &ItemFn, allow_single_lifetime: bool) ->
     Err(Error::new(sig.output.span(), "#[component] functions must return `maud::Markup`"))
 }
 
-struct Builder {
+enum Renderer<'a> {
+    Function(&'a ItemFn),
+    Props { ident: &'a Ident, factory: TokenStream },
+}
+
+struct Builder<'a> {
     vis: Visibility,
     name: Ident,
     display_name: String,
-    has_render_fn_field: bool,
+    renderer: Renderer<'a>,
     params: Parameters,
     unset: Ident,
     set: Ident,
 }
 
-fn prepare_builder(render_fn: &mut ItemFn) -> Result<Builder> {
+fn collect_props(parsed: impl Iterator<Item = Result<Prop>>) -> Result<Vec<Prop>> {
+    let mut errors = None;
+    let props = parsed
+        .filter_map(|result| match result {
+            Ok(prop) => Some(prop),
+            Err(error) => {
+                combine(&mut errors, error);
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    for error in prop::collisions(&props) {
+        combine(&mut errors, error);
+    }
+    match errors {
+        Some(error) => Err(error),
+        None => Ok(props),
+    }
+}
+
+fn combine(errors: &mut Option<Error>, error: Error) {
+    match errors {
+        Some(previous) => previous.combine(error),
+        None => *errors = Some(error),
+    }
+}
+
+fn prepare_builder(render_fn: &mut ItemFn) -> Result<Builder<'_>> {
     let fn_name = &render_fn.sig.ident;
     let builder =
         local::builder_name(fn_name.to_string().trim_start_matches("r#"), '_', fn_name.span())?;
-    let mut params = Parameters::default();
-    params.props = render_fn
-        .sig
-        .inputs
-        .iter_mut()
-        .enumerate()
-        .map(|(index, arg)| prop::parse(&mut params, index, arg))
-        .collect::<Result<_>>()?;
+    let mut params = Parameters::positional(&mut render_fn.sig);
+    params.props = collect_props(
+        render_fn
+            .sig
+            .inputs
+            .iter_mut()
+            .enumerate()
+            .map(|(index, arg)| prop::parse(&mut params, index, arg)),
+    )?;
     params.state_params = params.props.iter().filter_map(Prop::state_param).cloned().collect();
-    prop::validate_collisions(&params.props)?;
     let display_name = builder.to_string();
     Ok(Builder {
         vis: core::mem::replace(&mut render_fn.vis, Visibility::Inherited),
@@ -72,25 +128,21 @@ fn prepare_builder(render_fn: &mut ItemFn) -> Result<Builder> {
         set: format_ident!("__{builder}Set"),
         name: builder,
         display_name,
-        has_render_fn_field: false,
+        renderer: Renderer::Function(render_fn),
         params,
     })
 }
 
-impl Builder {
-    fn generics(
-        &self,
-        extra: impl Iterator<Item = TokenStream>,
-        states: impl Iterator<Item = TokenStream>,
-    ) -> Option<TokenStream> {
-        let lifetime = self.params.lifetime_tokens();
-        let mut items = lifetime.into_iter().chain(extra).chain(states).peekable();
+impl Builder<'_> {
+    fn generics(&self, states: impl Iterator<Item = TokenStream>) -> Option<TokenStream> {
+        let lifetime = self.params.lifetime.as_ref().map(|lt| quote!(#lt));
+        let mut items = lifetime.into_iter().chain(self.render_param()).chain(states).peekable();
         items.peek()?;
         Some(quote!(<#(#items),*>))
     }
 
     fn render_param(&self) -> Option<TokenStream> {
-        self.has_render_fn_field.then(|| quote!(__Render))
+        matches!(self.renderer, Renderer::Props { .. }).then(|| quote!(__Render))
     }
 
     fn required_setter(
@@ -101,7 +153,6 @@ impl Builder {
     ) -> TokenStream {
         let (vis, name, builder, set) = (&self.vis, &prop.name, &self.name, &self.set);
         let return_args = self.generics(
-            self.render_param().into_iter(),
             self.params
                 .state_params
                 .iter()
@@ -109,7 +160,8 @@ impl Builder {
         );
         let other_fields =
             self.params.props.iter().map(|other| &other.name).filter(|field| *field != name);
-        let render_copy = self.has_render_fn_field.then(|| quote!(__render: self.__render,));
+        let render_copy = matches!(self.renderer, Renderer::Props { .. })
+            .then(|| quote!(__render: self.__render,));
         let lifetime = self.lifetime_init();
         quote! {
             #vis fn #name(self, #name: #arg_ty) -> #builder #return_args {
@@ -119,63 +171,41 @@ impl Builder {
     }
 
     fn lifetime_init(&self) -> Option<TokenStream> {
-        self.params.lifetime_tokens().map(|_| quote!(__lifetime: ::core::marker::PhantomData,))
+        self.params.lifetime.as_ref().map(|_| quote!(__lifetime: ::core::marker::PhantomData,))
     }
 
     fn struct_update(&self) -> Option<TokenStream> {
         (self.params.props.len() > 1
-            || self.params.lifetime_tokens().is_some()
-            || self.has_render_fn_field)
-            .then(|| quote!(..self))
-    }
-
-    fn setter(&self, prop: &Prop) -> TokenStream {
-        let (vis, name) = (&self.vis, &prop.name);
-        let rest = self.struct_update();
-        match prop.setter() {
-            Setter::Children => quote! {
-                #vis fn #name(self, #name: impl ::maud::Render) -> Self {
-                    Self { #name: ::maud::Render::render(&#name), #rest }
-                }
-            },
-            Setter::Flag => flag_setter(vis, name, rest.as_ref()),
-            Setter::ForwardAttrs => TokenStream::new(),
-            Setter::Class { .. } => class_setters(vis, rest.as_ref()),
-            Setter::Value(spec) => self.value_setter(prop, spec),
-        }
+            || self.params.lifetime.is_some()
+            || matches!(self.renderer, Renderer::Props { .. }))
+        .then(|| quote!(..self))
     }
 
     fn value_setter(&self, prop: &Prop, spec: &ValueSpec) -> TokenStream {
         let (vis, name, arg_ty) = (&self.vis, &prop.name, &spec.arg_ty);
-        let value: &dyn ToTokens = match &spec.convert {
+        let convert = spec.convert_expr(name);
+        let value: &dyn ToTokens = match &convert {
             Some(expr) => expr,
             None => name,
         };
-        let assignment = (arg_ty, value);
-        let initializer = spec.convert.as_ref().map(|expr| quote!(: #expr));
+        let initializer = convert.as_ref().map(|expr| quote!(: #expr));
         let rest = self.struct_update();
         let primary = match &prop.storage {
-            Storage::Required { state, .. } => self.required_setter(prop, state, assignment),
-            Storage::Defaulted { .. } => quote! {
+            Storage::Required(state) => self.required_setter(prop, state, (arg_ty, value)),
+            Storage::Defaulted(_) => quote! {
                 #vis fn #name(self, #name: #arg_ty) -> Self { Self { #name #initializer, #rest } }
             },
         };
-        let opt_setter = self.opt_value_setter(name, spec);
-        quote! { #primary #opt_setter }
-    }
-
-    fn opt_value_setter(&self, name: &Ident, spec: &ValueSpec) -> Option<TokenStream> {
-        spec.is_optional.then_some(())?;
-        let (vis, arg_ty) = (&self.vis, &spec.arg_ty);
-        let rest = self.struct_update();
-        let initializer = spec.into.then(|| quote!(: #name.map(::core::convert::Into::into)));
-        let raw = name.to_string();
-        let opt_name = format_ident!("{}_opt", raw.trim_start_matches("r#"), span = name.span());
-        Some(quote! {
+        let opt_init = (spec.conversion == Conversion::Into)
+            .then(|| quote!(: #name.map(::core::convert::Into::into)));
+        let opt_name =
+            format_ident!("{}_opt", name.to_string().trim_start_matches("r#"), span = name.span());
+        let opt_setter = (spec.cardinality == Cardinality::Optional).then_some(quote! {
             #vis fn #opt_name(self, #name: ::core::option::Option<#arg_ty>) -> Self {
-                Self { #name #initializer, #rest }
+                Self { #name #opt_init, #rest }
             }
-        })
+        });
+        quote! { #primary #opt_setter }
     }
 
     fn required_props(&self) -> impl Iterator<Item = (&Prop, &Ident)> {
@@ -254,129 +284,102 @@ impl Builder {
         quote!(#state_param: #has<#value_type>)
     }
 
-    fn emit_positional(&self, render_fn: &ItemFn) -> TokenStream {
-        let (vis, builder, fn_name, unset) =
-            (&self.vis, &self.name, &render_fn.sig.ident, &self.unset);
+    fn emit(&self) -> TokenStream {
+        let (vis, builder, unset) = (&self.vis, &self.name, &self.unset);
         let Parameters { props, state_params, .. } = &self.params;
-        let lt = self.params.lifetime_tokens();
-        let builder_params = self.generics(
-            core::iter::empty(),
-            state_params.iter().map(|param| quote!(#param = #unset)),
-        );
-        let builder_args =
-            self.generics(core::iter::empty(), state_params.iter().map(|param| quote!(#param)));
-        let constructor_params = lt.as_ref().map(|lt| quote!(<#lt>));
-        let unset_args =
-            self.generics(core::iter::empty(), state_params.iter().map(|_| quote!(#unset)));
-        let render_bounds = self.generics(
-            core::iter::empty(),
-            self.required_props().map(|(prop, param)| self.render_bound(prop, param)),
-        );
-        let doc = format!(
-            "Local component built from `{fn_name}`. Rendering requires every mandatory prop."
-        );
-        let docs = render_fn.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
-        let fn_attrs = render_fn.attrs.iter().filter(|attr| !attr.path().is_ident("doc"));
-        let fn_sig = &render_fn.sig;
-        let fn_block = &render_fn.block;
+        let lt = self.params.lifetime.as_ref();
+        let builder_params =
+            self.generics(state_params.iter().map(|param| quote!(#param = #unset)));
+        let builder_args = self.generics(state_params.iter().map(|param| quote!(#param)));
+        let render_bounds = self
+            .generics(self.required_props().map(|(prop, param)| self.render_bound(prop, param)));
         let state_items = (!state_params.is_empty()).then(|| self.state_items());
         let fields = props.iter().map(Prop::declaration);
-        let lifetime =
-            lt.as_ref().map(|lt| quote!(__lifetime: ::core::marker::PhantomData<&#lt ()>,));
-        let initial = props.iter().map(|prop| prop.initial(unset));
-        let lifetime_init = self.lifetime_init();
-        let setters = props.iter().map(|prop| self.setter(prop));
+        let lifetime = lt.map(|lt| quote!(__lifetime: ::core::marker::PhantomData<&#lt ()>,));
+        let setters = props.iter().map(|prop| builder_setter(self, prop));
         let (forwarding_diagnostic, attr_methods) = attribute_forwarding(self);
-        let render_args = props.iter().map(|prop| render_argument(self, prop));
-
+        let render_field = self.render_param().map(|ty| quote!(__render: #ty,));
+        let RenderParts { header, constructor, bound, render } = render_parts(self);
         quote! {
-            #(#fn_attrs)*
-            #[allow(
-                clippy::too_many_arguments,
-                reason = "component props expand to named builder setters"
-            )]
-            #fn_sig #fn_block
             #state_items
             #forwarding_diagnostic
-            #[doc = #doc]
-            #(#docs)*
+            #header
             #[must_use = "render the component to produce markup"]
-            #vis struct #builder #builder_params { #(#fields,)* #lifetime }
-            #[allow(dead_code, reason = "generated builder methods may go unused")]
-            impl #constructor_params #builder #unset_args {
-                /// A component with every optional prop at its default and every required prop unset.
-                #vis fn new() -> Self { Self { #(#initial,)* #lifetime_init } }
-            }
+            #vis struct #builder #builder_params { #render_field #(#fields,)* #lifetime }
+            #constructor
             #[allow(dead_code, reason = "generated builder methods may go unused")]
             impl #builder_args #builder #builder_args { #(#setters)* #attr_methods }
-            impl #render_bounds ::maud::Render for #builder #builder_args {
-                fn render(&self) -> ::maud::Markup { #fn_name(#(#render_args),*) }
+            impl #render_bounds ::maud::Render for #builder #builder_args #bound {
+                fn render(&self) -> ::maud::Markup { #render }
             }
         }
     }
+}
 
-    fn emit_props_derive(&self, struct_ident: &Ident) -> TokenStream {
-        let (vis, builder, unset) = (&self.vis, &self.name, &self.unset);
-        let Parameters { props, state_params, .. } = &self.params;
-        let lt = self.params.lifetime_tokens();
-        let builder_params = self.generics(
-            core::iter::once(quote!(__Render)),
-            state_params.iter().map(|param| quote!(#param = #unset)),
-        );
-        let builder_args = self.generics(
-            core::iter::once(quote!(__Render)),
-            state_params.iter().map(|param| quote!(#param)),
-        );
-        let new_impl_params =
-            self.generics(core::iter::once(quote!(__Render)), core::iter::empty());
-        let unset_args = self.generics(
-            core::iter::once(quote!(__Render)),
-            state_params.iter().map(|_| quote!(#unset)),
-        );
-        let render_bounds = self.generics(
-            core::iter::once(quote!(__Render)),
-            self.required_props().map(|(prop, param)| self.render_bound(prop, param)),
-        );
-        let state_items = (!state_params.is_empty()).then(|| self.state_items());
-        let fields = props.iter().map(Prop::declaration);
-        let lifetime =
-            lt.as_ref().map(|lt| quote!(__lifetime: ::core::marker::PhantomData<&#lt ()>,));
-        let initial = props.iter().map(|prop| prop.initial(unset));
-        let lifetime_init = self.lifetime_init();
-        let setters = props.iter().map(|prop| self.setter(prop));
-        let (forwarding_diagnostic, attr_methods) = attribute_forwarding(self);
+struct RenderParts {
+    header: TokenStream,
+    constructor: TokenStream,
+    bound: TokenStream,
+    render: TokenStream,
+}
 
-        let has_borrowed_class =
-            props.iter().any(|p| matches!(p.setter(), Setter::Class { borrowed: true }));
-        let fn_bound = props_fn_bound(struct_ident, lt.as_ref(), has_borrowed_class);
-        let render_field_inits = props.iter().map(|prop| render_field_init(self, prop));
-
-        quote! {
-            #state_items
-            #forwarding_diagnostic
-            #[doc(hidden)]
-            #[must_use = "render the component to produce markup"]
-            #vis struct #builder #builder_params {
-                __render: __Render,
-                #(#fields,)*
-                #lifetime
-            }
-            #[doc(hidden)]
-            #[allow(dead_code, reason = "generated builder methods may go unused")]
-            impl #new_impl_params #builder #unset_args {
-                #vis fn __new(__render: __Render) -> Self {
-                    Self { __render, #(#initial,)* #lifetime_init }
+fn render_parts(source: &Builder<'_>) -> RenderParts {
+    let (vis, builder, unset) = (&source.vis, &source.name, &source.unset);
+    let Parameters { props, state_params, .. } = &source.params;
+    let lt = source.params.lifetime.as_ref();
+    let lifetime_args = lt.map(|lt| quote!(<#lt>));
+    let unset_args = source.generics(state_params.iter().map(|_| quote!(#unset)));
+    let initial = props.iter().map(|prop| prop.initial(unset));
+    let lifetime_init = source.lifetime_init();
+    match source.renderer {
+        Renderer::Function(function) => {
+            let fn_name = &function.sig.ident;
+            let docs = function.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
+            let fn_attrs = function.attrs.iter().filter(|attr| !attr.path().is_ident("doc"));
+            let fn_sig = &function.sig;
+            let fn_block = &function.block;
+            let doc = format!(
+                "Local component built from `{fn_name}`. Rendering requires every mandatory prop."
+            );
+            let header = quote! {
+                #(#fn_attrs)*
+                #[allow(clippy::too_many_arguments, reason = "component props expand to named builder setters")]
+                #fn_sig #fn_block
+                #[doc = #doc]
+                #(#docs)*
+            };
+            let constructor = quote! {
+                #[allow(dead_code, reason = "generated builder methods may go unused")]
+                impl #lifetime_args #builder #unset_args {
+                    /// A component with every optional prop at its default and every required prop unset.
+                    #vis fn new() -> Self { Self { #(#initial,)* #lifetime_init } }
                 }
+            };
+            let args = props.iter().map(|prop| render_argument(source, prop));
+            RenderParts {
+                header,
+                constructor,
+                bound: TokenStream::new(),
+                render: quote!(#fn_name(#(#args),*)),
             }
-            #[allow(dead_code, reason = "generated builder methods may go unused")]
-            impl #builder_args #builder #builder_args { #(#setters)* #attr_methods }
-            impl #render_bounds ::maud::Render for #builder #builder_args
-            where
-                __Render: #fn_bound,
-            {
-                fn render(&self) -> ::maud::Markup {
-                    (self.__render)(#struct_ident { #(#render_field_inits),* })
+        }
+        Renderer::Props { ident, ref factory } => {
+            let constructor = quote! {
+                impl #lifetime_args #factory for #ident #lifetime_args {
+                    type Builder<__Render> = #builder #unset_args;
+                    fn builder<__Render>(__render: __Render) -> Self::Builder<__Render> {
+                        #builder { __render, #(#initial,)* #lifetime_init }
+                    }
                 }
+            };
+            let bound = props_fn_bound(ident, props_receiver(lt, props));
+            let args = props.iter().map(|prop| render_field_init(source, prop));
+            let render = quote!((self.__render)(#ident { #(#args),* }));
+            RenderParts {
+                header: quote!(#[doc(hidden)]),
+                constructor,
+                bound: quote!(where __Render: #bound),
+                render,
             }
         }
     }
@@ -409,28 +412,63 @@ fn class_setters(vis: &Visibility, rest: Option<&TokenStream>) -> TokenStream {
     }
 }
 
-fn props_fn_bound(
-    struct_ident: &Ident,
-    lt: Option<&TokenStream>,
-    borrowed_class: bool,
-) -> TokenStream {
-    match (lt, borrowed_class) {
-        (Some(_), true) => {
-            quote!(for<'__sofi> ::core::ops::Fn(#struct_ident<'__sofi>) -> ::maud::Markup)
+fn builder_setter(builder: &Builder<'_>, prop: &Prop) -> TokenStream {
+    let (vis, name) = (&builder.vis, &prop.name);
+    let rest = builder.struct_update();
+    match &prop.setter {
+        Setter::Children => quote! {
+            #vis fn #name(self, #name: impl ::maud::Render) -> Self {
+                Self { #name: ::maud::Render::render(&#name), #rest }
+            }
+        },
+        Setter::Flag => flag_setter(vis, name, rest.as_ref()),
+        Setter::ForwardAttrs => TokenStream::new(),
+        Setter::Class(ClassBorrow::Borrowed | ClassBorrow::Owned) => {
+            class_setters(vis, rest.as_ref())
         }
-        (Some(lt), false) => quote!(::core::ops::Fn(#struct_ident<#lt>) -> ::maud::Markup),
-        (None, _) => quote!(::core::ops::Fn(#struct_ident) -> ::maud::Markup),
+        Setter::Value(spec) => builder.value_setter(prop, spec),
     }
 }
 
-fn render_field_init(builder: &Builder, prop: &Prop) -> TokenStream {
+fn props_receiver<'a>(lt: Option<&'a syn::Lifetime>, props: &[Prop]) -> PropsReceiver<'a> {
+    match lt {
+        None => PropsReceiver::Plain,
+        Some(_)
+            if props.iter().any(|p| matches!(p.setter, Setter::Class(ClassBorrow::Borrowed))) =>
+        {
+            PropsReceiver::HigherRankedClass
+        }
+        Some(lt) => PropsReceiver::Lifetime(lt),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PropsReceiver<'a> {
+    Plain,
+    Lifetime(&'a syn::Lifetime),
+    HigherRankedClass,
+}
+
+fn props_fn_bound(struct_ident: &Ident, receiver: PropsReceiver<'_>) -> TokenStream {
+    match receiver {
+        PropsReceiver::HigherRankedClass => {
+            quote!(for<'__sofi> ::core::ops::Fn(#struct_ident<'__sofi>) -> ::maud::Markup)
+        }
+        PropsReceiver::Lifetime(lt) => {
+            quote!(::core::ops::Fn(#struct_ident<#lt>) -> ::maud::Markup)
+        }
+        PropsReceiver::Plain => quote!(::core::ops::Fn(#struct_ident) -> ::maud::Markup),
+    }
+}
+
+fn render_field_init(builder: &Builder<'_>, prop: &Prop) -> TokenStream {
     let name = &prop.name;
     let val = render_argument(builder, prop);
     quote!(#name: #val)
 }
 
-fn attribute_forwarding(builder: &Builder) -> (TokenStream, TokenStream) {
-    if builder.params.props.iter().any(|prop| matches!(prop.setter(), Setter::ForwardAttrs)) {
+fn attribute_forwarding(builder: &Builder<'_>) -> (TokenStream, TokenStream) {
+    if builder.params.props.iter().any(|prop| matches!(prop.setter, Setter::ForwardAttrs)) {
         (TokenStream::new(), builder.forwarding_methods())
     } else {
         builder.unsupported_forwarding()
@@ -446,78 +484,214 @@ fn state_after_setter(
     if param == updated { quote!(#set<#value_type>) } else { quote!(#param) }
 }
 
-fn render_argument(builder: &Builder, prop: &Prop) -> TokenStream {
+fn render_argument(builder: &Builder<'_>, prop: &Prop) -> TokenStream {
     let name = &prop.name;
-    match &prop.storage {
-        Storage::Required { state, .. } => {
+    match (&prop.storage, &prop.setter) {
+        (Storage::Required(state), _) => {
             let has = builder.presence_trait_name(state);
             quote!(::core::clone::Clone::clone(#has::get(&self.#name)))
         }
-        Storage::Defaulted { setter: Setter::Class { borrowed: true }, .. } => {
+        (Storage::Defaulted(_), Setter::Class(ClassBorrow::Borrowed)) => {
             quote!((!self.#name.is_empty()).then_some(self.#name.as_str()))
         }
-        Storage::Defaulted { setter: Setter::Class { borrowed: false }, .. } => {
+        (Storage::Defaulted(_), Setter::Class(ClassBorrow::Owned)) => {
             quote!((!self.#name.is_empty()).then_some(::core::clone::Clone::clone(&self.#name)))
         }
-        Storage::Defaulted { .. } => quote!(::core::clone::Clone::clone(&self.#name)),
+        (
+            Storage::Defaulted(_),
+            Setter::Children | Setter::Flag | Setter::ForwardAttrs | Setter::Value(_),
+        ) => quote!(::core::clone::Clone::clone(&self.#name)),
     }
 }
 
 impl Prop {
     fn state_param(&self) -> Option<&Ident> {
         match &self.storage {
-            Storage::Required { state, .. } => Some(state),
-            Storage::Defaulted { .. } => None,
-        }
-    }
-
-    fn setter(&self) -> &Setter {
-        match &self.storage {
-            Storage::Required { setter, .. } | Storage::Defaulted { setter, .. } => setter,
+            Storage::Required(state) => Some(state),
+            Storage::Defaulted(_) => None,
         }
     }
 
     fn declaration(&self) -> TokenStream {
         let (name, value_type) = (&self.name, &self.value_type);
         match &self.storage {
-            Storage::Required { state, .. } => quote!(#name: #state),
-            Storage::Defaulted { .. } => quote!(#name: #value_type),
+            Storage::Required(state) => quote!(#name: #state),
+            Storage::Defaulted(_) => quote!(#name: #value_type),
         }
     }
 
     fn initial(&self, unset: &Ident) -> TokenStream {
         let name = &self.name;
         match &self.storage {
-            Storage::Required { .. } => quote!(#name: #unset),
-            Storage::Defaulted { initial, .. } => quote!(#name: #initial),
+            Storage::Required(_) => quote!(#name: #unset),
+            Storage::Defaulted(initial) => quote!(#name: #initial),
         }
     }
 }
 
-fn strip_props_attr(input: &mut FnArg) -> bool {
+#[derive(Clone, Copy)]
+enum Mode {
+    Positional,
+    Grouped,
+}
+
+fn strip_props_marker(input: &mut FnArg, errors: &mut Option<Error>) -> bool {
     let FnArg::Typed(typed) = input else { return false };
-    let before = typed.attrs.len();
+    let mut seen = false;
+    for attr in typed.attrs.iter().filter(|attr| attr.path().is_ident("props")) {
+        let message = match &attr.meta {
+            syn::Meta::Path(_) if core::mem::replace(&mut seen, true) => "duplicate `#[props]`",
+            syn::Meta::Path(_) => continue,
+            syn::Meta::List(_) | syn::Meta::NameValue(_) => "expected bare `#[props]`",
+        };
+        combine(errors, Error::new_spanned(attr, message));
+    }
     typed.attrs.retain(|attr| !attr.path().is_ident("props"));
-    typed.attrs.len() < before
+    seen
 }
 
-fn uses_props_mode(args: &TokenStream, render_fn: &mut ItemFn) -> Result<bool> {
-    let attr_mode = if args.is_empty() {
-        false
-    } else if let Ok(ident) = syn::parse2::<Ident>(args.clone())
-        && ident == "props"
+#[derive(Default)]
+struct ComponentArgs {
+    props: bool,
+    crate_path: Option<syn::Path>,
+}
+
+fn apply_component_arg(parsed: &mut ComponentArgs, meta: syn::Meta) -> Result<()> {
+    if let syn::Meta::Path(path) = &meta
+        && path.is_ident("props")
     {
-        true
-    } else {
-        return Err(Error::new(args.span(), "expected `#[component]` or `#[component(props)]`"));
-    };
-    let param_mode =
-        render_fn.sig.inputs.iter_mut().fold(false, |acc, arg| acc | strip_props_attr(arg));
-    Ok(attr_mode || param_mode)
+        return (!core::mem::replace(&mut parsed.props, true))
+            .then_some(())
+            .ok_or_else(|| Error::new_spanned(path, "duplicate `props`"));
+    }
+    if let syn::Meta::NameValue(pair) = &meta
+        && pair.path.is_ident("crate")
+    {
+        let path = parse_crate_path(pair)?;
+        return parsed
+            .crate_path
+            .replace(path)
+            .is_none()
+            .then_some(())
+            .ok_or_else(|| Error::new_spanned(pair, "duplicate `crate`"));
+    }
+    Err(Error::new_spanned(
+        meta,
+        "expected `#[component]`, `#[component(props)]`, or `#[component(crate = <path>)]`",
+    ))
 }
 
-fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
-    validate_common_signature(&render_fn, true)?;
+fn parse_component_args(args: &TokenStream) -> Result<ComponentArgs> {
+    if args.is_empty() {
+        return Ok(ComponentArgs::default());
+    }
+    let items = syn::parse::Parser::parse2(
+        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        args.clone(),
+    )?;
+    let mut parsed = ComponentArgs::default();
+    items.into_iter().try_for_each(|meta| apply_component_arg(&mut parsed, meta))?;
+    Ok(parsed)
+}
+
+fn apply_props_meta(crate_path: &mut Option<syn::Path>, meta: &syn::Meta) -> Result<()> {
+    let syn::Meta::NameValue(pair) = meta else {
+        return Err(Error::new_spanned(meta, "expected `#[props(crate = <path>)]`"));
+    };
+    if !pair.path.is_ident("crate") {
+        return Err(Error::new_spanned(meta, "expected `#[props(crate = <path>)]`"));
+    }
+    let path = parse_crate_path(pair)?;
+    if crate_path.replace(path).is_some() {
+        return Err(Error::new_spanned(pair, "duplicate `crate`"));
+    }
+    Ok(())
+}
+
+fn apply_props_attr(crate_path: &mut Option<syn::Path>, attr: &syn::Attribute) -> Result<()> {
+    let items = attr
+        .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        .map_err(|_| Error::new_spanned(attr, "expected `#[props(crate = <path>)]`"))?;
+    if items.is_empty() {
+        return Err(Error::new_spanned(attr, "expected `#[props(crate = <path>)]`"));
+    }
+    items.iter().try_for_each(|meta| apply_props_meta(crate_path, meta))
+}
+
+fn parse_props_crate_path(attrs: &[syn::Attribute]) -> Result<Option<syn::Path>> {
+    let mut crate_path = None;
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("props"))
+        .try_for_each(|attr| apply_props_attr(&mut crate_path, attr))?;
+    Ok(crate_path)
+}
+
+fn component_mode(args: &TokenStream, render_fn: &mut ItemFn) -> Result<(Mode, Option<syn::Path>)> {
+    let mut errors = None;
+    let parsed = match parse_component_args(args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            errors = Some(error);
+            ComponentArgs::default()
+        }
+    };
+    let mut grouped = parsed.props;
+    for input in &mut render_fn.sig.inputs {
+        grouped |= strip_props_marker(input, &mut errors);
+    }
+    if let Some(error) = errors {
+        return Err(error);
+    }
+    let mode = if grouped || infers_props(render_fn) { Mode::Grouped } else { Mode::Positional };
+    Ok((mode, parsed.crate_path))
+}
+
+// The macro cannot inspect derives. Infer grouped props only for one unannotated
+// `props` binding whose by-value type path ends in `Props` with at most one lifetime.
+fn infers_props(render_fn: &ItemFn) -> bool {
+    let inputs = &render_fn.sig.inputs;
+    let Some(FnArg::Typed(arg)) = inputs.first() else { return false };
+    let syn::Pat::Ident(binding) = &*arg.pat else { return false };
+    let Type::Path(ty) = &*arg.ty else { return false };
+    inputs.len() == 1
+        && arg.attrs.is_empty()
+        && binding.ident == "props"
+        && binding.by_ref.is_none()
+        && binding.subpat.is_none()
+        && ty.qself.is_none()
+        && ty.path.segments.last().is_some_and(|segment| {
+            segment.ident.to_string().ends_with("Props")
+                && props_lifetime(&segment.arguments).is_ok()
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PropsLifetime {
+    None,
+    Borrowed,
+}
+
+fn props_lifetime(arguments: &PathArguments) -> Result<PropsLifetime> {
+    match arguments {
+        PathArguments::None => Ok(PropsLifetime::None),
+        PathArguments::AngleBracketed(angle)
+            if angle.args.len() == 1
+                && matches!(angle.args.first(), Some(GenericArgument::Lifetime(_))) =>
+        {
+            Ok(PropsLifetime::Borrowed)
+        }
+        PathArguments::AngleBracketed(_) | PathArguments::Parenthesized(_) => Err(Error::new(
+            arguments.span(),
+            "`Props` struct may take at most one lifetime argument",
+        )),
+    }
+}
+
+fn expand_props_component(
+    mut render_fn: ItemFn,
+    crate_path: Option<&syn::Path>,
+) -> Result<TokenStream> {
     if render_fn.sig.inputs.len() != 1 {
         return Err(Error::new(
             render_fn.sig.inputs.span(),
@@ -542,62 +716,30 @@ fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
     let Some(last_seg) = type_path.path.segments.last() else {
         return Err(Error::new(typed.ty.span(), "expected a `Props` struct path"));
     };
-    let has_lifetime = match &last_seg.arguments {
-        PathArguments::None => false,
-        PathArguments::AngleBracketed(angle)
-            if angle.args.len() == 1
-                && matches!(angle.args.first(), Some(GenericArgument::Lifetime(_))) =>
-        {
-            true
-        }
-        PathArguments::AngleBracketed(_) | PathArguments::Parenthesized(_) => {
-            return Err(Error::new(
-                last_seg.arguments.span(),
-                "`Props` struct may take at most one lifetime argument",
-            ));
-        }
-    };
+    let props_lifetime = props_lifetime(&last_seg.arguments)?;
 
     let mut clean_props_path = type_path.path.clone();
     if let Some(last) = clean_props_path.segments.last_mut() {
         last.arguments = PathArguments::None;
     }
-    let mut builder_path = clean_props_path.clone();
-    if let Some(last) = builder_path.segments.last_mut() {
-        last.ident = format_ident!("__SofiPropsBuilder{}", last.ident, span = last.ident.span());
-    }
-
     let vis = core::mem::replace(&mut render_fn.vis, Visibility::Inherited);
     let fn_name = &render_fn.sig.ident;
     let component_ident =
         local::builder_name(fn_name.to_string().trim_start_matches("r#"), '_', fn_name.span())?;
     let doc =
         format!("Local component built from `{fn_name}`. Rendering requires every mandatory prop.");
-    let docs: Vec<_> =
-        render_fn.attrs.iter().filter(|attr| attr.path().is_ident("doc")).cloned().collect();
-    render_fn.attrs.retain(|attr| !attr.path().is_ident("doc"));
+    let docs: Vec<_> = render_fn.attrs.extract_if(.., |attr| attr.path().is_ident("doc")).collect();
 
-    let fn_has_explicit_lt = render_fn.sig.generics.lifetimes().next().is_some();
-    let new_method = match (has_lifetime, fn_has_explicit_lt) {
-        (true, false) => quote! {
-            /// A component with every optional prop at its default and every required prop unset.
-            #vis fn new<'a>() -> #builder_path<'a, for<'__sofi> fn(#clean_props_path<'__sofi>) -> ::maud::Markup> {
-                #builder_path::__new(#fn_name)
-            }
-        },
-        (true, true) => quote! {
-            /// A component with every optional prop at its default and every required prop unset.
-            #vis fn new<'a>() -> #builder_path<'a, fn(#clean_props_path<'a>) -> ::maud::Markup> {
-                #builder_path::__new(#fn_name)
-            }
-        },
-        (false, _) => quote! {
-            /// A component with every optional prop at its default and every required prop unset.
-            #vis fn new() -> #builder_path<fn(#clean_props_path) -> ::maud::Markup> {
-                #builder_path::__new(#fn_name)
-            }
-        },
+    let factory = facade_trait(crate_path);
+    // A borrowed class lives only for the render call, even for an explicitly named lifetime.
+    let (lifetime, renderer) = match props_lifetime {
+        PropsLifetime::Borrowed => (
+            Some(quote!(<'a>)),
+            quote!(for<'__sofi> fn(#clean_props_path<'__sofi>) -> ::maud::Markup),
+        ),
+        PropsLifetime::None => (None, quote!(fn(#clean_props_path) -> ::maud::Markup)),
     };
+    let props = quote!(#clean_props_path #lifetime);
 
     Ok(quote! {
         #render_fn
@@ -606,27 +748,28 @@ fn expand_props_component(mut render_fn: ItemFn) -> Result<TokenStream> {
         #vis struct #component_ident;
         #[allow(dead_code, reason = "generated builder constructor may go unused")]
         impl #component_ident {
-            #new_method
+            /// A component with every optional prop at its default and every required prop unset.
+            #vis fn new #lifetime () -> <#props as #factory>::Builder<#renderer> {
+                <#props as #factory>::builder::<#renderer>(#fn_name)
+            }
         }
     })
 }
 
 pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStream> {
     let mut render_fn: ItemFn = syn::parse2(input)?;
-    if uses_props_mode(args, &mut render_fn)? {
-        return expand_props_component(render_fn);
+    let (mode, crate_path) = component_mode(args, &mut render_fn)?;
+    validate_common_signature(&render_fn, mode)?;
+    match mode {
+        Mode::Grouped => expand_props_component(render_fn, crate_path.as_ref()),
+        Mode::Positional => Ok(prepare_builder(&mut render_fn)?.emit()),
     }
-    validate_common_signature(&render_fn, false)?;
-    let builder = prepare_builder(&mut render_fn)?;
-    Ok(builder.emit_positional(&render_fn))
 }
 
 pub(crate) fn expand_props_derive(input: TokenStream) -> Result<TokenStream> {
     let mut derive_input: DeriveInput = syn::parse2(input)?;
-    let invalid_generics = derive_input.generics.where_clause.is_some()
-        || derive_input.generics.params.iter().any(|p| !matches!(p, GenericParam::Lifetime(_)))
-        || derive_input.generics.lifetimes().count() > 1;
-    if invalid_generics {
+    let crate_path = parse_props_crate_path(&derive_input.attrs)?;
+    if invalid_generics(&derive_input.generics) {
         return Err(Error::new(
             derive_input.generics.span(),
             "#[derive(Props)] supports at most one lifetime parameter and no type or const generics",
@@ -652,28 +795,27 @@ pub(crate) fn expand_props_derive(input: TokenStream) -> Result<TokenStream> {
     let display_name =
         raw_name.strip_suffix("Props").filter(|s| !s.is_empty()).unwrap_or(&raw_name).to_owned();
 
-    let mut params = Parameters {
-        lifetime: derive_input.generics.lifetimes().next().map(|lt| lt.lifetime.clone()),
-        ..Parameters::default()
-    };
-    params.needs_lifetime = params.lifetime.is_some();
-    params.props = named
-        .named
-        .iter_mut()
-        .enumerate()
-        .map(|(index, field)| prop::parse_field(&mut params, index, field))
-        .collect::<Result<_>>()?;
+    let mut params = Parameters::grouped(&derive_input.generics);
+    params.props = collect_props(
+        named
+            .named
+            .iter_mut()
+            .enumerate()
+            .map(|(index, field)| prop::parse_field(&mut params, index, field)),
+    )?;
     params.state_params = params.props.iter().filter_map(Prop::state_param).cloned().collect();
-    prop::validate_collisions(&params.props)?;
 
     let builder = Builder {
-        vis: derive_input.vis.clone(),
+        vis: derive_input.vis,
         unset: format_ident!("__{builder_ident}Unset"),
         set: format_ident!("__{builder_ident}Set"),
         name: builder_ident,
         display_name,
-        has_render_fn_field: true,
+        renderer: Renderer::Props {
+            ident: struct_ident,
+            factory: facade_trait(crate_path.as_ref()),
+        },
         params,
     };
-    Ok(builder.emit_props_derive(struct_ident))
+    Ok(builder.emit())
 }

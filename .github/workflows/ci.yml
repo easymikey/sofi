@@ -44,7 +44,7 @@ jobs:
       - name: check dependency policies
         run: just deps
       - name: check feature isolation
-        run: just check-features
+        run: just features
 
   rust:
     name: clippy & documentation

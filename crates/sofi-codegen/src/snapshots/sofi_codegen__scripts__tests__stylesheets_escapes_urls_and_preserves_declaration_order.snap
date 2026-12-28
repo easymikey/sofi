@@ -1,0 +1,5 @@
+---
+source: crates/sofi-codegen/src/scripts.rs
+expression: code
+---
+# [doc = r" Public URLs of configured stylesheets, in package declaration order."] pub const STYLESHEET_URLS : & [& str] = & ["/vendor/z@1.0.0/z.css" , "/vendor/a@2.0.0/a\"&b.css"] ; # [doc = r#" Concatenated `<link rel="stylesheet" href="...">` tags for [`STYLESHEET_URLS`]."#] pub const STYLESHEET_TAGS : & str = "<link rel=\"stylesheet\" href=\"/vendor/z@1.0.0/z.css\"><link rel=\"stylesheet\" href=\"/vendor/a@2.0.0/a&quot;&amp;b.css\">" ;

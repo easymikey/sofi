@@ -10,7 +10,7 @@ use crate::{
         Command, PathLibraries, ProjectRoots, ResolutionPolicy, read_document, resolve_project,
     },
     config::{Section, displayed_value},
-    diagnostics, error,
+    error,
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
@@ -20,15 +20,13 @@ use crate::{
 };
 
 /// Says which entries of `[dependencies]` pull a package in, and through whom.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Why {
     /// The package to explain, for example `lit`
     pub package: String,
     /// The config file to read
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the chains are printed on stdout: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
@@ -45,11 +43,10 @@ impl Command for Why {
 }
 
 /// Why no entry pulls the package in.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The config file has entries, and none leads to the package.
     #[error("nothing in {} of {} needs {}", Section::Dependencies.in_file(path), path.display(), displayed_value(.package))]
-    #[diagnostic(code(SOFI0910), help("the entries are {}", .entries.join(", ")))]
     Unneeded {
         /// The name asked for.
         package: String,
@@ -60,13 +57,23 @@ pub enum Error {
     },
     /// The config file has no entry at all.
     #[error("nothing in {} of {} needs {}", Section::Dependencies.in_file(path), path.display(), displayed_value(.package))]
-    #[diagnostic(code(SOFI0907), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         package: String,
         /// The config file.
         path: PathBuf,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Unneeded { entries, .. } => Details::coded("SOFI0910")
+                .with_help(format!("the entries are {}", entries.join(", "))),
+            Self::NoEntries { .. } => Details::registered("SOFI0907"),
+        }
+    }
 }
 
 /// The package to explain and the config entries named in diagnostics.
@@ -85,8 +92,13 @@ impl Why {
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<ChainQuery, PathLibraries>, error::Error> {
-        let (Why { package, .. }, _, doc, registries) = read_document(read)?;
-        let (libraries, config) = PathLibraries::for_resolution(&doc, registries, None)?;
+        let (Why { package, .. }, _, doc, lockfile, registries) = read_document(read)?;
+        let (libraries, config) = PathLibraries::for_resolution(
+            &doc,
+            registries,
+            None,
+            lockfile.as_ref().map(|lock| &lock.pins),
+        )?;
         Ok(ProjectRoots::new(
             config,
             libraries,
@@ -105,8 +117,8 @@ fn shortest_chain(
     if prefix == Some(package) {
         return Some(vec![package.to_owned()]);
     }
-    let mut parents: BTreeMap<_, _> = roots.iter().map(|(name, _)| (name.as_str(), None)).collect();
-    let mut level: VecDeque<_> = roots.iter().map(|(name, _)| name).collect();
+    let (mut parents, mut level): (BTreeMap<_, _>, VecDeque<_>) =
+        roots.iter().map(|(name, _)| ((name.as_str(), None), name)).unzip();
     while !parents.contains_key(package) {
         level.front()?;
         level = next_level(level, resolution, &mut parents);
@@ -185,7 +197,7 @@ impl IntoReport for DependencyChains {
             })
             .to_string(),
         };
-        Report { lines: self.chains.iter().cloned().map(line).collect(), ..Report::default() }
+        Report { lines: self.chains.into_iter().map(line).collect(), ..Report::default() }
     }
 }
 
@@ -194,7 +206,7 @@ mod tests {
     use alloc::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use miette::Diagnostic as _;
+    use crate::diagnostics::Diagnostic as _;
     use rstest::rstest;
     use sofi_types::{package_name::PackageName, range::ParseError, registry_url::RegistryUrl};
 
@@ -206,9 +218,8 @@ mod tests {
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::{self, File},
-        npmrc::{Registry, Tokens},
+        registries::{Registry, Tokens},
         report::Format,
-        secret::Text,
     };
 
     /// `kit` asks for `icons`, `icons` for `kit` again; `lit` for nothing; the
@@ -244,7 +255,6 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         })
@@ -264,7 +274,6 @@ ui = { path = \"ui\", output = \"ui.rs\" }
                 Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
-                    Request::Npmrc("".into()),
                 ]),
                 0
             ))
@@ -341,7 +350,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         let failure = error::Error::from(error);
         assert!(failure.code().is_none());
         let cause = failure.diagnostic_source().unwrap();
-        assert_eq!(cause.code().unwrap().to_string(), code);
+        assert_eq!(cause.code().unwrap(), code);
         let help_text = cause.help().map(|text| text.to_string());
         assert_eq!(help_text.as_deref(), Some(help));
     }
@@ -363,6 +372,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     #[rstest]
     #[case::dead_cycle(&[("dead", "^1"), ("mid1", "^1")], "root > mid1 > mid2 > mid3 > target")]
     #[case::shorter_path_last(&[("mid1", "^1"), ("mid3", "^1")], "root > mid3 > target")]
+    #[case::equal_paths(&[("mid3", "^1"), ("mid4", "^1")], "root > mid3 > target")]
     fn shortest_chain_preserves_order(
         #[case] roots: &[(&str, &str)],
         #[case] expected: &str,
@@ -376,6 +386,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
             ("mid1", dep_packument(&[("mid2", "^1")])),
             ("mid2", dep_packument(&[("mid3", "^1")])),
             ("mid3", dep_packument(&[("target", "^1")])),
+            ("mid4", dep_packument(&[("target", "^1")])),
             ("target", dep_packument(&[])),
         ]
         .into_iter()
@@ -388,7 +399,6 @@ ui = { path = "ui", output = "ui.rs" }
         let ui = r#"{"dependencies":{"root":"^1","target":"^1"}}"#;
         let responses = Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", ui)]),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         };

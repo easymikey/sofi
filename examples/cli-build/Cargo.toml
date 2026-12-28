@@ -1,0 +1,20 @@
+[package]
+name = "cli-build-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+sofi = { path = "../../crates/sofi", default-features = false }
+
+[package.metadata.sofi.build]
+backend = "html"
+
+[package.metadata.sofi.vendor]
+dir = "static/vendor"
+scan = ["src"]
+
+[package.metadata.sofi.dependencies]
+starter-kit = { path = "../../crates/sofi-cli/starter/kit", assets = ["theme.css"] }

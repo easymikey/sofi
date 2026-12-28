@@ -6,48 +6,31 @@ pub(crate) mod specifier;
 pub(crate) mod typescript;
 mod value_type;
 
-/// Join-semilattice summarizing whether a TypeScript type can yield concrete
-/// non-nullish values, unresolved references, or opaque/`any`/`unknown` values.
+/// What a union permits after removing `null` and `undefined`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TypeCertainty {
-    pub(crate) has_concrete: bool,
-    pub(crate) has_unresolved: bool,
-    pub(crate) has_opaque_or_any: bool,
+pub(crate) enum TypeCertainty {
+    Nullish,
+    Concrete,
+    Unresolved,
+    /// Opaque values and mixed concrete/unresolved unions both block fallback.
+    Indeterminate,
 }
 
 impl TypeCertainty {
-    pub(crate) const NULLISH: Self =
-        Self { has_concrete: false, has_unresolved: false, has_opaque_or_any: false };
-    pub(crate) const CONCRETE: Self =
-        Self { has_concrete: true, has_unresolved: false, has_opaque_or_any: false };
-    pub(crate) const UNRESOLVED: Self =
-        Self { has_concrete: false, has_unresolved: true, has_opaque_or_any: false };
-    pub(crate) const OPAQUE_OR_ANY: Self =
-        Self { has_concrete: false, has_unresolved: false, has_opaque_or_any: true };
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) const fn join(self, other: Self) -> Self {
-        Self {
-            has_concrete: self.has_concrete || other.has_concrete,
-            has_unresolved: self.has_unresolved || other.has_unresolved,
-            has_opaque_or_any: self.has_opaque_or_any || other.has_opaque_or_any,
+    const fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Nullish, value) | (value, Self::Nullish) => value,
+            (Self::Concrete, Self::Concrete) => Self::Concrete,
+            (Self::Unresolved, Self::Unresolved) => Self::Unresolved,
+            (Self::Indeterminate, _)
+            | (_, Self::Indeterminate)
+            | (Self::Concrete, Self::Unresolved)
+            | (Self::Unresolved, Self::Concrete) => Self::Indeterminate,
         }
     }
 
-    #[must_use]
-    pub(crate) const fn is_only_nullish(self) -> bool {
-        !self.has_concrete && !self.has_unresolved && !self.has_opaque_or_any
-    }
-
-    #[must_use]
-    pub(crate) const fn permits_fallback(self) -> bool {
-        !self.has_concrete && !self.has_opaque_or_any
-    }
-
-    #[must_use]
-    pub(crate) const fn is_strictly_concrete(self) -> bool {
-        self.has_concrete && !self.has_unresolved && !self.has_opaque_or_any
+    const fn permits_fallback(self) -> bool {
+        matches!(self, Self::Nullish | Self::Unresolved)
     }
 }
 
@@ -56,12 +39,12 @@ mod tests {
     use crate::model::TypeCertainty;
 
     #[rstest::rstest]
-    #[case::nullish(TypeCertainty::NULLISH, true, true, false)]
-    #[case::concrete(TypeCertainty::CONCRETE, false, false, true)]
-    #[case::unresolved(TypeCertainty::UNRESOLVED, false, true, false)]
-    #[case::opaque(TypeCertainty::OPAQUE_OR_ANY, false, false, false)]
+    #[case::nullish(TypeCertainty::Nullish, true, true, false)]
+    #[case::concrete(TypeCertainty::Concrete, false, false, true)]
+    #[case::unresolved(TypeCertainty::Unresolved, false, true, false)]
+    #[case::opaque(TypeCertainty::Indeterminate, false, false, false)]
     #[case::concrete_unresolved(
-        TypeCertainty::CONCRETE.join(TypeCertainty::UNRESOLVED),
+        TypeCertainty::Concrete.join(TypeCertainty::Unresolved),
         false,
         false,
         false,
@@ -72,11 +55,11 @@ mod tests {
         #[case] permits_fallback: bool,
         #[case] strictly_concrete: bool,
     ) {
-        assert_eq!(lattice.is_only_nullish(), only_nullish);
+        assert_eq!(lattice == TypeCertainty::Nullish, only_nullish);
         assert_eq!(lattice.permits_fallback(), permits_fallback);
-        assert_eq!(lattice.is_strictly_concrete(), strictly_concrete);
-        assert_eq!(TypeCertainty::NULLISH.join(lattice), lattice);
-        assert_eq!(lattice.join(TypeCertainty::NULLISH), lattice);
+        assert_eq!(lattice == TypeCertainty::Concrete, strictly_concrete);
+        assert_eq!(TypeCertainty::Nullish.join(lattice), lattice);
+        assert_eq!(lattice.join(TypeCertainty::Nullish), lattice);
         assert_eq!(lattice.join(lattice), lattice);
     }
 
@@ -87,11 +70,10 @@ mod tests {
     #[test]
     fn type_certainty_join_is_commutative_and_associative() {
         let basis = [
-            TypeCertainty::NULLISH,
-            TypeCertainty::CONCRETE,
-            TypeCertainty::UNRESOLVED,
-            TypeCertainty::OPAQUE_OR_ANY,
-            TypeCertainty::CONCRETE.join(TypeCertainty::UNRESOLVED),
+            TypeCertainty::Nullish,
+            TypeCertainty::Concrete,
+            TypeCertainty::Unresolved,
+            TypeCertainty::Indeterminate,
         ];
         assert!(basis.iter().all(|&a| basis.iter().all(|&b| pair_laws(&basis, a, b))));
     }

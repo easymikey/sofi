@@ -2,6 +2,7 @@
 //!
 //! [`ConfigDocument`] preserves the source text across edits. The CLI handles file I/O.
 
+mod budget;
 mod edit;
 mod validation;
 mod vendor;
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use budget::{BudgetError, BundleBudget};
 #[cfg(feature = "cli")]
 pub(crate) use edit::NamedRegistryEdit;
 pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
@@ -26,14 +28,14 @@ use sofi_types::{
 };
 #[cfg(feature = "cli")]
 pub(crate) use validation::read_validated;
-pub use validation::{read_file, select_config_file};
+pub use validation::{read_file, read_lockfile, select_config_file};
 pub(crate) use vendor::Bundles;
 pub use vendor::{AssetPath, AssetPathError, Assets};
 
-use crate::{diagnostics, npmrc::Routes};
+use crate::registries::Routes;
 #[cfg(feature = "cli")]
 use crate::{
-    npmrc::Registries,
+    registries::Registries,
     resolve::{self, Requester, Requirement},
 };
 
@@ -198,11 +200,10 @@ pub(crate) fn displayed_value(text: &str) -> alloc::borrow::Cow<'_, str> {
 }
 
 /// Something wrong with the text of the config file.
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The config file is not TOML, or not the TOML of a config file.
     #[error("cannot read {}", path.display())]
-    #[diagnostic(code(SOFI0200))]
     Toml {
         /// The config file.
         path: PathBuf,
@@ -212,7 +213,6 @@ pub enum Error {
     },
     /// The config file is not TOML that can be edited.
     #[error("cannot edit {}", path.display())]
-    #[diagnostic(code(SOFI0201))]
     TomlEdit {
         /// The config file.
         path: PathBuf,
@@ -222,18 +222,15 @@ pub enum Error {
     },
     /// The config file has no `[dependencies]` table.
     #[error("{} has no {} table", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(code(SOFI0202), help("{}", diagnostics::native_help(self)))]
     NoDependencies {
         /// The config file.
         path: PathBuf,
     },
     /// The `version` of a registry dependency is not an npm range.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Range(#[from] ParseError),
     /// A table without `output` has a key that only means something with one.
     #[error("{key} has no meaning without output")]
-    #[diagnostic(code(SOFI0203), help("set output to generate code, or drop {key}"))]
     KeyWithoutOutput {
         /// The key.
         key: &'static str,
@@ -242,84 +239,69 @@ pub enum Error {
     #[error(
         "bundle requires loader = \"bundle\" and assets may only list its companion .min.js.map file"
     )]
-    #[diagnostic(code(SOFI0204))]
     BundleSettings,
     /// The explicitly selected file is not a minified JavaScript bundle.
     #[error("bundle {} must name a .min.js file", displayed_value(&path.display().to_string()))]
-    #[diagnostic(code(SOFI0205))]
     BundleFile {
         /// The selected file.
         path: PathBuf,
     },
     /// The `output` of an entry to write is not UTF-8, so TOML cannot hold it.
     #[error("the output {} is not UTF-8", path.display())]
-    #[diagnostic(code(SOFI0206))]
     OutputNotUtf8 {
         /// The output.
         path: PathBuf,
     },
     /// The `[vendor]` directory is empty.
     #[error("[vendor] dir is empty")]
-    #[diagnostic(code(SOFI0207), help("{}", diagnostics::native_help(self)))]
     EmptyVendorDir,
     /// The `[vendor]` directory to write is not UTF-8, so TOML cannot hold it.
     #[error("the vendor directory {} is not UTF-8", path.display())]
-    #[diagnostic(code(SOFI0208))]
     VendorDirNotUtf8 {
         /// The directory.
         path: PathBuf,
     },
     /// `[vendor]` is a value, so keys cannot be written into it.
     #[error("[vendor] of {} is not a table", path.display())]
-    #[diagnostic(code(SOFI0209))]
     VendorNotATable {
         /// The config file.
         path: PathBuf,
     },
     /// A `[vendor]` `scan` pattern is empty or absolute.
     #[error("[vendor] scan entry {:?} must be a non-empty relative path or glob", displayed_value(.pattern))]
-    #[diagnostic(code(SOFI0210))]
     InvalidVendorScan {
         /// The invalid pattern.
         pattern: String,
     },
     /// An `import-base` or `[vendor] url-prefix` is invalid.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     ImportBase(#[from] ImportBaseProblem),
     /// A dependency has neither `path` nor `version`.
     #[error("it has neither path nor version")]
-    #[diagnostic(code(SOFI0211), help("{}", diagnostics::native_help(self)))]
     NoSource,
     /// The `path` or `version` of a dependency is not a string.
     #[error("{key} is not a string")]
-    #[diagnostic(code(SOFI0212))]
     NotAString {
         /// The key.
         key: &'static str,
     },
     /// A dependency has both `path` and `version`.
     #[error("it has both path and version")]
-    #[diagnostic(code(SOFI0213), help("{}", diagnostics::native_help(self)))]
     TwoSources,
     /// Only scoped npm dependencies may set a registry.
     #[error("registry requires a scoped npm package and a version")]
-    #[diagnostic(code(SOFI0214))]
     RegistryWithoutScope,
     /// A registry address is not a valid npm registry URL.
     #[error("registry is not an npm registry URL")]
-    #[diagnostic(transparent)]
     RegistryUrl(#[source] ParseError),
     /// Two declarations route one scope to different registries.
     #[error("conflicting registry URLs for {scope}")]
-    #[diagnostic(code(SOFI0215), help("use one registry URL for all packages in {scope}"))]
     RegistryConflict {
         /// The npm scope.
         scope: String,
     },
     /// A named registry refers to a value that is not an npm scope.
     #[error("registry {} has an invalid npm scope {:?}", displayed_value(.name), displayed_value(.scope))]
-    #[diagnostic(code(SOFI0216), help("{}", diagnostics::native_help(self)))]
     RegistryScope {
         /// The registry name in the config.
         name: String,
@@ -328,11 +310,9 @@ pub enum Error {
     },
     /// An argument to the scope setter is not a package scope.
     #[error("invalid npm scope")]
-    #[diagnostic(code(SOFI0217), help("{}", diagnostics::native_help(self)))]
     InvalidPackageScope,
     /// Two named declarations disagree about TLS at the same endpoint.
     #[error("registry {} has conflicting strict-ssl settings for {}", displayed_value(.name), url.as_str())]
-    #[diagnostic(code(SOFI0218), help("{}", diagnostics::native_help(self)))]
     RegistryTlsConflict {
         /// The registry name in the config.
         name: String,
@@ -341,14 +321,12 @@ pub enum Error {
     },
     /// `[dependencies]` is a value, so no entry can be written into it.
     #[error("{} of {} is not a table", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(code(SOFI0219))]
     DependenciesNotATable {
         /// The config file.
         path: PathBuf,
     },
     /// A key on the way to `[package.metadata.sofi]` is a value, so the config cannot be written.
     #[error("{key} of {} is not a table", path.display())]
-    #[diagnostic(code(SOFI0220))]
     MetadataNotATable {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -357,12 +335,44 @@ pub enum Error {
     },
 }
 
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Toml { .. } => Details::coded("SOFI0200"),
+            Self::TomlEdit { .. } => Details::coded("SOFI0201"),
+            Self::NoDependencies { .. } => Details::registered("SOFI0202"),
+            Self::Range(inner) | Self::RegistryUrl(inner) => inner.details(),
+            Self::KeyWithoutOutput { key } => Details::coded("SOFI0203")
+                .with_help(format!("set output to generate code, or drop {key}")),
+            Self::BundleSettings => Details::coded("SOFI0204"),
+            Self::BundleFile { .. } => Details::coded("SOFI0205"),
+            Self::OutputNotUtf8 { .. } => Details::coded("SOFI0206"),
+            Self::EmptyVendorDir => Details::registered("SOFI0207"),
+            Self::VendorDirNotUtf8 { .. } => Details::coded("SOFI0208"),
+            Self::VendorNotATable { .. } => Details::coded("SOFI0209"),
+            Self::InvalidVendorScan { .. } => Details::coded("SOFI0210"),
+            Self::ImportBase(inner) => inner.details(),
+            Self::NoSource => Details::registered("SOFI0211"),
+            Self::NotAString { .. } => Details::coded("SOFI0212"),
+            Self::TwoSources => Details::registered("SOFI0213"),
+            Self::RegistryWithoutScope => Details::coded("SOFI0214"),
+            Self::RegistryConflict { scope } => Details::coded("SOFI0215")
+                .with_help(format!("use one registry URL for all packages in {scope}")),
+            Self::RegistryScope { .. } => Details::registered("SOFI0216"),
+            Self::InvalidPackageScope => Details::registered("SOFI0217"),
+            Self::RegistryTlsConflict { .. } => Details::registered("SOFI0218"),
+            Self::DependenciesNotATable { .. } => Details::coded("SOFI0219"),
+            Self::MetadataNotATable { .. } => Details::coded("SOFI0220"),
+        }
+    }
+}
+
 /// A problem of the text of the config file, and where it is.
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Problem {
     /// Of the file as a whole.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     File(Error),
     /// Of one dependency or named registry entry.
     #[error("{}: the entry {} cannot be used", path.display(), displayed_value(.name))]
@@ -373,9 +383,18 @@ pub enum Problem {
         name: String,
         /// What is wrong with it.
         #[source]
-        #[diagnostic_source]
         cause: Error,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Problem {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::File(inner) => inner.details(),
+            Self::Entry { cause, .. } => Details::default().caused_by(cause),
+        }
+    }
 }
 
 /// Where the config is written: a `sofi.toml` of its own, or the
@@ -439,7 +458,7 @@ impl Section {
     }
 }
 
-/// Configures build-script output. `module` defaults to `ui.rs`.
+/// Configures bundle and build-script output. `module` defaults to `ui.rs`.
 ///
 /// # Examples
 ///
@@ -457,6 +476,11 @@ impl Section {
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildConfig {
+    /// Minify concatenated CSS in CLI vendor and sync bundles before hashing.
+    pub minify_css: bool,
+    /// Inclusive limits for final bundle bytes.
+    #[serde(deserialize_with = "sofi_types::record::named")]
+    pub budget: BundleBudget,
     /// Filename included from `OUT_DIR`.
     pub module: Option<String>,
     /// Backend for libraries without an explicit codegen output.
@@ -583,10 +607,42 @@ pub struct FetchEntries {
     pub pins: Pins,
 }
 
+/// Formats a `sofi.lock` document with `pins`, preserving existing comments and layout.
+///
+/// # Errors
+///
+/// Returns an [`Error`] if `existing` is invalid TOML or contains malformed pins.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::{config::format_lockfile, pin::Pins};
+///
+/// # fn main() -> Result<(), sofi_core::config::Error> {
+/// let text = format_lockfile("# lock\n", &Pins::default())?;
+/// assert_eq!(text, "# lock\n");
+/// # Ok(())
+/// # }
+/// ```
+pub fn format_lockfile(existing: &str, pins: &Pins) -> Result<String, Error> {
+    Ok(ConfigDocument::parse(Path::new("sofi.lock"), existing)?.with_pins(pins).text())
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn has_inline_cargo_pins(text: &str) -> bool {
+    text.parse::<toml_edit::DocumentMut>().is_ok_and(|doc| {
+        doc.get("package")
+            .and_then(|p| p.get("metadata"))
+            .and_then(|m| m.get("sofi"))
+            .and_then(|s| s.get("pins"))
+            .is_some()
+    })
+}
+
 #[cfg(feature = "cli")]
 /// A config read for the resolver: the directory its paths are relative to,
 /// the registry packages its libraries ask for, its pins, and the registry
-/// routes from TOML and `.npmrc`.
+/// routes from TOML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a config does nothing until the plan goes on from it"]
 pub struct Config {
@@ -604,7 +660,7 @@ impl Config {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// assert!(Config::empty("app".into(), Registries::default()).requirements().is_empty());
     /// ```
     pub const fn empty(dir: PathBuf, registries: Registries) -> Self {
@@ -613,11 +669,16 @@ impl Config {
             requirements: Vec::new(),
             preferred_versions: BTreeMap::new(),
             registries,
-            routes: Routes { default: None, scopes: BTreeMap::new(), strict_ssl: BTreeMap::new() },
+            routes: Routes {
+                default: None,
+                scopes: BTreeMap::new(),
+                strict_ssl: BTreeMap::new(),
+                named: None,
+            },
         }
     }
 
-    /// The config file `path` with `text`, and the `registries` of the `.npmrc` beside it.
+    /// The config file `path` with `text`, and `registries` carrying environment credentials.
     ///
     /// # Errors
     ///
@@ -627,7 +688,7 @@ impl Config {
     ///
     /// ```
     /// # use std::path::Path;
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// let text = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
     /// let config = Config::read(Path::new("app/sofi.toml"), text, Registries::default())
     ///     .map_err(|p| format!("{p:?}"))?;
@@ -678,14 +739,13 @@ impl Config {
         })
     }
 
-    /// The same config with `scope` sent to `registry` as well: all a pure
-    /// step may change of what `.npmrc` answered. It adds or moves one scope;
-    /// it cannot drop a registry or touch a token.
+    /// The same config with `scope` sent to `registry` as well: it adds or
+    /// moves one scope and touches no token.
     pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
         Self { registries: self.registries.scoped(scope, registry), ..self }
     }
 
-    /// The registries of TOML and `.npmrc`, and the tokens of `.npmrc`.
+    /// The configured registries and environment credentials.
     #[must_use]
     pub const fn registries(&self) -> &Registries {
         &self.registries
@@ -708,7 +768,7 @@ impl Config {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// # use sofi_core::{config::Config, registries::Registries};
     /// let config = Config::empty("app".into(), Registries::default());
     /// assert!(config.preferred_versions().is_empty());
     /// ```
@@ -778,7 +838,7 @@ mod tests {
     use core::{error::Error as _, fmt::Debug};
     use std::path::{Path, PathBuf};
 
-    use miette::Diagnostic as _;
+    use crate::diagnostics::Diagnostic as _;
     use rstest::rstest;
     use sofi_types::{
         codegen::Backend,
@@ -795,14 +855,18 @@ mod tests {
         config::{
             BuildConfig, Dependency, Error, LibraryOptions, Problem, Source, default_output,
             edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit},
-            registry_conflict_entry,
+            format_lockfile, read_lockfile, registry_conflict_entry,
             validation::{read_file, select_config_file},
             vendor::{AssetPath, AssetPathError, Assets},
         },
         file::{self, File},
     };
     #[cfg(feature = "cli")]
-    use crate::{config::Config, error, npmrc::Registries};
+    use crate::{
+        config::{Config, has_inline_cargo_pins},
+        error,
+        registries::Registries,
+    };
 
     #[test]
     fn ordered_dependencies_and_assets_preserve_toml_declaration_order() {
@@ -874,7 +938,7 @@ ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
         let codes = aggregate
             .related()
             .unwrap()
-            .map(|problem| problem.diagnostic_source().unwrap().code().unwrap().to_string())
+            .map(|problem| problem.diagnostic_source().unwrap().code().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(codes, ["SOFI0251", "SOFI0242"]);
         assert!(
@@ -889,7 +953,7 @@ ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
     fn a_registry_problem_delegates_the_code_without_exposing_credentials() {
         let text = "registry = 'https://private-marker@npm.example'";
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
-        assert_eq!(problems[0].code().unwrap().to_string(), "SOFI0259");
+        assert_eq!(problems[0].code().unwrap(), "SOFI0259");
         assert!(!format!("{problems:?}").contains("private-marker"));
     }
 
@@ -942,11 +1006,11 @@ scopes = ["@partner"]
             "[registries.internal]\nurl = 'https://npm.example.com/'\nscopes = [{scope:?}]"
         );
         let error = read_file(Path::new("sofi.toml"), &text).unwrap_err();
-        assert!(matches!(
+        std::assert_matches!(
             error.as_slice(),
             [Problem::File(Error::RegistryScope { name, scope: invalid })]
                 if name == "internal" && invalid == scope
-        ));
+        );
     }
 
     #[test]
@@ -961,7 +1025,7 @@ scopes = ["@partner"]
 strict-ssl = false
 "#;
         let error = read_file(Path::new("sofi.toml"), text).unwrap_err();
-        assert!(matches!(error.as_slice(), [Problem::File(Error::RegistryTlsConflict { .. })]));
+        std::assert_matches!(error.as_slice(), [Problem::File(Error::RegistryTlsConflict { .. })]);
     }
 
     /// The pin of `version` with `integrity`.
@@ -1025,7 +1089,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
 "#;
         let (_, file) = read_file(Path::new("sofi.toml"), text).map_err(debug)?;
         let dep = file.dependencies.get("ui").ok_or("missing ui")?;
-        assert!(matches!(
+        std::assert_matches!(
             dep,
             Dependency::WithoutOutput(
                 Source::Path(path),
@@ -1047,7 +1111,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
                 && rename.len() == 1
                 && prefix == "sl-"
                 && *tokens == [PathBuf::from("tokens.css")]
-        ));
+        );
         Ok(())
     }
 
@@ -1243,7 +1307,6 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
 
     #[test]
     fn a_script_dependency_is_a_bare_range_that_gen_skips() -> TestResult {
-        // given a script added to a doc, once fresh and once over a table
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nhtmx = { version = \"^1\" }\n",
@@ -1253,7 +1316,6 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
             .with_dependency(&script("alpinejs", "^3.0.0")?)?
             .text();
 
-        // then it is written bare and read back as a range
         insta::assert_snapshot!(text);
         let read_back = ConfigDocument::parse(Path::new("sofi.toml"), &text)?;
         let read_back = read_back.dependencies().map_err(debug)?;
@@ -1399,6 +1461,18 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         Ok(doc.with_dependency(&edit)?.with_pins(&pins))
     }
 
+    #[test]
+    fn inline_edit_creates_dependencies_pins_and_vendor_in_cargo_metadata() {
+        let path = Path::new("Cargo.toml");
+        let doc =
+            ConfigDocument::parse(path, "[package.metadata]\nsofi = { build = {}, }\n").unwrap();
+        let edited = add(doc).unwrap().with_vendor_dir(Path::new("vendor")).unwrap();
+        let (_, config) = read_file(path, &edited.text()).unwrap();
+        assert!(config.dependencies.contains_key("@acme/ui-kit"));
+        assert_eq!(config.pins, edited.pins());
+        assert_eq!(config.vendor.unwrap().dir, Path::new("vendor"));
+    }
+
     fn remove(doc: ConfigDocument) -> TestResult<ConfigDocument> {
         Ok(doc.without_dependency("local")?)
     }
@@ -1429,6 +1503,44 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
             ConfigDocument::parse(path, text).err(),
             Some(Error::MetadataNotATable { path: path.to_path_buf(), key })
         );
+    }
+
+    #[rstest]
+    #[case::pin("pins.lit = ['1.0.0', 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']")]
+    #[case::registry("registries.corp = ['https://registry.example', ['@corp'], false]")]
+    #[case::vendor("vendor = ['vendor', '/public', true, true, []]")]
+    #[case::build("build = [true]")]
+    fn guarantee_settings_require_named_fields(#[case] invalid: &str) {
+        let text = format!("{invalid}\n[dependencies]\nlit = '^1'\n");
+        let problems = read_file(Path::new("sofi.toml"), &text).unwrap_err();
+        std::assert_matches!(problems.as_slice(), [Problem::File(Error::Toml { .. })]);
+    }
+
+    #[rstest]
+    #[case::package("package = [{ sofi = { dependencies = {} } }]")]
+    #[case::metadata("package.metadata = [{ dependencies = {} }]")]
+    #[case::sofi("package.metadata.sofi = ['https://registry.example', {}, {dir='v'}, {}, {}, {}]")]
+    fn guarantee_config_requires_tables_throughout_the_cargo_path(#[case] text: &str) {
+        let path = Path::new("Cargo.toml");
+        let problems = read_file(path, text).unwrap_err();
+        std::assert_matches!(problems.as_slice(), [Problem::File(Error::Toml { .. })]);
+        std::assert_matches!(
+            ConfigDocument::parse(path, text),
+            Err(Error::MetadataNotATable { .. })
+        );
+    }
+
+    #[rstest]
+    #[case::array("['1.0.0', 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']")]
+    #[case::unknown(
+        "{ version='1.0.0', integrity='sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', extra=1 }"
+    )]
+    fn guarantee_both_pin_readers_reject_non_records(#[case] pin: &str) {
+        let path = Path::new("Cargo.toml");
+        let text = format!("[package.metadata.sofi]\ndependencies = {{}}\npins.lit = {pin}\n");
+        std::assert_matches!(ConfigDocument::parse(path, &text), Err(Error::Toml { .. }));
+        let problems = read_file(path, &text).unwrap_err();
+        std::assert_matches!(problems.as_slice(), [Problem::File(Error::Toml { .. })]);
     }
 
     #[test]
@@ -1568,19 +1680,17 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
                 Problem::Entry { cause, .. } | Problem::File(cause) => cause,
             })
             .collect();
-        assert!(
-            matches!(
-                causes.as_slice(),
-                [
-                    Error::TwoSources,
-                    Error::RegistryUrl(_),
-                    Error::RegistryWithoutScope,
-                    Error::Range(_),
-                    Error::Range(_),
-                    Error::RegistryUrl(_),
-                    Error::RegistryWithoutScope,
-                ]
-            ),
+        std::assert_matches!(
+            causes.as_slice(),
+            [
+                Error::TwoSources,
+                Error::RegistryUrl(_),
+                Error::RegistryWithoutScope,
+                Error::Range(_),
+                Error::Range(_),
+                Error::RegistryUrl(_),
+                Error::RegistryWithoutScope,
+            ],
             "{problems:?}"
         );
     }
@@ -1607,7 +1717,9 @@ scopes = ['@second']
 ";
         let doc = ConfigDocument::parse(Path::new("sofi.toml"), text)?;
         let url = RegistryUrl::try_from("https://new.example/")?;
-        let edited = doc.with_scope_registry("@move", &url, false)?.text();
+        let edited = doc
+            .with_scope_registry("@move", &url, crate::registries::TlsVerification::Required)?
+            .text();
         let expected = text
             .replace("  '@move', # remove\n", "")
             .replace("  '@move', # remove again\n", "")
@@ -1669,7 +1781,7 @@ lit = "^3"
 lit = { version = "not-a-version", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 "#;
         let err = ConfigDocument::parse(Path::new("sofi.toml"), text).unwrap_err();
-        assert!(matches!(err, Error::Toml { .. }), "expected Error::Toml, got {err:?}");
+        std::assert_matches!(err, Error::Toml { .. });
     }
 
     #[test]
@@ -1786,5 +1898,33 @@ scopes = ["invalid"]
         let bad_scan = "[vendor]\ndir = \"vendor\"\nscan = [\"\", \"/abs/src\"]\n[dependencies]\nlit = \"^3\"\n";
         let scan_err = read_file(Path::new("sofi.toml"), bad_scan).unwrap_err();
         assert_eq!(scan_err.len(), 2);
+    }
+
+    #[test]
+    fn read_and_format_lockfile_preserve_comments_and_reject_unknown_fields() -> TestResult {
+        let pins = pins_of(&[("lit", "3.3.1", HASH_LIT)])?;
+        let existing = "# generated lockfile\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+        let formatted = format_lockfile(existing, &pins)?;
+        assert!(formatted.starts_with("# generated lockfile\n\n[pins]\n"));
+        assert_eq!(read_lockfile(Path::new("sofi.lock"), &formatted).map_err(debug)?, pins);
+
+        let extra = "[dependencies]\nlit = \"^3\"\n";
+        let problems = read_lockfile(Path::new("sofi.lock"), extra).unwrap_err();
+        assert!(matches!(problems.as_slice(), [Problem::File(Error::Toml { .. })]));
+        Ok(())
+    }
+
+    #[cfg(feature = "cli")]
+    #[rstest]
+    #[case(
+        "[package]\nname = \"app\"\n[package.metadata.sofi.dependencies]\nlit = \"^3\"\n",
+        false
+    )]
+    #[case(
+        "[package]\nname = \"app\"\n[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n",
+        true
+    )]
+    fn inline_cargo_pins_detection(#[case] text: &str, #[case] expected: bool) {
+        assert_eq!(has_inline_cargo_pins(text), expected);
     }
 }

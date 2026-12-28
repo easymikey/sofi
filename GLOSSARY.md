@@ -31,7 +31,7 @@ A selection of one **Release** per package that satisfies the project's direct a
 _Avoid_: Search frame, install plan
 
 **Pin**:
-An exact resolved version and tarball integrity digest recorded for a **Package** in project configuration.
+An exact resolved version and tarball integrity digest recorded for a **Package** in project configuration or `sofi.lock`.
 _Avoid_: Lock entry
 
 **Packument**:
@@ -77,7 +77,7 @@ A named or default content insertion point inside the shadow DOM template of a *
 _Avoid_: Child outlet, placeholder
 
 **Backend**:
-The generation target that determines how bindings render or interact with the browser: HTML, Maud, Askama, Leptos, or Dioxus.
+The generation target that determines how bindings render or interact with the browser: HTML, Maud, Leptos, or Dioxus.
 _Avoid_: Port, frontend
 
 **Prepared Module**:
@@ -151,7 +151,7 @@ The expected absence or content digest of a generated file at planning time. Rec
 _Avoid_: Backup, lock
 
 **Guarded Project File**:
-A user-owned project file (`sofi.toml`, `.npmrc`, or `build.rs`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
+A user-owned project file (`Cargo.toml`, `sofi.lock`, `sofi.toml`, or `build.rs`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
 _Avoid_: CAS file, locked file
 
 **Staged Write**:

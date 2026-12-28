@@ -1,0 +1,123 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: generate
+---
+Write Rust code for each custom-elements.json
+
+Pass --manifest with --output to generate from specific manifests. By default, sofi reads sofi.toml and generates Rust for [dependencies] entries that specify an output. Files that are already up to date are left alone.
+
+A tag glob of --only and --except takes `*` for any run of characters and `?` for one character. A --rename pattern takes `*` only: `?` is an error there. Every key of a [dependencies] entry is listed at https://github.com/easymikey/sofi/blob/main/docs/reference/sofi-toml.md.
+
+Usage: sofi gen [OPTIONS]
+
+Options:
+      --manifest <PATH>...
+          One or more custom-elements.json paths. Requires `--output`
+
+  -q, --quiet
+          Print warnings and results only
+
+  -v, --verbose
+          Print every file read and every request made
+
+      --color <WHEN>
+          Control color in human-readable output on stderr. In `auto` mode, use color only on a terminal when `CI` and `NO_COLOR` are unset and `TERM` is not `dumb`. Use `always` to override these checks. JSON output never uses color.
+
+          [default: auto]
+          [possible values: auto, always, never]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Output:
+  -o, --output <OUTPUT>
+          Output directory, or a `.rs` file when there is one manifest
+
+      --backend <BACKEND>
+          What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
+
+          Possible values:
+          - html:   Plain markup strings
+          - maud:   `maud::Render` impls
+          - dioxus: A component per element
+          - leptos: A module of leptos components
+
+      --layout <LAYOUT>
+          How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
+
+          Possible values:
+          - file:     A file per manifest
+          - modules:  A directory with `mod.rs` and a file per element
+          - features: As `modules`, each module behind a cargo feature named after its tag
+
+      --loader <LOADER>
+          How the page loads the library: `import-map` generates import map and module script helpers, `bundle` leaves loading to the library's bundle [default: import-map]
+
+          Possible values:
+          - import-map: Generate import map and module script helpers
+          - bundle:     The page loads the library's bundle itself
+
+      --print-features
+          With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
+
+      --types <TYPES>
+          Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
+
+      --meta
+          Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`)
+
+      --serde
+          Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
+
+      --tokens <PATH>...
+          CSS files whose `--*` custom properties become `pub mod tokens` constants
+
+Select elements:
+      --only <GLOBS>...
+          Only elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+
+      --except <GLOBS>...
+          Skip elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+
+      --rename <FROM=TO>...
+          Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). The first rule that matches renames the tag; Rust names keep the original tag
+
+      --strip-prefix <PREFIX>
+          Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
+
+      --used
+          Tree-shake generated bindings to components used in project sources
+
+Config:
+      --config <PATH>
+          Read manifests from `[dependencies]` entries with an `output`. Use `version` for a registry package or `path` for a local directory. A package used only for vendoring can omit both the manifest and `output`
+
+          [default: sofi.toml]
+
+Report:
+      --check
+          Write nothing; exit 1 with a diff for each output that differs from the generated code
+
+      --format <FORMAT>
+          How diagnostics and drift are printed: `text` on stderr, or `json` for one object per line on stdout
+
+          Possible values:
+          - text: Human-readable lines
+          - json: One JSON object per line
+
+          [default: text]
+
+Custom data:
+      --vscode-data <PATH>
+          Also write VS Code `html.customData` JSON for the elements to this file
+
+      --css-data <PATH>
+          Also write VS Code `css.customData` JSON (custom properties, parts as pseudo-elements) to this file
+
+Examples:
+  $ sofi gen
+  $ sofi gen --manifest custom-elements.json -o src/elements.rs
+  $ sofi gen --manifest a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
+
+Exit status: 0 clean, 1 drift under --check, 2 error.
+Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output

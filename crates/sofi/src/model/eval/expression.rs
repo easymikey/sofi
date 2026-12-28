@@ -1,5 +1,6 @@
 //! TypeScript AST dispatch and constant expression evaluation.
 
+use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, TSLiteral, TSTupleElement, TSType,
 };
@@ -11,13 +12,13 @@ use crate::model::{
         conditional::eval_conditional,
         index::{eval_indexed_access, eval_operator},
         ir::{
-            ComputedField, EvalObject, EvalTupleElem, EvalType, TupleKind, make_intersection,
-            make_union, number_literal, prop_key_string,
+            ComputedField, EvalObject, EvalTupleElem, EvalType, PropKey, TupleKind,
+            make_intersection, make_union, number_literal,
         },
         object::{eval_mapped, eval_members, prop_key},
         printer::format_ts_type,
         record_cutoff,
-        references::{eval_import_common, eval_type_query, eval_type_ref},
+        references::{BindingNamespace, eval_import_common, eval_type_query, eval_type_ref},
         span_pair, template, tick_state,
     },
     typescript::unparen,
@@ -42,7 +43,7 @@ pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
         TSType::TSUnknownKeyword(_) | TSType::TSIntrinsicKeyword(_) => EvalType::Unknown,
         TSType::TSSymbolKeyword(_) => EvalType::Symbol,
         TSType::TSObjectKeyword(_) => EvalType::ObjectKeyword,
-        TSType::TSLiteralType(lit) => eval_lit(&lit.literal),
+        TSType::TSLiteralType(lit) => eval_lit(state.allocator, &lit.literal),
         TSType::TSTemplateLiteralType(literal) => template::evaluate(scope, literal, state),
         TSType::TSArrayType(arr) => eval_array(scope, &arr.element_type, ty, state),
         TSType::TSTupleType(tuple) => eval_tuple(scope, &tuple.element_types, state),
@@ -57,8 +58,8 @@ pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
             make_union(items)
         }
         TSType::TSIntersectionType(i) => {
-            let items = i.types.iter().map(|t| eval_ts_type(scope, t, state));
-            make_intersection(items)
+            let items: Vec<_> = i.types.iter().map(|t| eval_ts_type(scope, t, state)).collect();
+            make_intersection(items, state)
         }
         TSType::TSTypeReference(reference) => eval_type_ref(scope, reference, ty, state),
         TSType::TSTypeQuery(query) => eval_type_query(scope, query, state),
@@ -66,7 +67,7 @@ pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
         TSType::TSTypeOperatorType(op) => eval_operator(scope, op, state),
         TSType::TSMappedType(mapped) => eval_mapped(scope, mapped, state),
         TSType::TSConditionalType(cond) => eval_conditional(scope, cond, state),
-        TSType::TSImportType(imp) => eval_import_common(scope, imp, false, state),
+        TSType::TSImportType(imp) => eval_import_common(scope, imp, BindingNamespace::Type, state),
         TSType::TSInferType(_)
         | TSType::TSNamedTupleMember(_)
         | TSType::TSThisType(_)
@@ -78,7 +79,7 @@ pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
     }
 }
 
-fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
+fn eval_lit<'a>(allocator: &Allocator, lit: &TSLiteral<'a>) -> EvalType<'a> {
     match lit {
         TSLiteral::StringLiteral(s) => {
             EvalType::StringLit { value: s.value.as_str().to_owned(), label: None }
@@ -93,9 +94,9 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
                 literal.quasis.first().map(template::quasi_text).unwrap_or_default().to_owned();
             EvalType::StringLit { value, label: None }
         }
-        TSLiteral::UnaryExpression(unary) => {
-            crate::numbers::unary_literal(unary).map(number_literal).unwrap_or(EvalType::Unknown)
-        }
+        TSLiteral::UnaryExpression(unary) => crate::numbers::unary_literal(allocator, unary)
+            .map(number_literal)
+            .unwrap_or(EvalType::Unknown),
     }
 }
 
@@ -172,15 +173,15 @@ pub(in crate::model::eval) fn eval_const_expr<'ar, 'a>(
         Expression::BooleanLiteral(b) => EvalType::BooleanLit(b.value),
         Expression::NullLiteral(_) => EvalType::Null,
         Expression::UnaryExpression(_) | Expression::BinaryExpression(_) => {
-            crate::numbers::evaluate(expr, |_| None)
-                .map(number_literal)
-                .unwrap_or(EvalType::Unresolved)
+            eval_const_unary_or_binary(state.allocator, expr)
         }
+        Expression::TemplateLiteral(_) => crate::numbers::evaluate_string(state.allocator, expr)
+            .map(|value| EvalType::StringLit { value, label: None })
+            .unwrap_or(EvalType::Unresolved),
         Expression::ArrayExpression(arr) => eval_const_array(scope, arr, state),
         Expression::ObjectExpression(obj) => eval_const_object(scope, obj, state),
         Expression::BigIntLiteral(_)
         | Expression::RegExpLiteral(_)
-        | Expression::TemplateLiteral(_)
         | Expression::Identifier(_)
         | Expression::Super(_)
         | Expression::ArrowFunctionExpression(_)
@@ -213,6 +214,15 @@ pub(in crate::model::eval) fn eval_const_expr<'ar, 'a>(
         | Expression::StaticMemberExpression(_)
         | Expression::PrivateFieldExpression(_) => EvalType::Unresolved,
     }
+}
+
+fn eval_const_unary_or_binary<'a>(allocator: &Allocator, expr: &Expression<'_>) -> EvalType<'a> {
+    if let Some(num) = crate::numbers::evaluate(allocator, expr, |_| None) {
+        return number_literal(num);
+    }
+    crate::numbers::evaluate_string(allocator, expr)
+        .map(|value| EvalType::StringLit { value, label: None })
+        .unwrap_or(EvalType::Unresolved)
 }
 
 fn is_const_assertion(ty: &TSType<'_>) -> bool {
@@ -261,7 +271,7 @@ fn eval_const_obj_prop<'ar, 'a>(
     };
     let key = prop_key(&kv.key, kv.computed)?;
     let value = eval_const_expr(scope, &kv.value, state);
-    Some(ComputedField { key, optional: false, value })
+    Some(ComputedField { key, presence: Presence::Required, value })
 }
 
 pub(in crate::model::eval) fn enum_object<'a>(members: Vec<UnionMember>) -> EvalType<'a> {
@@ -276,5 +286,5 @@ fn enum_member_field(value: EvalType<'_>) -> Option<ComputedField<'_>> {
     else {
         return None;
     };
-    Some(ComputedField { key: prop_key_string(label.clone()), optional: false, value })
+    Some(ComputedField { key: PropKey::String(label.clone()), presence: Presence::Required, value })
 }

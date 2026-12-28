@@ -9,9 +9,13 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-use sofi_types::codegen::{DataAttributeName, Diagnostic, Errors};
+use sofi_types::{
+    codegen::{DataAttributeName, Diagnostic, Errors},
+    integrity::Integrity,
+    package_name::PackageId,
+};
 
-use crate::{command::generate::libraries::GenerationJob, report::Format};
+use crate::{command::generate::libraries::GenerationJob, config::AssetPath, report::Format};
 
 /// The custom data files a run writes, each from the elements of every job.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,8 +49,43 @@ pub struct CodegenRequest {
     pub data_attributes: Option<BTreeSet<DataAttributeName>>,
     /// Optional single-file bundle URL override (e.g. `"/vendor/bundle.a1b2c3d4e5f6.js"`) for `IMPORT_MAP`.
     pub bundle_url: Option<String>,
-    /// Optional ordered stylesheet URLs resolved for head helpers (`None` resolves unbundled URLs from config).
-    pub stylesheet_urls: Option<Vec<String>>,
+    /// Ordered stylesheet URLs or the package inputs needed to resolve them.
+    pub stylesheets: Stylesheets,
+}
+
+/// Stylesheets for head helpers. A vendor result, even an empty one, is final.
+///
+/// # Examples
+/// ```
+/// use sofi_core::exchange::Stylesheets;
+/// let none = Stylesheets::Resolved(Vec::new());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stylesheets {
+    /// URLs supplied directly, for example by `sync` after bundling.
+    Resolved(Vec<String>),
+    /// Assets in dependency declaration order, to expand against package files.
+    Configured {
+        /// Public base of the vendor directory.
+        url_prefix: String,
+        /// Each package and its configured asset paths.
+        packages: Vec<(AssetSource, Vec<AssetPath>)>,
+    },
+}
+
+/// The package containing configured assets, independent of any generation job.
+///
+/// # Examples
+/// ```
+/// use sofi_core::exchange::AssetSource;
+/// let local = AssetSource::Directory("app/kit".into());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssetSource {
+    /// Local library root, already joined to the config directory.
+    Directory(PathBuf),
+    /// Pinned package identity and cache key.
+    Registry(PackageId, Integrity),
 }
 
 /// What one job changes on disk, and what the generator said of it.
@@ -110,15 +149,4 @@ pub struct CodegenResponse {
     pub custom_data_files: Result<Vec<(PathBuf, String)>, Arc<Errors>>,
     /// Project-level advisory diagnostics (such as unused `[build].data-attributes`), paired with the config path.
     pub diagnostics: Vec<(PathBuf, Diagnostic)>,
-}
-
-/// A value that can be followed by `.generate()`: it names the jobs to run.
-#[diagnostic::on_unimplemented(
-    message = "`generate` needs jobs: `{Self}` names none",
-    label = "this value has no jobs to generate",
-    note = "use the `Generate` command to plan generation from the project config"
-)]
-pub trait Generations {
-    /// The jobs to run.
-    fn request(&self) -> CodegenRequest;
 }

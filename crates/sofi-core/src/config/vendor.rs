@@ -1,7 +1,7 @@
 //! Package-relative paths selected for vendoring.
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use core::str::FromStr;
+use core::{borrow::Borrow, fmt, str::FromStr};
 use std::path::{Component, Path, PathBuf};
 
 use sofi_types::package_name::PackageName;
@@ -26,26 +26,34 @@ use sofi_types::package_name::PackageName;
 pub struct AssetPath(PathBuf);
 
 /// Why a text is no [`AssetPath`].
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AssetPathError {
     /// There is no path in it.
     #[error("an asset path is empty")]
-    #[diagnostic(code(SOFI0230))]
     Empty,
     /// It starts at a root or a drive, not in the package.
     #[error("{path} is not relative to the package")]
-    #[diagnostic(code(SOFI0231))]
     Absolute {
         /// The text.
         path: String,
     },
     /// It goes up out of the package.
     #[error("{path} leaves the package")]
-    #[diagnostic(code(SOFI0232))]
     Parent {
         /// The text.
         path: String,
     },
+}
+
+impl crate::diagnostics::Diagnostic for AssetPathError {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Empty => Details::coded("SOFI0230"),
+            Self::Absolute { .. } => Details::coded("SOFI0231"),
+            Self::Parent { .. } => Details::coded("SOFI0232"),
+        }
+    }
 }
 
 impl AssetPath {
@@ -82,6 +90,14 @@ fn asset_component<'a>(
     }
 }
 
+impl TryFrom<&str> for AssetPath {
+    type Error = AssetPathError;
+
+    fn try_from(text: &str) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
 impl TryFrom<String> for AssetPath {
     type Error = AssetPathError;
 
@@ -90,12 +106,32 @@ impl TryFrom<String> for AssetPath {
     }
 }
 
+impl AsRef<Path> for AssetPath {
+    fn as_ref(&self) -> &Path {
+        self.as_path()
+    }
+}
+
+impl Borrow<Path> for AssetPath {
+    fn borrow(&self) -> &Path {
+        self.as_path()
+    }
+}
+
+impl fmt::Display for AssetPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0.display(), f)
+    }
+}
+
 /// The paths each package lists as `assets`, by the key of its entry.
 pub type Assets = BTreeMap<PackageName, Vec<AssetPath>>;
 
-/// Explicit bundle files and the roots from which ordinary modules are reachable.
+/// Package bundle inputs and final output policy shared by vendor and sync.
 #[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Bundles {
+    pub(crate) minify_css: bool,
+    pub(crate) budget: crate::config::BundleBudget,
     pub(crate) files: BTreeMap<PackageName, AssetPath>,
     pub(crate) roots: BTreeSet<PackageName>,
 }

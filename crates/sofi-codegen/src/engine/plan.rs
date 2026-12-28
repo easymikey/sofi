@@ -4,7 +4,7 @@ use proc_macro2::Ident;
 use sofi_types::codegen::Diagnostic;
 
 use crate::{
-    backend::{Erased, Interop, Scripts, Setters},
+    backend::{AnyBackend, Interop, Scripts, Setters},
     engine::{
         PreparedModule,
         content::{self, ElementContent, SlotTypes},
@@ -27,7 +27,7 @@ pub(in crate::engine) struct BuilderNames {
 
 fn reserve_builders(
     elements: &[Element],
-    backend: &dyn Erased,
+    backend: AnyBackend,
     (imports, strip_prefix, meta): (bool, Option<&str>, bool),
 ) -> (BuilderNames, TypeNames) {
     let mut taken = TypeNames::default();
@@ -45,7 +45,7 @@ fn reserve_builders(
 #[cfg(feature = "tooling")]
 pub(in crate::engine) fn builder_names(
     elements: &[Element],
-    backend: &dyn Erased,
+    backend: AnyBackend,
     settings: (bool, Option<&str>, bool),
 ) -> Vec<String> {
     let (builders, _) = reserve_builders(elements, backend, settings);
@@ -66,7 +66,7 @@ impl ModuleNames {
     /// Returns the plan and the same namespace for types discovered during emission.
     pub(in crate::engine) fn plan(
         input: &PreparedModule<'_>,
-        backend: &dyn Erased,
+        backend: AnyBackend,
     ) -> (Self, TypeNames) {
         let elements = input.elements;
         let settings = (input.imports.is_some(), input.strip_prefix, input.meta);

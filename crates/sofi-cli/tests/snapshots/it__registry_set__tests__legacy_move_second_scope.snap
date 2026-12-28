@@ -1,0 +1,26 @@
+---
+source: crates/sofi-cli/tests/registry_set.rs
+expression: text
+---
+# app manifest
+[package]
+name = 'app'
+version = '0.1.0'
+
+[package.metadata.sofi]
+registry = 'https://packages.example/team'
+
+[package.metadata.sofi.registries.team]
+url = 'https://packages.example/team/'
+scopes = []
+strict-ssl = false
+
+[package.metadata.sofi.registries.acme]
+url = "https://packages.example/next"
+scopes = ["@acme", "@acme-icons"]
+
+[package.metadata.sofi.dependencies]
+'@acme/ui' = { version = '^1', registry = "https://packages.example/next", output = 'src/ui.rs' } # keep this
+
+[package.metadata.sofi.pins]
+'@acme/ui' = { version = '1.0.0', integrity = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } # published archive

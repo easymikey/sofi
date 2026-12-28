@@ -51,6 +51,38 @@ pub(in crate::engine) fn number_writer() -> TokenStream {
     }
 }
 
+/// Recognizes one JSON number without rounding, normalizing or limiting its range.
+pub(in crate::engine) fn number_check() -> TokenStream {
+    quote! {
+        fn is_json_number(value: &str) -> bool {
+            fn after_digits(mut bytes: &[u8]) -> &[u8] {
+                while let [b'0'..=b'9', rest @ ..] = bytes {
+                    bytes = rest;
+                }
+                bytes
+            }
+
+            let bytes = value.as_bytes();
+            let rest = match bytes.strip_prefix(b"-").unwrap_or(bytes) {
+                [b'0', rest @ ..] => rest,
+                [b'1'..=b'9', rest @ ..] => after_digits(rest),
+                _ => return false,
+            };
+            let rest = match rest {
+                [b'.', b'0'..=b'9', rest @ ..] => after_digits(rest),
+                _ => rest,
+            };
+            match rest {
+                [] => true,
+                [b'e' | b'E', b'+' | b'-', exponent @ ..] | [b'e' | b'E', exponent @ ..] => {
+                    !exponent.is_empty() && exponent.iter().all(u8::is_ascii_digit)
+                }
+                _ => false,
+            }
+        }
+    }
+}
+
 /// The JSON string writer JSON-valued attributes share.
 pub(in crate::engine) fn string_writer() -> TokenStream {
     quote! {
@@ -140,6 +172,7 @@ enum Escaping {
 struct WriterRequirements {
     escaping: Escaping,
     json_strings: bool,
+    json_numbers: bool,
     js_numbers: bool,
 }
 
@@ -149,6 +182,7 @@ impl WriterRequirements {
             WriterHelper::Globals => Self { escaping: Escaping::Globals, ..self },
             WriterHelper::Escaped => Self { escaping: self.escaping.max(Escaping::Text), ..self },
             WriterHelper::JsonString => Self { json_strings: true, ..self },
+            WriterHelper::JsonNumber => Self { json_numbers: true, ..self },
             WriterHelper::JsNumber => Self { js_numbers: true, ..self },
         }
     }
@@ -156,6 +190,7 @@ impl WriterRequirements {
     fn into_helpers(self) -> impl Iterator<Item = WriterHelper> {
         [
             self.json_strings.then_some(WriterHelper::JsonString),
+            self.json_numbers.then_some(WriterHelper::JsonNumber),
             (self.escaping == Escaping::Globals).then_some(WriterHelper::Globals),
             (self.escaping >= Escaping::Text).then_some(WriterHelper::Escaped),
             self.js_numbers.then_some(WriterHelper::JsNumber),
@@ -189,7 +224,7 @@ impl TypeEmitter {
         &mut self,
         name: &str,
         members: &[UnionMember],
-    ) -> (Ident, bool) {
+    ) -> Interned {
         intern(&mut self.unions, &mut self.names, name, members)
     }
 
@@ -250,6 +285,19 @@ struct ShapeContext<'a> {
     writer: Writer,
 }
 
+pub(in crate::engine) enum Interned {
+    Existing(Ident),
+    Fresh(Ident),
+}
+
+impl Interned {
+    fn into_ident(self) -> Ident {
+        match self {
+            Self::Existing(ident) | Self::Fresh(ident) => ident,
+        }
+    }
+}
+
 /// The Rust name for the declaration `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
@@ -258,9 +306,9 @@ fn intern<T: Ord + Clone>(
     taken: &mut TypeNames,
     name: &str,
     definition: &[T],
-) -> (Ident, bool) {
+) -> Interned {
     if let Some(type_name) = aliases.get(name).and_then(|defs| defs.get(definition)) {
-        return (type_name.clone(), false);
+        return Interned::Existing(type_name.clone());
     }
     let type_name = taken.fresh(&ident::pascal(name));
     aliases
@@ -268,7 +316,7 @@ fn intern<T: Ord + Clone>(
         .or_default()
         .entry(definition.to_vec())
         .or_insert(type_name.clone());
-    (type_name, true)
+    Interned::Fresh(type_name)
 }
 
 /// Checks the names that would change if an event used its full base.
@@ -357,7 +405,7 @@ fn named_union(
     name: &str,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let (type_name, _) = context.emitter.union_alias(name, members);
+    let type_name = context.emitter.union_alias(name, members).into_ident();
     union_items(context, &type_name, members)
 }
 
@@ -404,11 +452,13 @@ fn named_object(
     fields: &[Field],
     dropped: &[String],
 ) -> (TokenStream, TokenStream) {
-    let (type_name, is_new) =
-        intern(&mut context.emitter.objects, &mut context.emitter.names, name, fields);
-    if !is_new {
-        return (quote! { #type_name }, read_from_js(&type_name));
-    }
+    let type_name =
+        match intern(&mut context.emitter.objects, &mut context.emitter.names, name, fields) {
+            Interned::Existing(type_name) => {
+                return (quote! { #type_name }, read_from_js(&type_name));
+            }
+            Interned::Fresh(type_name) => type_name,
+        };
     new_object(context, &type_name, fields, dropped)
 }
 
@@ -674,6 +724,15 @@ fn object_field(
     (read, def, entry)
 }
 
+fn literal_arm(variant: &Ident, text: &str) -> TokenStream {
+    if let [byte] = text.as_bytes() {
+        let digit = char::from(*byte);
+        quote! { Self::#variant => out.push(#digit), }
+    } else {
+        quote! { Self::#variant => out.push_str(#text), }
+    }
+}
+
 /// `write_json` for a union enum made by [`union::declaration`].
 fn union_writer(
     emitter: &mut TypeEmitter,
@@ -687,12 +746,9 @@ fn union_writer(
         .zip(variants)
         .map(|(member, variant)| match member {
             UnionMember::StringLiteral { value, .. } => {
-                let text = string_literal(value);
-                quote! { Self::#variant => out.push_str(#text), }
+                literal_arm(variant, &string_literal(value))
             }
-            UnionMember::NumberLiteral { text, .. } => {
-                quote! { Self::#variant => out.push_str(#text), }
-            }
+            UnionMember::NumberLiteral { text, .. } => literal_arm(variant, text),
             UnionMember::String => {
                 let write = write(emitter, &JsonShape::String, &format_ident!("value"));
                 quote! { Self::#variant(value) => { #write } }
@@ -720,20 +776,21 @@ fn union_writer(
     }
 }
 
-/// Writes the fallback as a string unless every literal is numeric.
+/// Only numeric unions can pass a complete number through. An arbitrary
+/// `Other(String)` must still occupy exactly one JSON value.
 fn fallback_arm(
     emitter: &mut TypeEmitter,
     variants: &[Ident],
     members: &[UnionMember],
 ) -> TokenStream {
     let fallback = union::fallback(variants);
-    let string = members.iter().any(|member| matches!(member, UnionMember::StringLiteral { .. }));
-    let write = if string {
-        write(emitter, &JsonShape::String, &format_ident!("value"))
-    } else {
-        quote! { out.push_str(value); }
-    };
-    quote! { Self::#fallback(value) => { #write } }
+    let numeric = members.iter().all(|member| matches!(member, UnionMember::NumberLiteral { .. }));
+    let number = numeric.then(|| {
+        emitter.require_writer(WriterHelper::JsonNumber);
+        quote! { Self::#fallback(value) if self::is_json_number(value) => out.push_str(value), }
+    });
+    let string = write(emitter, &JsonShape::String, &format_ident!("value"));
+    quote! { #number Self::#fallback(value) => { #string } }
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to `out`.
@@ -992,22 +1049,17 @@ mod tests {
         expression(shape, &format_ident!("value")).helpers
     }
 
-    #[test]
-    fn strings_and_maps_call_write_json_str() {
-        let calls = BTreeSet::from([WriterHelper::JsonString]);
-        assert_eq!(helpers(&JsonShape::String), calls);
-        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Boolean))), calls);
-        assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
-    }
-
-    #[test]
-    fn numbers_call_js_number() {
-        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([WriterHelper::JsNumber]));
-    }
-
-    #[test]
-    fn booleans_call_no_helper() {
-        assert!(helpers(&JsonShape::Boolean).is_empty());
+    #[rstest]
+    #[case::string(JsonShape::String, &[WriterHelper::JsonString])]
+    #[case::map(JsonShape::Map(Box::new(JsonShape::Boolean)), &[WriterHelper::JsonString])]
+    #[case::string_array(JsonShape::Array(Box::new(JsonShape::String)), &[WriterHelper::JsonString])]
+    #[case::number(JsonShape::Number, &[WriterHelper::JsNumber])]
+    #[case::boolean(JsonShape::Boolean, &[])]
+    fn collects_required_writer_helpers(
+        #[case] shape: JsonShape,
+        #[case] expected: &[WriterHelper],
+    ) {
+        assert_eq!(helpers(&shape), expected.iter().copied().collect());
     }
 
     #[rstest]

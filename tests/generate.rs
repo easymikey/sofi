@@ -4,9 +4,8 @@ mod tests {
         Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
     };
     use rstest::rstest;
-    use sofi_compile_tests::for_html::button;
+    use sofi_compile_tests::for_html::{bare, button};
 
-    /// The generated source, or the error text so a failure shows in the diff.
     fn generated() -> String {
         sofi::html::Elements::new("fixtures/button.json")
             .generate()
@@ -15,12 +14,48 @@ mod tests {
     }
 
     #[test]
-    fn snapshot() {
-        insta::assert_snapshot!(generated());
+    fn emits_html_element_bindings() {
+        insta::assert_snapshot!("snapshot", generated());
     }
 
     #[test]
-    fn renders_html() {
+    fn emits_bare_element_bindings() {
+        let fresh = crate::support::fixture_code::<sofi::Html>("bare");
+        insta::assert_snapshot!("bare", fresh);
+    }
+
+    #[test]
+    fn renders_bare_element_and_children() {
+        assert_eq!(bare::XDivider::default().to_string(), "<x-divider></x-divider>");
+        assert_eq!(
+            bare::XDivider::new().children("Save").to_string(),
+            "<x-divider>Save</x-divider>"
+        );
+    }
+
+    #[cfg(all(feature = "maud", feature = "leptos"))]
+    #[test]
+    fn writes_maud_and_leptos_outputs() {
+        use std::path::Path;
+
+        use sofi::Codegen;
+        use sofi_test_common::fixture;
+
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/button.json");
+        let plan = Codegen::from([
+            Codegen::file("pages.rs", sofi::maud::Elements::new(&manifest)),
+            Codegen::file("app.rs", sofi::leptos::Elements::new(&manifest)),
+        ]);
+        let out = tempfile::tempdir().unwrap();
+
+        plan.write_to(out.path()).unwrap();
+
+        assert!(fixture::is_file(out.path().join("pages.rs")).unwrap());
+        assert!(fixture::is_file(out.path().join("app.rs")).unwrap());
+    }
+
+    #[test]
+    fn renders_typed_attributes_and_slots() {
         let button = SlButton::new()
             .label("Say \"hi\" & <go>")
             .tab_index(2.0)

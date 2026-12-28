@@ -32,7 +32,7 @@ pub enum Verbosity {
     Verbose,
 }
 
-/// The flags `-q` and `-v`, as clap sets them; `-q` wins, clap refuses both.
+/// The flags `-q` and `-v`, with `-q` taking precedence.
 impl From<(bool, bool)> for Verbosity {
     fn from((quiet, verbose): (bool, bool)) -> Self {
         match (quiet, verbose) {
@@ -60,9 +60,6 @@ pub enum Event {
     /// A file is read.
     #[error("reading {}", .0.display())]
     Reading(PathBuf),
-    /// The `.npmrc` of this directory is read.
-    #[error("routing by {}", .0.join(".npmrc").display())]
-    Npmrc(PathBuf),
     /// A directory is listed.
     #[error("listing {0}")]
     Listing(Dir),
@@ -110,7 +107,7 @@ impl Event {
             | Self::Auditing { .. }
             | Self::Installed(_)
             | Self::Wrote(_) => Normal,
-            Self::Reading(_) | Self::Npmrc(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
+            Self::Reading(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
         }
     }
 }

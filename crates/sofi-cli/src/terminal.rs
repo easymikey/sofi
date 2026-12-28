@@ -3,13 +3,14 @@
 use std::io::{self, IsTerminal as _, Write as _};
 
 use sofi_core::{
-    Cli, Responses,
+    Responses,
     error::Error,
     event::Event,
     report::{ExitStatus, Format, Report},
 };
 
 use crate::{
+    Cli, Subcommand,
     color::ColorChoice,
     presentation::{self, Presentation},
     progress, render,
@@ -38,7 +39,7 @@ pub(crate) fn detect(matches: &clap::ArgMatches) -> Presentation {
 pub(crate) fn during<T>(output: Presentation, label: &'static str, work: impl FnOnce() -> T) -> T {
     let animate = matches!(output, Presentation::Terminal(ColorChoice::Always))
         && std::env::var_os("NO_MOTION").is_none();
-    progress::during(animate, label, work)
+    if animate { progress::during(label, work) } else { work() }
 }
 
 // Closed streams do not change the command's exit status.
@@ -61,14 +62,21 @@ pub(crate) fn diagnostic(output: Presentation, error: &dyn miette::Diagnostic) {
 
 pub(crate) fn failure(output: Presentation, error: Error) -> ExitStatus {
     for cause in error.separately() {
-        diagnostic(output, cause.as_ref());
+        diagnostic(output, &render::CoreNode::new(cause.as_ref()));
     }
     ExitStatus::Error
 }
 
-fn publish_event(output: Presentation, visible: bool, written: &Event) {
-    if visible {
-        event(output, written);
+#[derive(Clone, Copy)]
+enum EventVisibility {
+    Hidden,
+    Visible,
+}
+
+fn publish_event(output: Presentation, visibility: EventVisibility, written: &Event) {
+    match visibility {
+        EventVisibility::Visible => event(output, written),
+        EventVisibility::Hidden => {}
     }
 }
 
@@ -79,11 +87,20 @@ pub(crate) fn apply_report(
     responses: &Responses,
 ) -> ExitStatus {
     let Report { changes, lines, stderr, warnings, errors, status } = report;
-    let show_writes = output.show_writes(cli);
-    let publish = |written| publish_event(output, show_writes, &written);
-    let files = match commit::apply(changes, &responses.read, publish) {
+    let visibility =
+        if output.show_writes(cli) { EventVisibility::Visible } else { EventVisibility::Hidden };
+    let publish = |written| publish_event(output, visibility, &written);
+    let result = if let Subcommand::Vendor(args) = &cli.command {
+        let project = args.manifest.as_ref().unwrap_or(&args.config);
+        commit::apply_vendor(changes, responses, project, publish)
+    } else if let Subcommand::Sync(args) = &cli.command {
+        commit::apply_vendor(changes, responses, &args.config, publish)
+    } else {
+        commit::apply(changes, &responses.read, publish).map_err(Error::from)
+    };
+    let files = match result {
         Ok(files) => files,
-        Err(error) => return failure(output, error.into()),
+        Err(error) => return failure(output, error),
     };
     for line in lines {
         drop(writeln!(io::stdout(), "{line}"));
@@ -93,7 +110,7 @@ pub(crate) fn apply_report(
         drop(writeln!(io::stderr(), "{line}"));
     }
     for warning in warnings {
-        diagnostic(output, &warning);
+        diagnostic(output, &render::CoreNode::new(&warning));
     }
     for error in errors.iter().flat_map(|errors| errors.iter()) {
         diagnostic(output, &render::GenerationError(error));

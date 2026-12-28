@@ -12,21 +12,22 @@ use std::{
 use sofi_types::{
     codegen::{CodegenSettings, DataAttributeName, Layout},
     integrity::Integrity,
+    package_json::PackageJson,
     package_name::{PackageId, PackageName},
     pin::Pins,
-    range::{Range, Version},
+    range::{ParseError, Range, Version},
     validated::{self, NonEmptyVec},
 };
 
 #[cfg(test)]
 use crate::{command::Command, report::Report};
 use crate::{
-    command::generate::Generate,
+    command::{Lockfile, generate::Generate},
     config::{
         self, Assets, Bundles, Dependency, LibraryGeneration, Section, Source, VendorConfig,
-        read_file,
+        read_validated,
     },
-    diagnostics, error,
+    error,
     exchange::{CacheKeys, InCache},
     file::{self, Cause, File, Paths},
     plan::{
@@ -34,7 +35,6 @@ use crate::{
         answer::{Cached, Read},
         stage,
     },
-    registry,
 };
 
 /// One library to generate from, as the config file and the libraries'
@@ -58,21 +58,28 @@ pub struct GenerationJob {
 }
 
 /// Why an entry of the config file gives no job.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Problem {
     /// A registry dependency, or a dependency of a path library, has no entry
     /// in `[pins]`.
     #[error("{name} has no pin in {}", Section::Pins.in_file(config))]
-    #[diagnostic(code(SOFI0522), help("{}", diagnostics::native_help(self)))]
     NotPinned {
         /// The package.
         name: String,
         /// The config file.
         config: PathBuf,
     },
+    /// A required dependency of a path library has no usable npm range.
+    #[error("cannot read the range of dependency {name}")]
+    InvalidDependency {
+        /// The dependency of the path library.
+        name: PackageName,
+        /// Why its version requirement is unusable.
+        #[source]
+        source: ParseError,
+    },
     /// The pinned version is not in the dependency's range.
     #[error("the pin {version} does not satisfy {range}")]
-    #[diagnostic(code(SOFI0523), help("{}", diagnostics::native_help(self)))]
     PinOutsideRange {
         /// The pinned version.
         version: Version,
@@ -81,19 +88,15 @@ pub enum Problem {
     },
     /// A registry dependency needs the cache, which has no place to be.
     #[error("there is no cache directory")]
-    #[diagnostic(code(SOFI0524), help("{}", diagnostics::native_help(self)))]
     NoCache,
     /// The pinned package is not in the cache.
     #[error("{0} is not in the cache")]
-    #[diagnostic(code(SOFI0525), help("{}", diagnostics::native_help(self)))]
     NotCached(PackageId),
     /// The library's package.json cannot be read.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     File(#[from] file::Error),
     /// The package.json is malformed.
     #[error("{} is not JSON at line {line} column {column}", path.display())]
-    #[diagnostic(code(SOFI0526))]
     NotJson {
         /// The package.json.
         path: PathBuf,
@@ -104,7 +107,6 @@ pub enum Problem {
     },
     /// The dependency key is not the package.json `name`.
     #[error("{} names {found}, not {name}", path.display())]
-    #[diagnostic(code(SOFI0527))]
     NameMismatch {
         /// The dependency key.
         name: String,
@@ -115,21 +117,18 @@ pub enum Problem {
     },
     /// The package.json has no `customElements` field.
     #[error("{} has no customElements field inside the package", path.display())]
-    #[diagnostic(code(SOFI0528))]
     NoCustomElements {
         /// The package.json.
         path: PathBuf,
     },
     /// Printing the features table needs the `features` layout.
     #[error("print-features needs the features layout, not {layout}")]
-    #[diagnostic(code(SOFI0529))]
     PrintFeatures {
         /// The layout.
         layout: &'static str,
     },
     /// A module layout needs a directory, not a `.rs` file.
     #[error("the layout {layout} writes a directory, not the file {}", output.display())]
-    #[diagnostic(code(SOFI0530))]
     LayoutForFile {
         /// The layout.
         layout: &'static str,
@@ -138,15 +137,34 @@ pub enum Problem {
     },
     /// The output has no last component to name the module directory.
     #[error("{} has no directory name", output.display())]
-    #[diagnostic(code(SOFI0531))]
     NoDirName {
         /// The output.
         output: PathBuf,
     },
 }
 
+impl crate::diagnostics::Diagnostic for Problem {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::NotPinned { .. } => Details::registered("SOFI0522"),
+            Self::InvalidDependency { .. } => Details::coded("SOFI0401"),
+            Self::PinOutsideRange { .. } => Details::registered("SOFI0523"),
+            Self::NoCache => Details::registered("SOFI0524"),
+            Self::NotCached(_) => Details::registered("SOFI0525"),
+            Self::File(inner) => inner.details(),
+            Self::NotJson { .. } => Details::coded("SOFI0526"),
+            Self::NameMismatch { .. } => Details::coded("SOFI0527"),
+            Self::NoCustomElements { .. } => Details::coded("SOFI0528"),
+            Self::PrintFeatures { .. } => Details::coded("SOFI0529"),
+            Self::LayoutForFile { .. } => Details::coded("SOFI0530"),
+            Self::NoDirName { .. } => Details::coded("SOFI0531"),
+        }
+    }
+}
+
 /// A [`Problem`] of one `[dependencies]` entry of the config file.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("cannot use the entry {name} of {}", path.display())]
 pub struct EntryError {
     /// The config file.
@@ -155,40 +173,66 @@ pub struct EntryError {
     pub name: String,
     /// What is wrong with it.
     #[source]
-    #[diagnostic_source]
     pub problem: Problem,
+}
+
+impl crate::diagnostics::Diagnostic for EntryError {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        let Self { problem, .. } = self;
+        Details::default().caused_by(problem)
+    }
 }
 
 /// Why the entries of the config file give no jobs. The shell draws the
 /// problems one after the other, each as a report of its own.
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    /// Explicit manifests are handled by the CLI, not the config planner.
+    #[error(
+        "core generation only supports config jobs; use `sofi gen` for explicit manifests or manifest options"
+    )]
+    ExplicitGeneration,
     /// The config file cannot be read as one.
     #[error("cannot use the config file")]
-    #[diagnostic(code(SOFI0532))]
     Config {
         /// Everything wrong with the text.
-        #[related]
-        problems: Vec<config::Problem>,
+        problems: NonEmptyVec<config::Problem>,
     },
     /// Every entry that cannot be used.
     #[error("some entries of the config file cannot be used")]
-    #[diagnostic(code(SOFI0533))]
     Entries {
         /// One per problem.
-        #[related]
-        problems: Vec<EntryError>,
+        problems: NonEmptyVec<EntryError>,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::ExplicitGeneration => Details::coded("SOFI0001"),
+            Self::Config { problems } => Details::coded("SOFI0532").with_related(problems),
+            Self::Entries { problems } => Details::coded("SOFI0533").with_related(problems),
+        }
+    }
 }
 
 impl Error {
     /// Each problem as a report of its own.
-    pub(crate) fn separately(self) -> Vec<Box<dyn miette::Diagnostic + Send + Sync>> {
+    pub(crate) fn separately(self) -> Vec<Box<dyn crate::diagnostics::Diagnostic + Send + Sync>> {
         match self {
-            Self::Config { problems } => problems.into_iter().map(Into::into).collect(),
-            Self::Entries { problems } => problems.into_iter().map(Into::into).collect(),
+            Self::ExplicitGeneration => vec![boxed(self)],
+            Self::Config { problems } => problems.into_iter().map(boxed).collect(),
+            Self::Entries { problems } => problems.into_iter().map(boxed).collect(),
         }
     }
+}
+
+fn boxed(
+    error: impl crate::diagnostics::Diagnostic + Send + Sync + 'static,
+) -> Box<dyn crate::diagnostics::Diagnostic + Send + Sync> {
+    Box::new(error)
 }
 
 impl Paths for Generate {
@@ -205,15 +249,11 @@ impl Generate {
     /// # Examples
     ///
     /// ```
-    /// # use clap::Parser;
-    /// # use sofi_core::{Cli, Subcommand};
-    /// # fn main() -> Result<(), clap::Error> {
-    /// let alone = Cli::try_parse_from(["sofi", "gen", "--check"])?;
-    /// let flagged = Cli::try_parse_from(["sofi", "gen", "--backend", "maud"])?;
-    /// assert!(matches!(alone.command, Subcommand::Generate(ref args) if args.uses_config_jobs()));
-    /// assert!(matches!(flagged.command, Subcommand::Generate(ref args) if !args.uses_config_jobs()));
-    /// # Ok(())
-    /// # }
+    /// # use sofi_core::{cli::Generate, codegen::Backend};
+    /// let alone = Generate { check: true, ..Generate::default() };
+    /// let flagged = Generate { backend: Some(Backend::Maud), ..Generate::default() };
+    /// assert!(alone.uses_config_jobs());
+    /// assert!(!flagged.uses_config_jobs());
     /// ```
     #[must_use]
     pub fn uses_config_jobs(&self) -> bool {
@@ -235,9 +275,15 @@ impl Generate {
     /// The plan of the jobs of the config file: its `[dependencies]` with the
     /// libraries' package.json files read, and each pin checked against the
     /// cache.
-    pub fn generation_jobs(self, project: Project<'_>) -> Plan<'_, PlannedJobs, stage::Loaded> {
+    pub(in crate::command::generate) fn generation_jobs(
+        self,
+        project: Project<'_>,
+    ) -> Plan<'_, PlannedJobs, stage::Loaded> {
+        let request = self
+            .uses_config_jobs()
+            .then_some(JobRequest { config: self.config, print_features: self.print_features });
         generation_jobs_at(
-            project.ready(JobRequest { config: self.config, print_features: self.print_features }),
+            project.ready(request).try_map(|job| job.ok_or(Error::ExplicitGeneration)),
         )
     }
 }
@@ -268,37 +314,16 @@ pub(in crate::command) fn generation_jobs_at<S: stage::Settled + stage::Stage<Se
 }
 
 /// Planned jobs of a config file along with `[vendor]` settings needed for scanning and sync.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlannedJobs {
+pub(in crate::command) struct PlannedJobs {
     /// Generation jobs for each entry with an `output`.
-    pub jobs: Vec<GenerationJob>,
-    /// Directory containing `sofi.toml`.
-    pub config_dir: PathBuf,
-    /// Pinned packages from `sofi.toml`.
-    pub pins: Pins,
-    /// Local path library roots from `[dependencies]`.
-    pub libraries: Vec<PathBuf>,
-    /// Configured static package assets.
-    pub assets: Assets,
-    /// Package names in TOML `[dependencies]` declaration order.
-    pub asset_order: Vec<PackageName>,
-    /// Configured package bundle settings.
-    pub(crate) bundles: Bundles,
-    /// Parsed `[vendor]` config, if present.
-    pub vendor: Option<VendorConfig>,
-    /// Whether `[vendor].used` is enabled.
-    pub vendor_used: bool,
-    /// Resolved `[vendor].dir` (joined with config dir) to skip during source scanning.
-    pub vendor_dir: Option<PathBuf>,
-    /// Optional relative directories or globs from `[vendor].scan`.
-    pub vendor_scan: Vec<String>,
-    /// Configured `[build].data-attributes` names for typed Maud templates.
-    pub data_attributes: Option<BTreeSet<DataAttributeName>>,
+    pub(in crate::command) jobs: Vec<GenerationJob>,
+    pub(in crate::command) project: GenerationProject,
 }
 
 /// What every entry shares.
 #[derive(Debug)]
 pub(in crate::command) struct LibraryConfig {
+    /// Selected config file, including the Cargo metadata fallback.
     pub(in crate::command) path: PathBuf,
     pub(in crate::command) dir: PathBuf,
     pub(in crate::command) pins: Pins,
@@ -306,13 +331,16 @@ pub(in crate::command) struct LibraryConfig {
 
 #[derive(Debug)]
 pub(in crate::command) struct GenerationProject {
-    config: LibraryConfig,
-    libraries: Vec<PathBuf>,
-    assets: Assets,
-    asset_order: Vec<PackageName>,
-    bundles: Bundles,
-    vendor: Option<VendorConfig>,
-    data_attributes: Option<BTreeSet<DataAttributeName>>,
+    pub(in crate::command) config: LibraryConfig,
+    /// Local path library roots from `[dependencies]`.
+    pub(in crate::command) libraries: BTreeMap<PackageName, PathBuf>,
+    pub(in crate::command) assets: Assets,
+    /// Package names in TOML `[dependencies]` declaration order.
+    pub(in crate::command) asset_order: Vec<PackageName>,
+    pub(in crate::command) bundles: Bundles,
+    pub(in crate::command) vendor: Option<VendorConfig>,
+    /// Configured `[build].data-attributes` names for typed Maud templates.
+    pub(in crate::command) data_attributes: Option<BTreeSet<DataAttributeName>>,
 }
 
 /// The entries of the config file, each at the same step `P`.
@@ -402,33 +430,6 @@ fn layout_problem(output: &Path, layout: Layout) -> Option<Problem> {
     }
 }
 
-/// Looks up the version and integrity pinned for `name`.
-fn pinned_release(name: &str, config_path: &Path, pins: &Pins) -> Result<PinnedRelease, Problem> {
-    pins.get_key_value(name)
-        .map(|(name, pin)| PinnedRelease {
-            id: PackageId::from((name, pin)),
-            integrity: pin.integrity.clone(),
-        })
-        .ok_or_else(|| Problem::NotPinned {
-            name: name.to_owned(),
-            config: config_path.to_path_buf(),
-        })
-}
-
-/// The pinned release of the registry dependency `name`, which must satisfy `range`.
-fn pin_in_range(
-    config: &LibraryConfig,
-    name: &str,
-    range: Range,
-) -> Result<LibrarySource, Problem> {
-    let release = pinned_release(name, &config.path, &config.pins)?;
-    if range.allows(&release.id.version) {
-        Ok(LibrarySource::Registry(release))
-    } else {
-        Err(Problem::PinOutsideRange { version: release.id.version, range })
-    }
-}
-
 /// `release` is not in the cache.
 fn uncached(release: &PinnedRelease) -> Problem {
     Problem::NotCached(release.id.clone())
@@ -468,47 +469,56 @@ impl LibraryDirectory {
         files: &BTreeMap<PathBuf, File>,
     ) -> Result<serde_json::Value, Problem> {
         let path = self.dir.join("package.json");
-        let json = parse_package_json(&path, &self.origin, files.get(&path))?;
-        let found = json.get("name").and_then(serde_json::Value::as_str);
-        let mismatch = || Problem::NameMismatch {
-            name: name.to_owned(),
-            path,
-            found: found.unwrap_or_default().to_owned(),
-        };
-        (found == Some(name)).then_some(()).ok_or_else(mismatch)?;
+        let json: serde_json::Value = parse_package_json(&path, &self.origin, files.get(&path))?;
+        self.check_name(name, json.get("name").and_then(serde_json::Value::as_str))?;
         Ok(json)
     }
 
-    /// The manifest and the dependencies a path library needs pinned.
-    fn read_metadata(
-        self,
-        name: &str,
-        files: &BTreeMap<PathBuf, File>,
-        project: &GenerationProject,
-    ) -> Result<LibraryDependencies, Problem> {
-        let json = self.package_json(name, files)?;
-        let custom_elements = json
-            .get("customElements")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Problem::NoCustomElements { path: self.dir.join("package.json") })?
-            .to_owned();
-        let dependencies = match self.origin {
-            Origin::Cache(_) => Vec::new(),
-            Origin::Path => dependency_pins(&json, project),
-        };
-        Ok(LibraryDependencies {
-            manifest: LibraryManifest { library: self.dir, custom_elements },
-            dependencies,
+    fn check_name(&self, name: &str, found: Option<&str>) -> Result<(), Problem> {
+        (found == Some(name)).then_some(()).ok_or_else(|| Problem::NameMismatch {
+            name: name.to_owned(),
+            path: self.dir.join("package.json"),
+            found: found.unwrap_or_default().to_owned(),
         })
     }
 }
 
+/// The manifest and the dependencies a path library needs pinned.
+fn library_dependencies(
+    library: LibraryDirectory,
+    name: &str,
+    files: &BTreeMap<PathBuf, File>,
+    project: &GenerationProject,
+) -> Result<LibraryDependencies, Problem> {
+    let (custom_elements, dependencies) = match &library.origin {
+        Origin::Path => {
+            let path = library.dir.join("package.json");
+            let package: PackageJson =
+                parse_package_json(&path, &library.origin, files.get(&path))?;
+            library.check_name(name, package.name.as_ref().map(PackageName::as_str))?;
+            let dependencies = dependency_pins(&package, project);
+            (package.custom_elements, dependencies)
+        }
+        Origin::Cache(_) => {
+            let json = library.package_json(name, files)?;
+            let field = json.get("customElements").and_then(serde_json::Value::as_str);
+            (field.map(str::to_owned), Vec::new())
+        }
+    };
+    let custom_elements = custom_elements
+        .ok_or_else(|| Problem::NoCustomElements { path: library.dir.join("package.json") })?;
+    Ok(LibraryDependencies {
+        manifest: LibraryManifest { library: library.dir, custom_elements },
+        dependencies,
+    })
+}
+
 /// The package.json of a library, with syntax errors located in the original file.
-fn parse_package_json(
+fn parse_package_json<T: serde::de::DeserializeOwned>(
     path: &Path,
     origin: &Origin,
     file: Option<&File>,
-) -> Result<serde_json::Value, Problem> {
+) -> Result<T, Problem> {
     let unreadable = |cause| Problem::File(file::Error::Read { path: path.to_owned(), cause });
     match (file, origin) {
         (Some(File::Found { bytes, .. }), _) => core::str::from_utf8(bytes)
@@ -525,15 +535,21 @@ fn parse_package_json(
     }
 }
 
-/// The packages the library needs at run time, `dependencies` and
-/// `peerDependencies`, each as its pinned release.
+// A configured local source needs a valid requirement, but no registry pin.
 fn dependency_pins(
-    json: &serde_json::Value,
+    package: &PackageJson,
     project: &GenerationProject,
 ) -> Vec<Result<PinnedRelease, Problem>> {
-    registry::required_dependencies(json)
-        .into_keys()
-        .map(|name| pinned_release(name, &project.config.path, &project.config.pins))
+    package
+        .required_dependencies()
+        .into_iter()
+        .filter_map(|(name, range)| match range {
+            Err(source) => {
+                Some(Err(Problem::InvalidDependency { name: name.clone(), source: source.clone() }))
+            }
+            Ok(_) if project.libraries.contains_key(name) => None,
+            Ok(range) => Some(project.config.pin(name.as_str(), range)),
+        })
         .collect()
 }
 
@@ -566,21 +582,27 @@ fn check_cached_dependency(
     }
 }
 
+fn local_library(dependency: &Dependency, dir: &Path) -> Option<PathBuf> {
+    match dependency {
+        Dependency::WithOutput(lib) => lib.source.path_in(dir),
+        Dependency::WithoutOutput(source, _) => source.path_in(dir),
+    }
+}
+
 impl LibraryJobs<LibrarySource> {
     /// The config file read: each entry's library, and the pin of a
     /// registry dependency within its range.
     fn from_config(read: Read<JobRequest>) -> Result<Self, error::Error> {
-        let (JobRequest { config: asked, print_features }, config, _, _) = read.into_config_parts();
+        let (JobRequest { config: asked, print_features }, config, lockfile, _, _) =
+            read.into_config_and_lock_parts();
         let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let (dir, file) = read_file(&path, &text)
+        let (dir, mut file) = read_validated(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
+        file.pins = Lockfile::read_pins(lockfile)?.unwrap_or(file.pins);
         let libraries = file
             .dependencies
-            .values()
-            .filter_map(|dep| match dep {
-                Dependency::WithOutput(lib) => lib.source.path_in(&dir),
-                Dependency::WithoutOutput(source, _) => source.path_in(&dir),
-            })
+            .iter()
+            .filter_map(|(name, dep)| local_library(dep, &dir).map(|root| (name.clone(), root)))
             .collect();
         let project = GenerationProject {
             config: LibraryConfig { path, dir, pins: file.pins },
@@ -596,8 +618,8 @@ impl LibraryJobs<LibrarySource> {
             .into_iter()
             .filter_map(|(name, entry)| Some((name.to_string(), entry.into_generation()?)))
             .map(|(name, library)| library_entry(name, library, &project, print_features));
-        let entries = validated::collect(entry_results)
-            .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
+        let entries =
+            validated::collect(entry_results).map_err(|problems| Error::Entries { problems })?;
         Ok(Self { project, entries })
     }
 }
@@ -639,6 +661,24 @@ fn library_entry(
 }
 
 impl LibraryConfig {
+    // Registry entries and the dependencies of path libraries obey the same pin check.
+    fn pin(&self, name: &str, range: &Range) -> Result<PinnedRelease, Problem> {
+        let (name, pin) = self.pins.get_key_value(name).ok_or_else(|| Problem::NotPinned {
+            name: name.to_owned(),
+            config: self.path.clone(),
+        })?;
+        range
+            .allows(&pin.version)
+            .then(|| PinnedRelease {
+                id: PackageId::from((name, pin)),
+                integrity: pin.integrity.clone(),
+            })
+            .ok_or_else(|| Problem::PinOutsideRange {
+                version: pin.version.clone(),
+                range: range.clone(),
+            })
+    }
+
     pub(in crate::command) fn entry<L>(
         &self,
         name: String,
@@ -647,7 +687,7 @@ impl LibraryConfig {
     ) -> LibraryEntry<LibrarySource, L> {
         let state = match source {
             Source::Path(path) => Ok(LibrarySource::Directory(self.dir.join(path))),
-            Source::Registry(range) => pin_in_range(self, &name, range),
+            Source::Registry(range) => self.pin(&name, &range).map(LibrarySource::Registry),
         };
         LibraryEntry { name, settings, state }
     }
@@ -680,12 +720,9 @@ impl LibraryJobs<LibraryDirectory> {
     fn read_metadata(read: Read<Self>) -> LibraryJobs<LibraryDependencies> {
         let (pending, files) = read.into_parts();
         let found: BTreeMap<PathBuf, File> = pending.paths().into_iter().zip(files).collect();
-        let project = &pending.project;
-        let entries = pending
-            .entries
-            .into_iter()
-            .map(|entry| entry.then(|name, folder| folder.read_metadata(name, &found, project)))
-            .collect();
+        let load =
+            |name: &str, folder| library_dependencies(folder, name, &found, &pending.project);
+        let entries = pending.entries.into_iter().map(|entry| entry.then(load)).collect();
         LibraryJobs { project: pending.project, entries }
     }
 }
@@ -711,25 +748,17 @@ impl LibraryJobs<LibraryDependencies> {
         let jobs = validated::collect(
             entries.into_iter().map(|entry| entry.job(&project, &cache_entries)),
         )
-        .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
-        let vendor = project.vendor.as_ref();
-        let vendor_used = vendor.is_some_and(|v| v.used);
-        let vendor_dir = vendor.map(|v| project.config.dir.join(&v.dir));
-        let vendor_scan = vendor.map(|v| v.scan.clone()).unwrap_or_default();
-        Ok(PlannedJobs {
-            jobs,
-            config_dir: project.config.dir,
-            pins: project.config.pins,
-            libraries: project.libraries,
-            assets: project.assets,
-            asset_order: project.asset_order,
-            bundles: project.bundles,
-            vendor: project.vendor,
-            vendor_used,
-            vendor_dir,
-            vendor_scan,
-            data_attributes: project.data_attributes,
-        })
+        .map_err(|problems| Error::Entries { problems })?;
+        Ok(PlannedJobs { jobs, project })
+    }
+}
+
+pub(in crate::command) fn resolve_paths(root: &Path, settings: CodegenSettings) -> CodegenSettings {
+    CodegenSettings {
+        output: root.join(settings.output),
+        types: settings.types.map(|path| root.join(path)),
+        tokens: settings.tokens.into_iter().map(|path| root.join(path)).collect(),
+        ..settings
     }
 }
 
@@ -741,8 +770,8 @@ impl LibraryEntry<LibraryDependencies> {
         cache_entries: &BTreeMap<Integrity, InCache>,
     ) -> Result<GenerationJob, NonEmptyVec<EntryError>> {
         let Self { name, settings, state } = self;
-        let output = project.config.dir.join(&settings.output);
-        let placed = |manifest| match layout_problem(&output, settings.layout) {
+        let settings = resolve_paths(&project.config.dir, settings);
+        let placed = |manifest| match layout_problem(&settings.output, settings.layout) {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
@@ -757,13 +786,6 @@ impl LibraryEntry<LibraryDependencies> {
             dir: manifest.library,
             custom_elements: manifest.custom_elements,
             settings: CodegenSettings {
-                output,
-                types: settings.types.map(|types| project.config.dir.join(types)),
-                tokens: settings
-                    .tokens
-                    .into_iter()
-                    .map(|path| project.config.dir.join(path))
-                    .collect(),
                 import_base: settings
                     .import_base
                     .or_else(|| project.vendor.as_ref()?.url_prefix.clone()),
@@ -796,7 +818,7 @@ fn listed(jobs: Vec<GenerationJob>) -> Report {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use miette::Diagnostic as _;
+    use crate::diagnostics::Diagnostic as _;
     use rstest::rstest;
     use sofi_types::{
         codegen::{Backend, CodegenSettings, Diagnostic, Layout, Loader},
@@ -810,7 +832,7 @@ mod tests {
         TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         command::generate::{
-            BindingOptions, Generate,
+            Generate,
             libraries::{EntryError, Error, GenerationJob, ListJobs, Problem},
             work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
         },
@@ -824,28 +846,7 @@ mod tests {
 
     /// The flags of `sofi gen` for the config file `app/sofi.toml`.
     fn flags(print_features: bool) -> Generate {
-        Generate {
-            manifests: Vec::new(),
-            output: None,
-            backend: None,
-            layout: None,
-            loader: None,
-            print_features,
-            types: None,
-            only: Vec::new(),
-            except: Vec::new(),
-            rename: Vec::new(),
-            strip_prefix: None,
-            config: "app/sofi.toml".into(),
-            check: false,
-            format: Format::Text,
-            vscode_data: None,
-            css_data: None,
-            cache: None,
-            bindings: BindingOptions::default(),
-            tokens: Vec::new(),
-            used: false,
-        }
+        Generate { print_features, config: "app/sofi.toml".into(), ..Generate::default() }
     }
 
     /// What an entry that cannot be used says: the lines of its cause chain,
@@ -932,20 +933,20 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
     fn problems(responses: &Responses, print_features: bool) -> TestResult<Vec<DiagnosticDetails>> {
         let round = run(ListJobs(flags(print_features)), responses, Verbosity::Normal);
         let error = round_error(round).ok_or("did not fail")?;
-        let top: &dyn miette::Diagnostic = &error;
+        let top: &dyn crate::diagnostics::Diagnostic = &error;
         let related = core::iter::successors(Some(top), |d| d.diagnostic_source())
-            .filter_map(miette::Diagnostic::related)
+            .filter_map(crate::diagnostics::Diagnostic::related)
             .flatten();
         Ok(related.map(diagnostic_details).collect())
     }
 
     /// What `entry` says: the lines of its cause chain, and the help of the last cause.
-    fn diagnostic_details(entry: &dyn miette::Diagnostic) -> DiagnosticDetails {
+    fn diagnostic_details(entry: &dyn crate::diagnostics::Diagnostic) -> DiagnosticDetails {
         let head: &dyn core::error::Error = entry;
         let lines =
             core::iter::successors(Some(head), |e| e.source()).map(ToString::to_string).collect();
         let causes = core::iter::successors(Some(entry), |d| d.diagnostic_source());
-        let help = causes.last().and_then(miette::Diagnostic::help);
+        let help = causes.last().and_then(crate::diagnostics::Diagnostic::help);
         (lines, help.map(|help| help.to_string()))
     }
 
@@ -956,8 +957,8 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         (lines.collect(), help.map(str::to_owned))
     }
 
-    fn cause_code(diagnostic: &dyn miette::Diagnostic) -> String {
-        diagnostic.diagnostic_source().unwrap().code().unwrap().to_string()
+    fn cause_code(diagnostic: &dyn crate::diagnostics::Diagnostic) -> &'static str {
+        diagnostic.diagnostic_source().unwrap().code().unwrap()
     }
 
     #[test]
@@ -968,7 +969,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
             problem,
         };
         let error = Error::Entries {
-            problems: vec![
+            problems: sofi_types::validated::NonEmptyVec::try_from_iter([
                 entry("ui", Problem::NoCache),
                 entry(
                     "kit",
@@ -978,12 +979,25 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
                         path: "kit/package.json".into(),
                     },
                 ),
-            ],
+            ])
+            .unwrap(),
         };
         let related = error.related().unwrap().map(cause_code).collect::<Vec<_>>();
         assert_eq!(related, ["SOFI0524", "SOFI0527"]);
         let separate = error.separately().into_iter().map(|d| cause_code(&*d)).collect::<Vec<_>>();
         assert_eq!(separate, related);
+    }
+
+    #[rstest]
+    #[case::explicit(Generate { manifests: vec!["cem.json".into()], output: Some("ui.rs".into()), ..flags(false) })]
+    #[case::output(Generate { output: Some("ui.rs".into()), ..flags(false) })]
+    #[case::manifest_option(Generate { backend: Some(Backend::Maud), ..flags(false) })]
+    fn execute_rejects_manifest_mode_before_any_request(#[case] args: Generate) {
+        let error = round_error(run(args, &Responses::default(), Verbosity::Normal))
+            .expect("explicit generation should fail without asking for configuration");
+        let cause = error.diagnostic_source().unwrap();
+        assert!(cause.to_string().contains("config"));
+        assert_eq!(cause.details().code, Some("SOFI0001"));
     }
 
     #[test]
@@ -1179,7 +1193,10 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             scan: Vec::new(),
             data_attributes: None,
             bundle_url: None,
-            stylesheet_urls: None,
+            stylesheets: crate::exchange::Stylesheets::Configured {
+                url_prefix: "/vendor".into(),
+                packages: Vec::new(),
+            },
         })
     }
 

@@ -37,8 +37,6 @@ macro_rules! __sofi_globals {
         name.into(), & value.into()); self })* }
     };
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -57,7 +55,11 @@ struct ElementBuf {
 impl ElementBuf {
     #[allow(clippy::disallowed_methods)]
     fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+        if let Some(entry) = self
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+        {
             entry.1 = val;
         } else {
             self.attrs.push((name, val));
@@ -74,7 +76,7 @@ impl ElementBuf {
         }
     }
     fn remove(&mut self, name: &str) {
-        self.attrs.retain(|(k, _)| k != name);
+        self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
     }
     fn set_num(&mut self, name: &'static str, val: f64) {
         let mut out = String::new();
@@ -89,7 +91,7 @@ impl ElementBuf {
         if class.is_empty() {
             return;
         }
-        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+        match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
             Some((_, Some(existing))) if !existing.trim().is_empty() => {
                 let _ = core::fmt::Write::write_char(existing, ' ');
                 let _ = core::fmt::Write::write_str(existing, class);
@@ -121,7 +123,7 @@ impl ElementBuf {
             self.slots.push((slot, val));
         }
     }
-    fn write_to<W: core::fmt::Write + ?Sized>(
+    fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
         &self,
         f: &mut W,
         open: &str,
@@ -140,7 +142,7 @@ impl ElementBuf {
     }
 }
 #[allow(dead_code)]
-fn write_attr<W: core::fmt::Write + ?Sized>(
+fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     name: &str,
     val: Option<&str>,
@@ -166,7 +168,7 @@ impl OptStr for str {
     }
 }
 #[allow(dead_code)]
-impl<T: OptStr + ?Sized> OptStr for &T {
+impl<T: OptStr + ?core::marker::Sized> OptStr for &T {
     fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
         (**self).as_opt_cow()
     }
@@ -503,7 +505,10 @@ impl MdElevatedButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdElevatedButton.record();
         self.0.write_to(f, "<md-elevated-button", "</md-elevated-button>")
     }
@@ -601,7 +606,10 @@ impl MdFilledButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledButton.record();
         self.0.write_to(f, "<md-filled-button", "</md-filled-button>")
     }
@@ -700,7 +708,10 @@ impl MdFilledTonalButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledTonalButton.record();
         self.0.write_to(f, "<md-filled-tonal-button", "</md-filled-tonal-button>")
     }
@@ -800,7 +811,10 @@ impl MdOutlinedButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedButton.record();
         self.0.write_to(f, "<md-outlined-button", "</md-outlined-button>")
     }
@@ -898,7 +912,10 @@ impl MdTextButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdTextButton.record();
         self.0.write_to(f, "<md-text-button", "</md-text-button>")
     }
@@ -998,7 +1015,10 @@ impl MdCheckbox {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdCheckbox.record();
         self.0.write_to(f, "<md-checkbox", "</md-checkbox>")
     }
@@ -1090,7 +1110,10 @@ impl MdAssistChip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdAssistChip.record();
         self.0.write_to(f, "<md-assist-chip", "</md-assist-chip>")
     }
@@ -1209,7 +1232,10 @@ impl MdChipSet {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdChipSet.record();
         self.0.write_to(f, "<md-chip-set", "</md-chip-set>")
     }
@@ -1256,7 +1282,10 @@ impl MdFilterChip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilterChip.record();
         self.0.write_to(f, "<md-filter-chip", "</md-filter-chip>")
     }
@@ -1384,7 +1413,10 @@ impl MdInputChip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdInputChip.record();
         self.0.write_to(f, "<md-input-chip", "</md-input-chip>")
     }
@@ -1518,7 +1550,10 @@ impl MdSuggestionChip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSuggestionChip.record();
         self.0.write_to(f, "<md-suggestion-chip", "</md-suggestion-chip>")
     }
@@ -1672,7 +1707,10 @@ impl MdDialog {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdDialog.record();
         self.0.write_to(f, "<md-dialog", "</md-dialog>")
     }
@@ -1767,7 +1805,10 @@ impl MdDivider {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdDivider.record();
         self.0.write_to(f, "<md-divider", "</md-divider>")
     }
@@ -1832,7 +1873,10 @@ impl MdElevation {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdElevation.record();
         self.0.write_to(f, "<md-elevation", "</md-elevation>")
     }
@@ -1895,7 +1939,10 @@ impl MdBrandedFab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdBrandedFab.record();
         self.0.write_to(f, "<md-branded-fab", "</md-branded-fab>")
     }
@@ -1981,7 +2028,10 @@ impl MdFab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFab.record();
         self.0.write_to(f, "<md-fab", "</md-fab>")
     }
@@ -2052,7 +2102,10 @@ impl MdFilledField {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledField.record();
         self.0.write_to(f, "<md-filled-field", "</md-filled-field>")
     }
@@ -2193,7 +2246,10 @@ impl MdOutlinedField {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedField.record();
         self.0.write_to(f, "<md-outlined-field", "</md-outlined-field>")
     }
@@ -2340,7 +2396,10 @@ impl MdFocusRing {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFocusRing.record();
         self.0.write_to(f, "<md-focus-ring", "</md-focus-ring>")
     }
@@ -2412,7 +2471,10 @@ impl MdIcon {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdIcon.record();
         self.0.write_to(f, "<md-icon", "</md-icon>")
     }
@@ -2470,7 +2532,10 @@ impl MdFilledIconButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledIconButton.record();
         self.0.write_to(f, "<md-filled-icon-button", "</md-filled-icon-button>")
     }
@@ -2606,7 +2671,10 @@ impl MdFilledTonalIconButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledTonalIconButton.record();
         self.0
             .write_to(
@@ -2747,7 +2815,10 @@ impl MdIconButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdIconButton.record();
         self.0.write_to(f, "<md-icon-button", "</md-icon-button>")
     }
@@ -2879,7 +2950,10 @@ impl MdOutlinedIconButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedIconButton.record();
         self.0.write_to(f, "<md-outlined-icon-button", "</md-outlined-icon-button>")
     }
@@ -2994,7 +3068,10 @@ impl MdBadge {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdBadge.record();
         self.0.write_to(f, "<md-badge", "</md-badge>")
     }
@@ -3038,7 +3115,10 @@ impl MdElevatedCard {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdElevatedCard.record();
         self.0.write_to(f, "<md-elevated-card", "</md-elevated-card>")
     }
@@ -3075,7 +3155,10 @@ impl MdFilledCard {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledCard.record();
         self.0.write_to(f, "<md-filled-card", "</md-filled-card>")
     }
@@ -3112,7 +3195,10 @@ impl MdOutlinedCard {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedCard.record();
         self.0.write_to(f, "<md-outlined-card", "</md-outlined-card>")
     }
@@ -3171,7 +3257,10 @@ impl MdItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdItem.record();
         self.0.write_to(f, "<md-item", "</md-item>")
     }
@@ -3223,7 +3312,10 @@ impl MdNavigationBar {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdNavigationBar.record();
         self.0.write_to(f, "<md-navigation-bar", "</md-navigation-bar>")
     }
@@ -3298,7 +3390,10 @@ impl MdNavigationDrawerModal {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdNavigationDrawerModal.record();
         self.0
             .write_to(f, "<md-navigation-drawer-modal", "</md-navigation-drawer-modal>")
@@ -3375,7 +3470,10 @@ impl MdNavigationDrawer {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdNavigationDrawer.record();
         self.0.write_to(f, "<md-navigation-drawer", "</md-navigation-drawer>")
     }
@@ -3459,7 +3557,10 @@ impl MdNavigationTab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdNavigationTab.record();
         self.0.write_to(f, "<md-navigation-tab", "</md-navigation-tab>")
     }
@@ -3565,7 +3666,10 @@ impl MdOutlinedSegmentedButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedSegmentedButton.record();
         self.0
             .write_to(
@@ -3677,7 +3781,10 @@ impl MdOutlinedSegmentedButtonSet {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedSegmentedButtonSet.record();
         self.0
             .write_to(
@@ -3776,7 +3883,10 @@ impl MdListItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdListItem.record();
         self.0.write_to(f, "<md-list-item", "</md-list-item>")
     }
@@ -3884,7 +3994,10 @@ impl MdList {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdList.record();
         self.0.write_to(f, "<md-list", "</md-list>")
     }
@@ -3938,7 +4051,10 @@ impl MdMenuItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdMenuItem.record();
         self.0.write_to(f, "<md-menu-item", "</md-menu-item>")
     }
@@ -4066,7 +4182,10 @@ impl MdMenu {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdMenu.record();
         self.0.write_to(f, "<md-menu", "</md-menu>")
     }
@@ -4282,7 +4401,10 @@ impl MdSubMenu {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSubMenu.record();
         self.0.write_to(f, "<md-sub-menu", "</md-sub-menu>")
     }
@@ -4379,7 +4501,10 @@ impl MdCircularProgress {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdCircularProgress.record();
         self.0.write_to(f, "<md-circular-progress", "</md-circular-progress>")
     }
@@ -4450,7 +4575,10 @@ impl MdLinearProgress {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdLinearProgress.record();
         self.0.write_to(f, "<md-linear-progress", "</md-linear-progress>")
     }
@@ -4546,7 +4674,10 @@ impl MdRadio {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdRadio.record();
         self.0.write_to(f, "<md-radio", "</md-radio>")
     }
@@ -4636,7 +4767,10 @@ impl MdRipple {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdRipple.record();
         self.0.write_to(f, "<md-ripple", "</md-ripple>")
     }
@@ -4711,7 +4845,10 @@ impl MdFilledSelect {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledSelect.record();
         self.0.write_to(f, "<md-filled-select", "</md-filled-select>")
     }
@@ -4902,7 +5039,10 @@ impl MdOutlinedSelect {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedSelect.record();
         self.0.write_to(f, "<md-outlined-select", "</md-outlined-select>")
     }
@@ -5082,7 +5222,10 @@ impl MdSelectOption {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSelectOption.record();
         self.0.write_to(f, "<md-select-option", "</md-select-option>")
     }
@@ -5188,7 +5331,10 @@ impl MdSlider {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSlider.record();
         self.0.write_to(f, "<md-slider", "</md-slider>")
     }
@@ -5373,7 +5519,10 @@ impl MdSwitch {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSwitch.record();
         self.0.write_to(f, "<md-switch", "</md-switch>")
     }
@@ -5471,7 +5620,10 @@ impl MdPrimaryTab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdPrimaryTab.record();
         self.0.write_to(f, "<md-primary-tab", "</md-primary-tab>")
     }
@@ -5555,7 +5707,10 @@ impl MdSecondaryTab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdSecondaryTab.record();
         self.0.write_to(f, "<md-secondary-tab", "</md-secondary-tab>")
     }
@@ -5636,7 +5791,10 @@ impl MdTabs {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdTabs.record();
         self.0.write_to(f, "<md-tabs", "</md-tabs>")
     }
@@ -5730,7 +5888,10 @@ impl MdFilledTextField {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdFilledTextField.record();
         self.0.write_to(f, "<md-filled-text-field", "</md-filled-text-field>")
     }
@@ -6003,7 +6164,10 @@ impl MdOutlinedTextField {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::MdOutlinedTextField.record();
         self.0.write_to(f, "<md-outlined-text-field", "</md-outlined-text-field>")
     }
@@ -8224,7 +8388,7 @@ pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
     (result, head_tags(&used))
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

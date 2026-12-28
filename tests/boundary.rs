@@ -101,9 +101,7 @@ mod tests {
     /// `Unknown`.
     #[test]
     fn a_locked_dependency_missing_from_the_cache_is_reported() {
-        // given a library whose lock names a package the cache does not hold
         let empty = tempfile::tempdir().unwrap();
-        // when it is generated
         let diagnostics: Vec<Diagnostic> =
             Elements::new("fixtures/boundary/inside-ok/custom-elements.json")
                 .cache(Cache::new(empty.path()))
@@ -113,7 +111,6 @@ mod tests {
                 .diagnostics()
                 .cloned()
                 .collect();
-        // then the diagnostic names the package and the fix
         assert!(diagnostics.contains(&Diagnostic::MissingDependency {
             name: "dep".to_owned(),
             version: "1.0.0".to_owned(),

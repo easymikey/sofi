@@ -12,11 +12,10 @@ use crate::{
 };
 
 /// Why two manifests cannot be compared.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// `--only` and `--except` keep no element of either manifest.
     #[error("no element of {} or {} is kept", old.display(), new.display())]
-    #[diagnostic(code(SOFI0511), help("check --only and --except"))]
     NothingKept {
         /// The manifest before the change.
         old: PathBuf,
@@ -25,28 +24,34 @@ pub enum Error {
     },
     /// A manifest cannot be read or compared.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Compare(Box<elements::Error>),
 }
 
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        const HELP: &str = "check --only and --except";
+        match self {
+            Self::NothingKept { .. } => Details::coded("SOFI0511").with_help(HELP),
+            Self::Compare(inner) => inner.details(),
+        }
+    }
+}
+
 /// Compares the elements of two manifests.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Diff {
     /// The custom-elements.json before the change
     pub old: PathBuf,
     /// The custom-elements.json after the change
     pub new: PathBuf,
     /// Directory both manifests' module paths are relative to, searched for `.d.ts` files [default: none]
-    #[arg(long)]
     pub types: Option<PathBuf>,
     /// Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-    #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
     pub only: Vec<TagGlob>,
     /// Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-    #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
     pub except: Vec<TagGlob>,
     /// How changes are printed on stdout: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
@@ -243,8 +248,8 @@ mod tests {
         let round = run(diff(&["typo-*"]), &responses, Verbosity::Normal);
         let error = round_error(round).ok_or("did not fail")?;
         assert_eq!(error.to_string(), "no element of old.json or new.json is kept");
-        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0511");
-        let help = miette::Diagnostic::help(&error).map(|help| help.to_string());
+        assert_eq!(crate::diagnostics::Diagnostic::code(&error).ok_or("missing code")?, "SOFI0511");
+        let help = crate::diagnostics::Diagnostic::help(&error).map(|help| help.to_string());
         assert_eq!(help.as_deref(), Some("check --only and --except"));
         Ok(())
     }
@@ -255,7 +260,7 @@ mod tests {
         let responses = diff_responses(&diff(&[]), &Err(missing));
         let round = run(diff(&[]), &responses, Verbosity::Normal);
         let error = round_error(round).ok_or("did not fail")?;
-        assert!(matches!(error, error::Error::Command(_)), "{error:?}");
+        std::assert_matches!(error, error::Error::Command(_));
         assert_eq!(error.to_string(), "old.json has no custom elements");
         Ok(())
     }

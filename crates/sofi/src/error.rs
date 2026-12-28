@@ -11,9 +11,9 @@ pub(crate) enum GenerationError {
     MissingFormattedFile,
 }
 
-impl From<GenerationError> for Error {
-    fn from(invalid: GenerationError) -> Self {
-        Error::Internal { manifest: std::path::PathBuf::new(), source: Box::new(invalid) }
+impl GenerationError {
+    pub(crate) fn in_manifest(self, manifest: &std::path::Path) -> Error {
+        Error::Internal { manifest: manifest.to_path_buf(), source: Box::new(self) }
     }
 }
 
@@ -81,5 +81,17 @@ mod tests {
     fn all_keeps_every_value_in_order() {
         let values = all([Ok::<_, Errors>(1), Ok(2), Ok(3)]).ok();
         assert_eq!(values, Some(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn generation_error_in_manifest_keeps_path_and_code() {
+        let error = crate::error::GenerationError::MissingFormattedFile
+            .in_manifest(std::path::Path::new("ui/custom-elements.json"));
+        assert_eq!(error.diagnostic_code(), "SOFI0512");
+        assert_eq!(error.diagnostic_path(), Some(std::path::Path::new("ui/custom-elements.json")));
+        assert_eq!(
+            error.to_string(),
+            "sofi generated invalid code for ui/custom-elements.json; please report it"
+        );
     }
 }

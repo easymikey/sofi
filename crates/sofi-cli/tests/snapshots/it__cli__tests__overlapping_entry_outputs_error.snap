@@ -1,0 +1,7 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: "normalize_dir(&stderr(&same), dir)"
+---
+  × the entries a and b both write <dir>/src/out.rs
+  help: give each entry its own output
+        Run `sofi explain SOFI0517` for details.

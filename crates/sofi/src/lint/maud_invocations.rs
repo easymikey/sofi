@@ -57,22 +57,12 @@ fn observe(context: &mut Context, token: &TokenTree) {
     };
 }
 
-struct Markup<'a> {
-    source: &'a str,
-    tokens: IntoIter,
-}
+type Block<I> = (Peekable<I>, Option<String>);
 
-impl Iterator for Markup<'_> {
-    type Item = TokenTree;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.tokens.find(|t| !is_doc_comment(self.source, t))
-    }
-}
-
-type Block<'a> = (Peekable<Markup<'a>>, Option<String>);
-
-fn markup_step<'a>(source: &'a str, blocks: &mut Levels<Option<Block<'a>>>) -> Option<Event> {
+fn markup_step<I: Iterator<Item = TokenTree>>(
+    blocks: &mut Levels<Option<Block<I>>>,
+    tokens_for: impl Fn(IntoIter) -> Peekable<I>,
+) -> Option<Event> {
     let (tokens, parent) = blocks.current()?.as_mut()?;
     let Some(first) = tokens.peek() else {
         blocks.leave();
@@ -82,18 +72,18 @@ fn markup_step<'a>(source: &'a str, blocks: &mut Levels<Option<Block<'a>>>) -> O
     let (tag, children) = markup_item(tokens, parent.as_deref(), line);
     if let Some(group) = children {
         let enclosing = tag.as_ref().map(|t| t.name.clone()).or_else(|| parent.clone());
-        let markup = Markup { source, tokens: group.stream().into_iter() };
-        enter(blocks, Some((markup.peekable(), enclosing)));
+        enter(blocks, Some((tokens_for(group.stream().into_iter()), enclosing)));
     }
     tag.map(Event::Tag)
 }
 
 type RustGroup = (IntoIter, Context);
 
-fn rust_step<'a>(
-    source: &'a str,
+fn rust_step<I: Iterator<Item = TokenTree>>(
+    source: &str,
     rust: &mut Levels<Option<RustGroup>>,
-    blocks: &mut Levels<Option<Block<'a>>>,
+    blocks: &mut Levels<Option<Block<I>>>,
+    tokens_for: impl Fn(IntoIter) -> Peekable<I>,
 ) -> Option<Event> {
     let (tokens, context) = rust.current()?.as_mut()?;
     let Some(token) = tokens.next() else {
@@ -111,7 +101,7 @@ fn rust_step<'a>(
     let (child, markup) = invocation(context, group);
     enter(rust, Some((group.stream().into_iter(), child)));
     if let Some(body) = markup {
-        enter(blocks, Some((Markup { source, tokens: body }.peekable(), None)));
+        enter(blocks, Some((tokens_for(body), None)));
     }
     Some(Event::Token(token))
 }
@@ -122,10 +112,12 @@ pub(crate) fn walk(source: &str, stream: TokenStream) -> impl Iterator<Item = Ev
     let mut rust = Levels::new();
     enter(&mut rust, Some((stream.into_iter(), Context::Rust)));
     let mut blocks = Levels::new();
+    let tokens_for =
+        move |tokens: IntoIter| tokens.filter(move |t| !is_doc_comment(source, t)).peekable();
     std::iter::from_fn(move || match (blocks.depth, rust.depth) {
         (0, 0) => None,
-        (0, _) => Some(rust_step(source, &mut rust, &mut blocks)),
-        _ => Some(markup_step(source, &mut blocks)),
+        (0, _) => Some(rust_step(source, &mut rust, &mut blocks, tokens_for)),
+        _ => Some(markup_step(&mut blocks, tokens_for)),
     })
     .flatten()
 }

@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: js
+---
+process.env.NODE_ENV=next(),observe(`production`),process.env.NODE_ENV++,delete process.env.NODE_ENV,observe(process.env[key()]);

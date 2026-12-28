@@ -66,11 +66,8 @@ mod tests {
 
     #[test]
     fn only_with_a_question_mark_keeps_the_tag_with_any_one_character() {
-        // given
         let elements = Elements::new(BUTTON).only(parsed(["sl-?utton"]));
-        // when
         let code = text(&elements).unwrap();
-        // then
         assert!(code.contains("pub struct SlButton"), "{code}");
     }
 
@@ -186,6 +183,22 @@ mod tests {
         )
         .unwrap();
         assert!(errors.into_iter().any(|error| matches!(error, Error::RenameCollision { .. })));
+    }
+
+    #[test]
+    fn a_collision_reports_the_rule_that_renamed_the_first_tag() {
+        let elements = Elements::new("fixtures/dependent.json")
+            .rename(parsed(["*-a=*-shared", "x-b=x-shared"]));
+        let errors: Vec<_> = failure(&elements).unwrap().into_iter().collect();
+        assert!(
+            matches!(errors.as_slice(), [Error::RenameCollision { first, second, renamed, from, to }]
+                if first.as_str() == "x-a"
+                    && second.as_str() == "x-b"
+                    && renamed.as_str() == "x-shared"
+                    && from == "*-a"
+                    && to == "*-shared"),
+            "{errors:?}"
+        );
     }
 
     #[test]

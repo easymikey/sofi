@@ -19,22 +19,25 @@ use crate::{
     event::Event,
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, CopyPair, CopyStatus, Dir, File},
+    registries::EnvCredentials,
     registry::Packument,
-    secret::Text,
 };
 pub use crate::{
     command::{
         generate::{
             RunOptions,
             libraries::GenerationJob,
-            work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
+            work::{
+                AssetSource, CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs,
+                Stylesheets,
+            },
         },
         vendor::{
             VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite,
             VendorWriteSource,
         },
     },
-    npmrc::Registry,
+    registries::Registry,
 };
 
 /// What the cache holds under a digest.
@@ -79,8 +82,6 @@ pub enum Request {
     CopyCheck(CopyPair),
     /// Where the dir is, and the files under it, relative to it.
     List(Dir),
-    /// The `.npmrc` of this directory over the user's.
-    Npmrc(PathBuf),
     /// What the registry of `registry` says of `name`, as sent.
     Packument {
         /// The package.
@@ -137,10 +138,6 @@ pub(crate) trait Query: sealed::Sealed + Ord + Clone {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReadFile(pub(crate) PathBuf);
 
-/// Query key for reading `.npmrc` routing from [`Responses::npmrc`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ReadNpmrc(pub(crate) PathBuf);
-
 macro_rules! impl_queries {
     ($(
         $ty:ty => {
@@ -195,14 +192,6 @@ impl_queries! {
         key_ref: |query| query,
         request: Request::CopyCheck,
         event: |_| None,
-    },
-    ReadNpmrc => {
-        key: PathBuf,
-        answer: Result<Text, file::Error>,
-        table: npmrc,
-        key_ref: |query| &query.0,
-        request: |ReadNpmrc(dir)| Request::Npmrc(dir),
-        event: |ReadNpmrc(dir): &Self| Some(Event::Npmrc(dir.clone())),
     },
     Dir => {
         key: Self,
@@ -333,8 +322,8 @@ pub struct Responses {
     pub copy_check: BTreeMap<CopyPair, Result<CopyStatus, file::Error>>,
     /// The directories listed: where each is, and its files relative to it.
     pub list: BTreeMap<Dir, Result<(PathBuf, Vec<PathBuf>), file::Error>>,
-    /// The `.npmrc` texts, by directory.
-    pub npmrc: BTreeMap<PathBuf, Result<Text, file::Error>>,
+    /// Registry credentials read from `SOFI_REGISTRY_*` / `SOFI_REGISTRIES_*` env vars.
+    pub registry_credentials: EnvCredentials,
     /// The parsed packuments.
     pub packument: PackumentMap,
     /// Registry warnings in response order, keyed by the requested release and registry.

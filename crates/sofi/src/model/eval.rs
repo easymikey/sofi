@@ -28,7 +28,7 @@ use references::{
 };
 
 use crate::{
-    manifest::declarations::{ArenaDeclarations, Declarations},
+    manifest::declarations::ArenaDeclarations,
     model::typescript::{
         TypeAnalysis, TypeLookup, parse_type_in_arena, unparen, unparsed_analysis,
     },
@@ -64,13 +64,12 @@ fn push_frame<'a>(
 
 #[derive(Default)]
 struct EvalCtx<'ar, 'a> {
+    allocator: Option<&'ar Allocator>,
     arena: Option<&'ar ArenaDeclarations<'a>>,
-    declarations: Option<&'a Declarations>,
-    references: &'ar [crate::manifest::cem::Reference],
-    declaration_file: Option<&'ar Path>,
+    // Only inline manifest types use CEM references and the wider lookup range.
+    lookup: Option<&'a TypeLookup<'a>>,
     source: &'a str,
     file: Option<&'a Path>,
-    package_range: bool,
     packages: Vec<&'a Path>,
 }
 
@@ -81,14 +80,29 @@ struct EvalScope<'r, 'ar, 'a> {
     chain: Option<&'r Rc<EvalChain<'a>>>,
 }
 
-#[derive(Default)]
 struct EvalState<'ar, 'a> {
+    allocator: &'ar Allocator,
     steps: usize,
     shape_depth: usize,
     cutoff_hits: usize,
     arena: Option<&'ar ArenaDeclarations<'a>>,
-    declarations: Option<&'a Declarations>,
     alias_cache: BTreeMap<AliasCacheKey<'a>, EvalType<'a>>,
+}
+
+impl<'ar, 'a> EvalState<'ar, 'a> {
+    pub(in crate::model::eval) fn new(
+        allocator: &'ar Allocator,
+        arena: Option<&'ar ArenaDeclarations<'a>>,
+    ) -> Self {
+        Self {
+            allocator,
+            steps: 0,
+            shape_depth: 0,
+            cutoff_hits: 0,
+            arena,
+            alias_cache: BTreeMap::new(),
+        }
+    }
 }
 
 fn tick_state(state: &mut EvalState<'_, '_>) -> bool {
@@ -111,7 +125,7 @@ pub(crate) fn analyze_type_in_arena<'a>(
     let Some((ast, source)) = parse_type_in_arena(allocator, text) else {
         return unparsed_analysis(text);
     };
-    analyze_ast_in_arena(arena, ast, source, scope)
+    run_eval_single(allocator, arena, (ast, source), scope)
 }
 
 /// Evaluates an Oxc `&'a TSType<'a>` inside `allocator` to [`TypeAnalysis`].
@@ -121,7 +135,14 @@ pub(crate) fn analyze_ast_in_arena<'a>(
     source: &'a str,
     scope: Option<&TypeLookup<'_>>,
 ) -> TypeAnalysis {
-    run_eval_single(arena, ty, source, scope)
+    let fallback;
+    let allocator = if let Some(arena) = arena {
+        arena.allocator()
+    } else {
+        fallback = Allocator::default();
+        &fallback
+    };
+    run_eval_single(allocator, arena, (ty, source), scope)
 }
 
 /// Evaluates already-split union arm `&'a TSType<'a>` slices to [`TypeAnalysis`].
@@ -131,7 +152,14 @@ pub(crate) fn analyze_arms_in_arena<'a>(
     source: &'a str,
     scope: Option<&TypeLookup<'_>>,
 ) -> TypeAnalysis {
-    let (ctx, env, mut state) = make_root_eval(arena, source, scope);
+    let fallback_alloc;
+    let allocator = if let Some(arena) = arena {
+        arena.allocator()
+    } else {
+        fallback_alloc = Allocator::default();
+        &fallback_alloc
+    };
+    let (ctx, env, mut state) = make_root_eval(allocator, arena, source, scope);
     let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let values = arms.iter().map(|member| eval_ts_type(eval_scope, member, &mut state));
     let combined = make_union(values);
@@ -144,40 +172,37 @@ pub(crate) fn analyze_arms_in_arena<'a>(
 }
 
 fn make_root_eval<'ar, 'a>(
+    allocator: &'ar Allocator,
     arena: Option<&'ar ArenaDeclarations<'a>>,
     source: &'a str,
-    scope: Option<&'ar TypeLookup<'_>>,
+    scope: Option<&'a TypeLookup<'a>>,
 ) -> (EvalCtx<'ar, 'a>, Option<Rc<EnvFrame<'a>>>, EvalState<'ar, 'a>) {
-    let declarations = arena.map(ArenaDeclarations::declarations);
-    let mut state = EvalState { arena, declarations, ..EvalState::default() };
+    let mut state = EvalState::new(allocator, arena);
     let (ctx, env) = match (arena, scope) {
         (Some(arena), Some(lookup)) => {
-            let ctx = root_eval_ctx(Some(arena), source, lookup.file(), lookup);
+            let ctx = root_eval_ctx(allocator, arena, source, lookup);
             let env = bind_class_defaults(arena, &ctx, lookup.class_name(), &mut state);
             (ctx, env)
         }
-        _ => (EvalCtx { arena, declarations, source, ..EvalCtx::default() }, None),
+        _ => (EvalCtx { allocator: Some(allocator), arena, source, ..EvalCtx::default() }, None),
     };
     (ctx, env, state)
 }
 
 fn root_eval_ctx<'ar, 'a>(
-    arena: Option<&'ar ArenaDeclarations<'a>>,
+    allocator: &'ar Allocator,
+    arena: &'ar ArenaDeclarations<'a>,
     source: &'a str,
-    file: &Path,
-    lookup: &'ar TypeLookup<'_>,
+    lookup: &'a TypeLookup<'a>,
 ) -> EvalCtx<'ar, 'a> {
-    let declarations = arena.map(ArenaDeclarations::declarations);
-    let resolved_file = arena.and_then(|a| a.path_key(file));
-    let packages = declarations.and_then(|d| d.dependency_package(file)).into_iter().collect();
+    let file = lookup.file();
+    let packages = arena.declarations().dependency_package(file).into_iter().collect();
     EvalCtx {
-        arena,
-        declarations,
-        references: lookup.references(),
-        declaration_file: lookup.declaration_file(),
+        allocator: Some(allocator),
+        arena: Some(arena),
+        lookup: Some(lookup),
         source,
-        file: resolved_file,
-        package_range: lookup.is_package_range(),
+        file: arena.path_key(file),
         packages,
     }
 }
@@ -194,7 +219,8 @@ fn bind_class_defaults<'ar, 'a>(
         .and_then(|file| arena.class_type_scope(file, class))
         .or_else(|| {
             base_ctx
-                .declaration_file
+                .lookup
+                .and_then(TypeLookup::declaration_file)
                 .and_then(|f| arena.path_key(f))
                 .and_then(|f| arena.class_type_scope(f, class))
         })
@@ -204,8 +230,8 @@ fn bind_class_defaults<'ar, 'a>(
                 .and_then(|entry| arena.class_type_scope(entry, class))
         })?;
     let decl_ctx = EvalCtx {
+        allocator: base_ctx.allocator,
         arena: Some(arena),
-        declarations: Some(arena.declarations()),
         source: decl_source,
         file: Some(decl_file),
         ..EvalCtx::default()
@@ -225,12 +251,12 @@ fn bind_class_defaults<'ar, 'a>(
 }
 
 fn run_eval_single<'ar, 'a>(
+    allocator: &'ar Allocator,
     arena: Option<&'ar ArenaDeclarations<'a>>,
-    ty: &'a TSType<'a>,
-    source: &'a str,
+    (ty, source): (&'a TSType<'a>, &'a str),
     scope: Option<&'ar TypeLookup<'_>>,
 ) -> TypeAnalysis {
-    let (ctx, env, mut state) = make_root_eval(arena, source, scope);
+    let (ctx, env, mut state) = make_root_eval(allocator, arena, source, scope);
     let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let value = eval_ts_type(eval_scope, ty, &mut state);
     let alias_hint = || single_nested_ref_hint(eval_scope, ty);
@@ -262,7 +288,7 @@ mod tests {
 
     use oxc_allocator::{Allocator, CloneIn};
     use oxc_ast::ast::TSType;
-    use sofi_codegen::ir::ValueKind;
+    use sofi_codegen::ir::{Nullish, UnionMember, ValueKind, ValueType};
 
     use crate::{
         manifest::declarations::{self, Declarations},
@@ -302,7 +328,7 @@ mod tests {
         let allocator = Allocator::default();
         let expr = format!("`{}${{{tail}}}`", "${boolean}".repeat(slots));
         let (ast, source) = parse_type_in_arena(&allocator, &expr).unwrap();
-        let (ctx, env, mut state) = make_root_eval(None, source, None);
+        let (ctx, env, mut state) = make_root_eval(&allocator, None, source, None);
         let scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
         let result = eval_ts_type(scope, ast, &mut state);
         if expected == 1 {
@@ -325,7 +351,7 @@ mod tests {
             union.types[0] = inner;
             TSType::TSUnionType(union)
         });
-        let (ctx, env, _) = make_root_eval(None, source, None);
+        let (ctx, env, _) = make_root_eval(&allocator, None, source, None);
         let scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
         assert_eq!(single_nested_ref_hint(scope, &tree).as_deref(), expected);
     }
@@ -336,7 +362,7 @@ mod tests {
         let expr = "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' extends \
             `${infer A}a${infer B}a${infer C}a${infer D}a${infer E}a${infer F}c` ? 'yes' : 'no'";
         let (ast, source) = parse_type_in_arena(&allocator, expr).unwrap();
-        let (ctx, env, mut state) = make_root_eval(None, source, None);
+        let (ctx, env, mut state) = make_root_eval(&allocator, None, source, None);
         let scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
         let result = eval_ts_type(scope, ast, &mut state);
         assert!(matches!(result, EvalType::Cutoff));
@@ -367,6 +393,37 @@ mod tests {
             parse_type(&format!("`${{'z' | 'a'}}{slots}`")),
             parse_type(&format!("'z{suffix}' | 'a{suffix}'"))
         );
+    }
+
+    #[test]
+    fn union_intersection_stops_at_the_evaluation_budget() {
+        let allocator = Allocator::default();
+        let expr = (1..=20)
+            .map(|i| format!("({{ a{i}: 'x' }} | {{ b{i}: 'y' }})"))
+            .collect::<Vec<_>>()
+            .join(" & ");
+        let (ast, source) = parse_type_in_arena(&allocator, &expr).unwrap();
+        let (ctx, env, mut state) = make_root_eval(&allocator, None, source, None);
+        let scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        let result = eval_ts_type(scope, ast, &mut state);
+        assert!(matches!(result, EvalType::Cutoff));
+        assert!(state.steps <= MAX_EVAL_STEPS + 1);
+    }
+
+    #[test]
+    fn keyof_and_indexed_lookup_distinguish_numeric_and_string_keys() {
+        assert_eq!(parse_type("keyof { 1: string }"), parse_type("1"));
+        assert_eq!(parse_type("keyof { '1': string }"), parse_type("'1'"));
+        assert_ne!(parse_type("keyof { 1: string }"), parse_type("keyof { '1': string }"));
+        assert_eq!(parse_type("keyof ({ 1: string } | { '1': string })"), parse_type("never"));
+
+        assert_eq!(parse_type("{ [k: number]: 'num' }[1]"), parse_type("'num'"));
+        assert_eq!(
+            parse_type("{ [k: number]: 'num' }['1']").kind,
+            ValueKind::Unknown("{ [k: number]: 'num' }['1']".to_owned())
+        );
+        assert_eq!(parse_type("{ 1: 'num' }[number]"), parse_type("'num'"));
+        assert_eq!(parse_type("{ '1': 'str' }[number]"), parse_type("never"));
     }
 
     #[rstest::rstest]
@@ -408,5 +465,44 @@ mod tests {
     )]
     fn evaluated_types_preserve_order_and_verdicts(#[case] expr: &str, #[case] expected: &str) {
         assert_eq!(parse_type(expr), parse_type(expected));
+    }
+
+    #[rstest::rstest]
+    #[case::concat(
+        "const PREFIX = 'tui-' + 'search' as const; type Out = typeof PREFIX;",
+        "tui-search"
+    )]
+    #[case::template("const V = `col-${1 + 2}` as const; type Out = typeof V;", "col-3")]
+    #[case::mixed("const V = ('v' + 2 + `-${!false}`) as const; type Out = typeof V;", "v2-true")]
+    fn const_string_and_template_expressions_fold(#[case] dts: &str, #[case] expected: &str) {
+        let defs = declarations::parse(dts, |_| declarations::Resolution::Nowhere(None));
+        let package =
+            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
+        assert_eq!(
+            parse_in("Out", Some(&scope)),
+            ValueType {
+                kind: ValueKind::Alias {
+                    name: "Out".to_owned(),
+                    members: vec![UnionMember::StringLiteral {
+                        value: expected.to_owned(),
+                        label: None,
+                    }],
+                },
+                nullish: Nullish::Neither,
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::identifier("const BAD = foo + 'bar' as const; type Out = typeof BAD;")]
+    #[case::template_identifier("const BAD = `col-${foo}` as const; type Out = typeof BAD;")]
+    #[case::call("const BAD = foo() + 'bar' as const; type Out = typeof BAD;")]
+    fn non_constant_string_expressions_stay_unresolved(#[case] dts: &str) {
+        let defs = declarations::parse(dts, |_| declarations::Resolution::Nowhere(None));
+        let package =
+            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
+        assert!(matches!(parse_in("Out", Some(&scope)).kind, ValueKind::Unknown(_)));
     }
 }

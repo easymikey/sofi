@@ -1,8 +1,60 @@
-//! Attributes forwarded to the root element of a `#[component]` (experimental).
-use core::iter::successors;
+//! Attributes forwarded to the root element of a `#[component]`.
+use core::{fmt, iter::successors};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, btree_map::Entry},
+};
 
-use maud::{Markup, PreEscaped, Render};
+use ::sofi::Markup;
+use maud::{PreEscaped, Render};
 use sofi_types::element::is_attribute_name;
+
+// An empty manifest uses the same lowering and htmx checks as a generated kit.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __sofi_local_schema {
+    ($sofi:ident, $kit:path; $($markup:tt)*) => {
+        $sofi::lower_maud! { $kit; $sofi; [{};] $($markup)* }
+    };
+}
+#[doc(hidden)]
+pub use crate::__sofi_local_schema as __sofi_schema;
+
+#[doc(hidden)]
+pub trait PropsBuilder {
+    type Builder<Render>;
+    fn builder<Render>(render: Render) -> Self::Builder<Render>;
+}
+
+/// Explains why [`Attrs::try_apply`] could not forward attributes.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::components::{Attrs, ApplyError};
+/// let root = maud::html! { input disabled; };
+/// let result = Attrs::new().with("disabled", None).try_apply(root);
+/// assert!(matches!(result, Err(ApplyError::Conflict(_))));
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ApplyError {
+    /// No complete, supported opening tag follows the optional declarations.
+    InvalidRoot,
+    /// A duplicate attribute cannot be combined safely.
+    Conflict(String),
+}
+
+impl fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRoot => f.write_str("expected a complete opening tag"),
+            Self::Conflict(name) => write!(f, "conflicting root attribute `{name}`"),
+        }
+    }
+}
+
+impl core::error::Error for ApplyError {}
 
 /// Raw attributes collected by `data-*`, `aria-*`, `hx-*` and similar tags of a local component.
 ///
@@ -26,6 +78,31 @@ impl Attrs {
         self
     }
 
+    /// Merges forwarded attributes into a trusted Maud root, checking for conflicts.
+    ///
+    /// Combines `class` values with spaces and `style` declarations with semicolons,
+    /// root first. Compares HTML names without ASCII case and normalizes attribute
+    /// order and quoting. This is not a sanitizer: only forward trusted names and CSS.
+    /// Use [`Self::apply`] for the original unchecked insertion behavior.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError`] for an unsupported root, duplicate flags or other
+    /// duplicate names, including conflicts among forwarded attributes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn main() -> Result<(), sofi::components::ApplyError> {
+    /// let attrs = sofi::components::Attrs::new().with("class", Some("active".into()));
+    /// let _ = attrs.try_apply(maud::html! { button.button { "Save" } })?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn try_apply(&self, root: Markup) -> Result<Markup, ApplyError> {
+        merge_root(root.into_string(), &self.0)
+    }
+
     /// Writes the attributes into the first start tag of `root`.
     ///
     /// Skips leading whitespace, comments and a doctype. Without a complete
@@ -43,6 +120,96 @@ impl Render for Attrs {
     }
 }
 
+/// Streams borrowed or owned text directly into Maud's buffer without intermediate markup allocations.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::components::SlotText;
+///
+/// let out = maud::html! { span slot="label" { (SlotText::new("Save & continue")) } };
+/// assert_eq!(out.into_string(), r#"<span slot="label">Save &amp; continue</span>"#);
+/// ```
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlotText<'a>(Cow<'a, str>);
+
+impl<'a> SlotText<'a> {
+    /// Wraps borrowed or owned text for direct Maud rendering.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi::components::SlotText;
+    ///
+    /// assert_eq!(SlotText::new("Ready").as_str(), "Ready");
+    /// ```
+    #[must_use]
+    pub fn new(text: impl Into<Cow<'a, str>>) -> Self {
+        Self(text.into())
+    }
+
+    /// Returns the unescaped text slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi::components::SlotText;
+    ///
+    /// assert_eq!(SlotText::from("Hello").as_str(), "Hello");
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'a> From<&'a str> for SlotText<'a> {
+    fn from(value: &'a str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+}
+
+impl From<String> for SlotText<'static> {
+    fn from(value: String) -> Self {
+        Self(Cow::Owned(value))
+    }
+}
+
+impl<'a> From<Cow<'a, str>> for SlotText<'a> {
+    fn from(value: Cow<'a, str>) -> Self {
+        Self(value)
+    }
+}
+
+impl Render for SlotText<'_> {
+    fn render_to(&self, buffer: &mut String) {
+        self.0.as_ref().render_to(buffer);
+    }
+}
+
+struct RenderFn<F>(F);
+
+impl<F: Fn(&mut String)> Render for RenderFn<F> {
+    fn render_to(&self, buffer: &mut String) {
+        (self.0)(buffer);
+    }
+}
+
+/// Streams raw markup into Maud's buffer from a closure without intermediate allocations.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::prelude::*;
+///
+/// let item = render_fn(|buf| *buf += "<span>hi</span>");
+/// assert_eq!(html! { div { (item) } }.into_string(), "<div><span>hi</span></div>");
+/// ```
+#[must_use]
+pub fn render_fn<F: Fn(&mut String)>(f: F) -> impl Render {
+    RenderFn(f)
+}
+
 fn render_attribute(buffer: &mut String, name: &str, value: Option<String>) {
     if !is_attribute_name(name) {
         return;
@@ -56,16 +223,37 @@ fn render_attribute(buffer: &mut String, name: &str, value: Option<String>) {
     }
 }
 
+fn merge_root(mut html: String, forwarded: &str) -> Result<Markup, ApplyError> {
+    let tail = tag_tail(&html).ok_or(ApplyError::InvalidRoot)?;
+    let mut attributes = BTreeMap::new();
+    let end = collect_attributes(tail, &mut attributes)?.trim_ascii_start();
+    if !(end.starts_with('>') || end.starts_with("/>"))
+        || !collect_attributes(forwarded, &mut attributes)?.is_empty()
+    {
+        return Err(ApplyError::InvalidRoot);
+    }
+    let start = html.len().checked_sub(tail.len()).ok_or(ApplyError::InvalidRoot)?;
+    let stop = html.len().checked_sub(end.len()).ok_or(ApplyError::InvalidRoot)?;
+    let mut output = String::new();
+    for attribute in attributes.into_values() {
+        write_attribute(attribute, &mut output);
+    }
+    html.replace_range(start..stop, &output);
+    Ok(PreEscaped(html))
+}
+
 fn insert_attributes(html: &mut String, attrs: &str) {
     if !attrs.is_empty()
-        && let Some(at) = insertion_point(html)
+        && let Some(tail) = tag_tail(html)
+        && let Some(end) = successors(Some(tail), |s| attribute(s).map(|(_, rest)| rest)).last()
+        && (end.trim_ascii_start().starts_with('>') || end.trim_ascii_start().starts_with("/>"))
+        && let Some(at) = html.len().checked_sub(tail.len())
     {
         html.insert_str(at, attrs);
     }
 }
 
-/// The offset right after the root tag name, measured from the original string.
-fn insertion_point(html: &str) -> Option<usize> {
+fn tag_tail(html: &str) -> Option<&str> {
     let root = successors(Some(html.trim_ascii_start()), |s| {
         after_declaration(s).map(str::trim_ascii_start)
     })
@@ -74,11 +262,9 @@ fn insertion_point(html: &str) -> Option<usize> {
     if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
         return None;
     }
-    let tail =
-        tag.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
-    let at = html.len().checked_sub(tail.len())?;
-    let end = successors(Some(tail), |s| after_attribute(s)).last()?.trim_ascii_start();
-    (end.starts_with('>') || end.starts_with("/>")).then_some(at)
+    Some(
+        tag.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')),
+    )
 }
 
 /// Skips one comment or HTML doctype, never arbitrary declarations or text.
@@ -96,31 +282,94 @@ fn after_declaration(html: &str) -> Option<&str> {
 }
 
 /// Consumes one existing attribute without mistaking a quoted `>` for the end of the tag.
-fn after_attribute(tail: &str) -> Option<&str> {
+fn attribute(tail: &str) -> Option<(Attribute<'_>, &str)> {
     let attr = tail.strip_prefix(|c: char| c.is_ascii_whitespace())?.trim_ascii_start();
-    let end = attr.find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '/' | '>'))?;
+    let end = attr
+        .find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '/' | '>'))
+        .unwrap_or(attr.len());
     let (name, rest) = attr.split_at_checked(end)?;
     if !is_attribute_name(name) {
         return None;
     }
     let Some(value) = rest.trim_ascii_start().strip_prefix('=') else {
-        return Some(rest);
+        return Some((Attribute { name, value: None }, rest));
     };
-    let value = value.trim_ascii_start();
+    let (value, remaining) = attribute_value(value.trim_ascii_start())?;
+    Some((Attribute { name, value: Some(Cow::Borrowed(value)) }, remaining))
+}
+
+fn attribute_value(value: &str) -> Option<(&str, &str)> {
     if let quote @ ('\'' | '"') = value.chars().next()? {
-        return value.strip_prefix(quote)?.split_once(quote).map(|(_, after)| after);
+        return value.strip_prefix(quote)?.split_once(quote);
     }
     let after = value.trim_start_matches(|c: char| {
         !c.is_ascii_whitespace() && !matches!(c, '\'' | '"' | '`' | '=' | '<' | '>')
     });
-    (after.len() < value.len()).then_some(after)
+    let raw = value.get(..value.len().checked_sub(after.len())?)?;
+    (!raw.is_empty()).then_some((raw, after))
+}
+
+struct Attribute<'a> {
+    name: &'a str,
+    // Values have already been escaped by Maud, including those from Attrs::with.
+    value: Option<Cow<'a, str>>,
+}
+
+fn write_attribute(attr: Attribute<'_>, output: &mut String) {
+    *output += " ";
+    *output += attr.name;
+    if let Some(value) = attr.value {
+        *output += "=\"";
+        *output += &value.replace('"', "&quot;");
+        *output += "\"";
+    }
+}
+
+fn merge(attr: &mut Attribute<'_>, next: &Attribute<'_>) -> Result<(), ApplyError> {
+    let delimiter = if attr.name.eq_ignore_ascii_case("class") {
+        " "
+    } else if attr.name.eq_ignore_ascii_case("style") {
+        "; "
+    } else {
+        return Err(ApplyError::Conflict(attr.name.to_owned()));
+    };
+    let (Some(left), Some(right)) = (&mut attr.value, &next.value) else {
+        return Err(ApplyError::Conflict(attr.name.to_owned()));
+    };
+    *left.to_mut() += delimiter;
+    *left.to_mut() += right;
+    Ok(())
+}
+
+fn add_attribute<'a>(
+    entry: Entry<'_, String, Attribute<'a>>,
+    attr: Attribute<'a>,
+) -> Result<(), ApplyError> {
+    match entry {
+        Entry::Vacant(slot) => {
+            slot.insert(attr);
+        }
+        Entry::Occupied(mut slot) => merge(slot.get_mut(), &attr)?,
+    }
+    Ok(())
+}
+
+fn collect_attributes<'a>(
+    mut tail: &'a str,
+    attributes: &mut BTreeMap<String, Attribute<'a>>,
+) -> Result<&'a str, ApplyError> {
+    while let Some((attr, rest)) = attribute(tail) {
+        add_attribute(attributes.entry(attr.name.to_ascii_lowercase()), attr)?;
+        tail = rest;
+    }
+    Ok(tail)
 }
 
 #[cfg(test)]
 mod tests {
     use maud::PreEscaped;
 
-    use crate::components::Attrs;
+    use crate::components::{Attrs, SlotText, render_fn};
 
     #[test]
     fn applies_escaped_attributes_to_the_root_tag() {
@@ -141,5 +390,29 @@ mod tests {
             Attrs::new().with("a", None).apply(PreEscaped("plain".to_owned())).into_string(),
             "plain"
         );
+    }
+
+    #[test]
+    fn slot_text_streams_escaped_text_without_reallocating_capacity() {
+        use maud::Render as _;
+
+        let mut buffer = String::with_capacity(64);
+        let initial_ptr = buffer.as_ptr();
+        let initial_cap = buffer.capacity();
+
+        SlotText::new("a & <b \"c\">").render_to(&mut buffer);
+        SlotText::from(String::from("!")).render_to(&mut buffer);
+
+        assert_eq!(buffer, "a &amp; &lt;b &quot;c&quot;&gt;!");
+        assert_eq!(buffer.as_ptr(), initial_ptr);
+        assert_eq!(buffer.capacity(), initial_cap);
+    }
+
+    #[test]
+    fn render_fn_streams_directly_into_buffer() {
+        use maud::Render as _;
+
+        let rendered = render_fn(|buf| *buf += "<p>hello</p>").render();
+        assert_eq!(rendered.into_string(), "<p>hello</p>");
     }
 }

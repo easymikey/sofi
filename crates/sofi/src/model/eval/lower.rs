@@ -30,9 +30,7 @@ pub(in crate::model::eval) fn to_type_analysis<'a>(
                 kind: ValueKind::Unknown("never".to_owned()),
                 nullish: Nullish::Neither,
             },
-            lattice: TypeCertainty::CONCRETE,
-            is_fn_type: false,
-            is_never: true,
+            lattice: TypeCertainty::Concrete,
         };
     }
     let flat = flatten_eval_union(value);
@@ -40,21 +38,18 @@ pub(in crate::model::eval) fn to_type_analysis<'a>(
     if present.is_empty() {
         return TypeAnalysis {
             ty: ValueType { kind: ValueKind::Unknown(String::new()), nullish },
-            lattice: TypeCertainty::NULLISH,
-            is_fn_type: false,
-            is_never: false,
+            lattice: TypeCertainty::Nullish,
         };
     }
     let lattice = present_certainty(&present);
-    let kind = if !lattice.is_strictly_concrete() {
+    let kind = if lattice != TypeCertainty::Concrete {
         ValueKind::Unknown(fallback())
     } else if present.iter().all(|x| matches!(x, EvalType::Host(..) | EvalType::Function(_))) {
         ValueKind::JsOnly(lower_host(&present, fallback))
     } else {
         concrete_kind(present, alias_hint, state).unwrap_or_else(|| ValueKind::Unknown(fallback()))
     };
-    let is_fn_type = matches!(kind, ValueKind::JsOnly(HostValue { kind: HostKind::Function, .. }));
-    TypeAnalysis { ty: ValueType { kind, nullish }, lattice, is_fn_type, is_never: false }
+    TypeAnalysis { ty: ValueType { kind, nullish }, lattice }
 }
 
 fn nullish_step(acc: Nullish, item: &EvalType<'_>) -> Nullish {
@@ -77,23 +72,33 @@ fn partition_nullish(items: Vec<EvalType<'_>>) -> (Nullish, Vec<EvalType<'_>>) {
 }
 
 fn present_certainty(present: &[EvalType<'_>]) -> TypeCertainty {
-    let has_unresolved = present.iter().any(|x| matches!(x, EvalType::Unresolved));
-    let has_opaque = present.iter().any(is_eval_opaque);
-    let has_concrete =
-        present.iter().any(|x| !matches!(x, EvalType::Unresolved) && !is_eval_opaque(x));
-    TypeCertainty { has_concrete, has_unresolved, has_opaque_or_any: has_opaque }
-}
-
-const fn is_eval_opaque(ty: &EvalType<'_>) -> bool {
-    matches!(
-        ty,
-        EvalType::Any
+    present
+        .iter()
+        .map(|ty| match ty {
+            EvalType::Unresolved => TypeCertainty::Unresolved,
+            EvalType::Any
             | EvalType::Unknown
             | EvalType::Opaque
             | EvalType::Cutoff
             | EvalType::Symbol
-            | EvalType::ObjectKeyword
-    )
+            | EvalType::ObjectKeyword => TypeCertainty::Indeterminate,
+            EvalType::Null | EvalType::Undefined => TypeCertainty::Nullish,
+            EvalType::Never
+            | EvalType::String
+            | EvalType::Number
+            | EvalType::Boolean
+            | EvalType::Function(_)
+            | EvalType::Host(..)
+            | EvalType::StringLit { .. }
+            | EvalType::NumberLit { .. }
+            | EvalType::BooleanLit(_)
+            | EvalType::TemplatePattern(_)
+            | EvalType::Union(_)
+            | EvalType::Tuple(_)
+            | EvalType::Array(_)
+            | EvalType::Object(_) => TypeCertainty::Concrete,
+        })
+        .fold(TypeCertainty::Nullish, TypeCertainty::join)
 }
 
 fn concrete_kind<'a>(
@@ -171,7 +176,7 @@ fn lower_eval_union<'a>(
         .into_iter()
         .map(UnionMember::try_from)
         .filter(|result| match result {
-            Ok(member) => seen.record(member.clone()),
+            Ok(member) => crate::record(&mut seen, member.clone()),
             Err(NotUnionMember) => true,
         })
         .collect::<Result<Vec<_>, _>>()
@@ -315,13 +320,13 @@ fn object_to_shape<'a>(obj: &EvalObject<'a>, state: &mut EvalState<'_, 'a>) -> O
     // Partition in place: the original property buffer retains only dropped callbacks.
     let mut props = object::properties(obj, state);
     let fields = props
-        .extract_if(.., |(_, _, val)| !is_callback_prop(val))
-        .map(|(key, opt, val)| object_field(key.name, opt, val, state))
+        .extract_if(.., |prop| !is_callback_prop(&prop.value))
+        .map(|prop| object_field(prop.key.into_name(), prop.presence, prop.value, state))
         .collect::<Option<Vec<_>>>()?;
     if fields.is_empty() {
         return None;
     }
-    let dropped = props.into_iter().map(|(key, _, _)| key.name).collect();
+    let dropped = props.into_iter().map(|prop| prop.key.into_name()).collect();
     Some(JsonShape::Object { name: obj.name.clone(), fields, dropped })
 }
 
@@ -334,14 +339,13 @@ fn is_callback_prop(val: &EvalType<'_>) -> bool {
 
 fn object_field<'a>(
     name: String,
-    opt: bool,
+    base: Presence,
     val: EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<Field> {
     let (nullish, non_null) = split_prop_nullish(val);
     let shape = eval_to_shape(&non_null, state)?;
-    let presence =
-        if opt || nullish != Nullish::Neither { Presence::Optional } else { Presence::Required };
+    let presence = if nullish == Nullish::Neither { base } else { Presence::Optional };
     Some(Field { name, shape, presence })
 }
 

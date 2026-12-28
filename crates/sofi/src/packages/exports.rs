@@ -61,7 +61,7 @@ fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Er
 
 impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
-        sofi_fs::is_file(path)
+        crate::files::bounded::is_file(path)
     }
 }
 
@@ -71,7 +71,8 @@ impl FileSystem for ResolverFs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        sofi_fs::read_text_bytes(path).inspect_err(|err| report_oversize(&self.0, path, err))
+        crate::files::bounded::read_text_bytes(path)
+            .inspect_err(|err| report_oversize(&self.0, path, err))
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
@@ -198,7 +199,7 @@ pub(crate) fn declarations<'a>(
     let (fs, oversized) = ResolverFs::reporting();
     let loaded = declarations_with_fs(allocator, roots, entries, (scope, &fs));
     if let Ok(path) = oversized.try_recv() {
-        return Err(Error::Read { path, source: sofi_fs::text_file_too_large() });
+        return Err(Error::Read { path, source: crate::files::bounded::text_file_too_large() });
     }
     Ok(loaded)
 }
@@ -410,7 +411,7 @@ fn read_module<'a, F: PackageFs>(
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).ok().or_else(|| sofi_fs::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| crate::files::bounded::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -679,15 +680,7 @@ fn declaration_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_extension(ext))
 }
 
-/// The registry key and the remaining slash-prefixed suffix (empty for the root).
-pub(crate) fn split_bare(specifier: &str) -> (&str, &str) {
-    let slash = usize::from(specifier.starts_with('@'));
-    specifier
-        .match_indices('/')
-        .nth(slash)
-        .and_then(|(at, _)| specifier.split_at_checked(at))
-        .unwrap_or((specifier, ""))
-}
+pub(crate) use sofi_types::package_name::split_bare;
 
 /// Where the packages of the library's tree come from: the [`Cache`] and
 /// the pins given to [`Elements::pins`](crate::Elements::pins), else those
@@ -752,11 +745,11 @@ enum DirItem {
 #[cfg(feature = "packages")]
 fn classify_entry(
     root: &Path,
-    entry: io::Result<sofi_fs::DirEntry>,
+    entry: io::Result<crate::files::bounded::DirEntry>,
     unread: &impl Fn(io::Error) -> Error,
 ) -> Result<Option<DirItem>, Error> {
     let entry = entry.map_err(unread)?;
-    let kind = sofi_fs::file_type(&entry).map_err(unread)?;
+    let kind = crate::files::bounded::file_type(&entry).map_err(unread)?;
     if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
         return Ok(None);
     }
@@ -775,7 +768,7 @@ fn classify_entry(
 #[cfg(feature = "packages")]
 fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
     let unread = |source| Error::Read { path: dir.to_path_buf(), source };
-    let items: Vec<DirItem> = sofi_fs::read_dir(dir)
+    let items: Vec<DirItem> = crate::files::bounded::read_dir(dir)
         .map_err(&unread)?
         .filter_map(|entry| classify_entry(root, entry, &unread).transpose())
         .collect::<Result<_, _>>()?;

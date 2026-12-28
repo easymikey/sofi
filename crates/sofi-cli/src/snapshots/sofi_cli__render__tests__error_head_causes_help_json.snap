@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "render(&error, format).join(\"\\n\")"
+---
+{"message":"cannot download @acme/ui 1.0.0","severity":"error","causes":["connection refused"],"help":"check the network","labels":[],"related":[],"kind":"error"}

@@ -23,8 +23,13 @@ mod tests {
         assert!(output.status.success(), "{}", stderr(&output));
         let manifest = fs::read_to_string(parent.path().join("demo-app/Cargo.toml")).unwrap();
         let doc = manifest.parse::<toml_edit::DocumentMut>().unwrap();
-        assert_eq!(doc["dependencies"]["sofi"]["version"].as_str(), Some(sofi::VERSION));
-        assert_eq!(doc["build-dependencies"]["sofi"]["version"].as_str(), Some(sofi::VERSION));
+        assert_sofi_dependency(&doc["dependencies"]["sofi"]);
+        assert_sofi_dependency(&doc["build-dependencies"]["sofi"]);
+    }
+
+    fn assert_sofi_dependency(dep: &toml_edit::Item) {
+        assert_eq!(dep["version"].as_str(), Some(format!("={}", sofi::VERSION).as_str()));
+        assert!(dep.get("registry").is_none());
     }
 
     #[test]

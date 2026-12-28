@@ -1,6 +1,6 @@
 //! Ranges, and the error of every text that is not a name, range, digest or URL.
 
-use core::{fmt, str::FromStr};
+use core::str::FromStr;
 
 // Already parsed and `Ord`; a wrapper would only forward.
 pub use nodejs_semver::Version;
@@ -20,34 +20,50 @@ pub(crate) fn diagnostic_value(text: &str) -> &str {
     }
 }
 
-/// Why a text is not a name, range, digest or URL of this module.
+/// Describes why text failed to parse as a package name, semver range, SRI digest, or registry URL.
+///
+/// Without the `config` feature this enum is `#[non_exhaustive]` so Cargo feature unification stays compatible.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::range::{ParseError, Range};
+/// assert!(matches!("latest".parse::<Range>(), Err(ParseError::Range { .. })));
+/// ```
+///
+/// ```compile_fail,E0004
+/// use sofi_types::range::ParseError;
+/// fn classify(error: ParseError) {
+///     match error {
+///         ParseError::PackageName { .. } | ParseError::Range { .. }
+///         | ParseError::Integrity { .. } | ParseError::IntegrityLength { .. }
+///         | ParseError::IntegrityAmbiguous { .. } => (),
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[cfg_attr(feature = "config", derive(miette::Diagnostic))]
+#[cfg_attr(not(feature = "config"), non_exhaustive)]
 pub enum ParseError {
     /// The text is not a package name.
     #[error("{} is not a package name", diagnostic_value(.text))]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0250)))]
     PackageName {
         /// The refused text.
         text: String,
     },
     /// The text is not an npm range.
     #[error("{} is not an npm range", diagnostic_value(.text))]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0251)))]
     Range {
         /// The refused text.
         text: String,
     },
     /// The text has no sha256, sha384 or sha512 digest.
     #[error("{text} has no sha256, sha384 or sha512 digest")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0252)))]
     Integrity {
         /// The refused text.
         text: String,
     },
     /// The digest of the hash is not as long as its algorithm makes it.
     #[error("{text} has a {algorithm} digest of {found} bytes, not {}", algorithm.digest_len())]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0253)))]
     IntegrityLength {
         /// The refused hash.
         text: String,
@@ -58,7 +74,6 @@ pub enum ParseError {
     },
     /// The text has two different digests of its strongest algorithm.
     #[error("{text} has several {algorithm} digests, and a package has one")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0254)))]
     IntegrityAmbiguous {
         /// The refused text.
         text: String,
@@ -68,7 +83,6 @@ pub enum ParseError {
     /// The text is not a URL.
     #[cfg(feature = "config")]
     #[error("{url} is not a URL")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0255)))]
     Url {
         /// The refused text, without the credential.
         url: RedactedUrl,
@@ -79,10 +93,6 @@ pub enum ParseError {
     /// The URL is neither https nor local http.
     #[cfg(feature = "config")]
     #[error("{url} is not an https URL")]
-    #[cfg_attr(
-        feature = "config",
-        diagnostic(code(SOFI0256), help("start the URL with https, as in https://npm.acme.dev"))
-    )]
     UnsupportedOrigin {
         /// The refused URL.
         url: RedactedUrl,
@@ -90,13 +100,6 @@ pub enum ParseError {
     /// The URL is http to a remote host.
     #[cfg(feature = "config")]
     #[error("{url} would send the token unencrypted")]
-    #[cfg_attr(
-        feature = "config",
-        diagnostic(
-            code(SOFI0257),
-            help("use https, or http only for localhost, 127.0.0.1 or [::1]")
-        )
-    )]
     Insecure {
         /// The refused URL.
         url: RedactedUrl,
@@ -104,7 +107,6 @@ pub enum ParseError {
     /// The registry base URL contains a query or fragment.
     #[cfg(feature = "config")]
     #[error("registry URL {url} contains a query or fragment")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0258)))]
     RegistryQueryOrFragment {
         /// The registry address with sensitive parts removed.
         url: RedactedUrl,
@@ -112,21 +114,55 @@ pub enum ParseError {
     /// The URL carries a user name or password.
     #[cfg(feature = "config")]
     #[error("the URL {url} carries a user name or password")]
-    #[cfg_attr(
-        feature = "config",
-        diagnostic(
-            code(SOFI0259),
-            help("remove the user name and password, and put a token in .npmrc")
-        )
-    )]
     Credentials {
         /// The refused URL, without the credential.
         url: RedactedUrl,
     },
 }
 
-/// An npm range as written (`^2`) and parsed; Display gives the text, as
-/// error messages need.
+impl ParseError {
+    /// Returns the stable diagnostic code for this failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::range::ParseError;
+    /// assert_eq!(ParseError::Range { text: "x".into() }.diagnostic_code(), "SOFI0251");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::PackageName { .. } => "SOFI0250",
+            Self::Range { .. } => "SOFI0251",
+            Self::Integrity { .. } => "SOFI0252",
+            Self::IntegrityLength { .. } => "SOFI0253",
+            Self::IntegrityAmbiguous { .. } => "SOFI0254",
+            #[cfg(feature = "config")]
+            Self::Url { .. } => "SOFI0255",
+            #[cfg(feature = "config")]
+            Self::UnsupportedOrigin { .. } => "SOFI0256",
+            #[cfg(feature = "config")]
+            Self::Insecure { .. } => "SOFI0257",
+            #[cfg(feature = "config")]
+            Self::RegistryQueryOrFragment { .. } => "SOFI0258",
+            #[cfg(feature = "config")]
+            Self::Credentials { .. } => "SOFI0259",
+        }
+    }
+}
+
+/// Holds a parsed npm semver range alongside its original text spelling.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::range::{ParseError, Range};
+/// # fn main() -> Result<(), ParseError> {
+/// let range: Range = "^2.1".parse()?;
+/// assert_eq!(range.to_string(), "^2.1");
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Range {
     value: nodejs_semver::Range,
@@ -140,6 +176,25 @@ impl FromStr for Range {
         nodejs_semver::Range::parse(text)
             .map(|value| Self { value, repr: text.into() })
             .map_err(|_| ParseError::Range { text: text.to_owned() })
+    }
+}
+
+impl TryFrom<&str> for Range {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
+        text.parse()
+    }
+}
+
+impl TryFrom<String> for Range {
+    type Error = ParseError;
+
+    fn try_from(text: String) -> Result<Self, ParseError> {
+        match nodejs_semver::Range::parse(&text) {
+            Ok(value) => Ok(Self { value, repr: text.into() }),
+            Err(_) => Err(ParseError::Range { text }),
+        }
     }
 }
 
@@ -188,11 +243,7 @@ impl PartialEq for Range {
 
 impl Eq for Range {}
 
-impl fmt::Display for Range {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.repr)
-    }
-}
+impl_str_newtype!(@str_traits Range);
 
 #[cfg(test)]
 mod tests {
@@ -201,18 +252,24 @@ mod tests {
     use crate::range::Range;
 
     #[rstest]
-    fn a_range_is_what_npm_reads(#[values("^2", ">=1 <3 || 4.x", "*")] text: &str) {
-        assert_eq!(text.parse::<Range>().unwrap().to_string(), text);
+    #[case::caret("^2")]
+    #[case::compound(">=1 <3 || 4.x")]
+    #[case::wildcard("*")]
+    fn parses_npm_semver_ranges(#[case] text: &str) {
+        let range: Range = text.parse().unwrap();
+
+        assert_eq!(range.to_string(), text);
     }
 
     #[rstest]
-    fn what_npm_does_not_read_is_no_range(
-        #[values("banana", "workspace:*", "file:../kit", "git+https://x.dev/kit.git", "latest")]
-        text: &str,
-    ) {
-        assert_eq!(
-            text.parse::<Range>().unwrap_err().to_string(),
-            format!("{text} is not an npm range")
-        );
+    #[case::word("banana")]
+    #[case::workspace("workspace:*")]
+    #[case::file("file:../kit")]
+    #[case::git("git+https://x.dev/kit.git")]
+    #[case::dist_tag("latest")]
+    fn rejects_malformed_ranges(#[case] text: &str) {
+        let err = text.parse::<Range>().unwrap_err();
+
+        assert_eq!(err.to_string(), format!("{text} is not an npm range"));
     }
 }

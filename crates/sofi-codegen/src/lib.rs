@@ -1,39 +1,23 @@
-//! Rust bindings, browser scripts and embedded assets for custom elements.
+//! Emits in-memory Rust bindings, browser script helpers, and embedded asset tables for custom elements.
 //!
-//! The `sofi` build-script library reads manifests, resolves types and imports,
-//! and writes files. This crate emits Rust in memory, without opening assets
-//! or invoking external tools. The optional `engine` feature adds the prepared
-//! element model in `sofi_codegen::ir` and the sealed backends used by
-//! `sofi_codegen::engine::PreparedModule::emit`. Script helpers work on their own.
-//!
-//! Generate one import map and one set of registration helpers per module.
-//! For nonempty registration, include [`escaping`] once. Element renderers
-//! can reuse the same writer.
+//! Enable `engine` for [`ir`] and [`engine::PreparedModule::emit`], or `assets` for [`asset_helpers`].
 //!
 //! ```
-//! use quote::{format_ident, quote};
+//! # use quote::{format_ident, quote};
 //! use sofi_codegen::{Script, escaping, import_map, registration};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let panel = Script {
-//!     tag: &"x-panel".parse()?, variant: &format_ident!("XPanel"),
-//!     builder: None, module: "kit/panel.js", dependencies: &[],
-//!     preload: Some("/kit/panel.js"),
-//! };
+//! # let tag = "x-panel".parse()?;
+//! # let variant = format_ident!("XPanel");
+//! # let panel = Script { tag: &tag, variant: &variant, builder: None, module: "kit/panel.js", dependencies: &[], preload: None };
 //! let map = import_map(r#"{"imports":{"kit/":"/kit/"}}"#);
 //! let scripts = registration(&format_ident!("Tag"), &[panel]);
 //! let writer = escaping();
-//! let module = quote! { #map #scripts #writer };
-//! # syn::parse2::<syn::File>(module)?;
+//! # syn::parse2::<syn::File>(quote! { #map #scripts #writer })?;
 //! # Ok(())
 //! # }
 //! ```
-//!
-//! The `assets` feature also emits the bundle's static file table and an
-//! optional Axum router. No web framework is linked into this generator.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
-#[cfg(feature = "askama")]
-mod askama;
 #[cfg(feature = "assets")]
 mod assets;
 #[cfg(feature = "engine")]
@@ -51,10 +35,8 @@ mod leptos;
 mod maud;
 mod scripts;
 
-#[cfg(feature = "askama")]
-pub use askama::Askama;
 #[cfg(feature = "assets")]
-pub use assets::{Head, HeadMarkup, OutputMode, asset_helpers};
+pub use assets::{Head, HeadMarkup, OutputMode, asset_helpers, is_compressible_asset};
 #[cfg(feature = "engine")]
 pub use backend::{Backend, Html};
 #[cfg(feature = "dioxus")]
@@ -80,7 +62,7 @@ pub use scripts::{Script, import_map, registration, stylesheets};
 #[must_use]
 pub fn escaping() -> TokenStream {
     quote! {
-        fn write_escaped<W: core::fmt::Write + ?Sized>(
+        fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
             f: &mut W,
             value: &str,
         ) -> core::fmt::Result {

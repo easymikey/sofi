@@ -8,7 +8,10 @@ use std::{
 
 use DirectoryLayout::{Features, Modules};
 use sofi::{Backend, Codegen, Elements, used::UsedMentions};
-use sofi_core::codegen::{self, CodegenSettings, Layout};
+use sofi_core::{
+    codegen::{self, CodegenSettings, Layout},
+    validated::{self, NonEmptyVec, Validated},
+};
 
 use crate::error::Error;
 
@@ -26,7 +29,7 @@ const fn directory_layout(layout: Layout) -> Option<DirectoryLayout> {
 #[derive(Debug)]
 pub(crate) struct Inputs {
     /// Paths to custom-elements.json files.
-    pub manifests: Vec<PathBuf>,
+    pub manifests: NonEmptyVec<PathBuf>,
     /// What to generate and where.
     pub settings: CodegenSettings,
     /// The (name, exact version, integrity) of every pinned package, which
@@ -72,12 +75,12 @@ pub(crate) enum Destination {
 
 impl Destination {
     /// Resolves the output path and layout for `count` manifests.
-    fn new(output: &Path, layout: Layout, count: usize) -> Result<Self, Vec<Error>> {
+    fn new(output: &Path, layout: Layout, count: usize) -> Validated<Self, Error> {
         let is_file = output.extension().is_some_and(|ext| ext == "rs");
         let name = output.file_name().map(PathBuf::from);
         let root = output.parent().map(Path::to_path_buf).unwrap_or_default();
         let wants_dir = !is_file && layout != Layout::File;
-        let problems: Vec<Error> = [
+        let problems = [
             (is_file && count > 1)
                 .then(|| Error::FileForMany { output: output.to_path_buf(), count }),
             (is_file && layout != Layout::File).then(|| Error::LayoutForFile {
@@ -89,19 +92,21 @@ impl Destination {
                 output: output.to_path_buf(),
                 count,
             }),
-            (wants_dir && name.is_none())
-                .then(|| Error::NoDirName { output: output.to_path_buf() }),
         ]
         .into_iter()
-        .flatten()
-        .collect();
-        let destination = match (is_file, directory_layout(layout), name) {
-            (true, _, Some(name)) => Some(Self::File { root, name }),
-            (false, None, _) => Some(Self::FilePerManifest { root: output.to_path_buf() }),
-            (false, Some(layout), Some(dir)) => Some(Self::ModuleDir { root, dir, layout }),
-            (true | false, _, None) => None,
+        .flatten();
+        let compatible = match NonEmptyVec::try_from_iter(problems) {
+            Some(errors) => Err(errors),
+            None => Ok(()),
         };
-        destination.filter(|_| problems.is_empty()).ok_or(problems)
+        let unnamed = || Error::NoDirName { output: output.to_path_buf() };
+        let destination = match (is_file, directory_layout(layout), name) {
+            (true, _, Some(name)) => Ok(Self::File { root, name }),
+            (false, None, _) => Ok(Self::FilePerManifest { root: output.to_path_buf() }),
+            (false, Some(layout), Some(dir)) => Ok(Self::ModuleDir { root, dir, layout }),
+            (true | false, _, None) => Err(NonEmptyVec::from(unnamed())),
+        };
+        validated::zip(compatible, destination).map(|((), destination)| destination)
     }
 
     /// The directory the plan is written to or checked against.
@@ -139,7 +144,7 @@ impl Destination {
 /// where the modules go.
 #[derive(Debug, Clone)]
 pub(crate) struct Job {
-    placements: Vec<Placement>,
+    placements: NonEmptyVec<Placement>,
     settings: CodegenSettings,
     cache: Option<sofi::Cache>,
     pins: Option<sofi::Pins>,
@@ -156,44 +161,37 @@ struct Placement {
     relative_output: PathBuf,
 }
 
+// Only file-per-manifest outputs derive a file name from the manifest's stem.
+fn check_stems(output: &Destination, manifests: &NonEmptyVec<PathBuf>) -> Validated<(), Error> {
+    if !matches!(output, Destination::FilePerManifest { .. }) {
+        return Ok(());
+    }
+    let unnamed = manifests
+        .iter()
+        .filter(|manifest| manifest.file_stem().is_some_and(|stem| stem.to_str().is_none()))
+        .map(|manifest| Error::NotUtf8Stem { manifest: manifest.clone() });
+    match NonEmptyVec::try_from_iter(unnamed) {
+        Some(errors) => Err(errors),
+        None => Ok(()),
+    }
+}
+
 impl Job {
     /// Validate the inputs and resolve each placement once, before checking and generating files.
     pub(crate) fn prepare(
         inputs: Inputs,
         module_name: impl Fn(&Path) -> String,
-    ) -> Result<Self, Vec<Error>> {
-        let (candidate, output_problems) = match Destination::new(
+    ) -> Validated<Self, Error> {
+        let output = Destination::new(
             &inputs.settings.output,
             inputs.settings.layout,
-            inputs.manifests.len(),
-        ) {
-            Ok(output) => (Some(output), Vec::new()),
-            Err(problems) => (None, problems),
-        };
-        // A file of a directory output is named after its manifest's stem.
-        let unnamed = inputs
-            .manifests
-            .iter()
-            .filter(|_| matches!(candidate, Some(Destination::FilePerManifest { .. })))
-            .filter(|manifest| manifest.file_stem().is_some_and(|stem| stem.to_str().is_none()))
-            .map(|manifest| Error::NotUtf8Stem { manifest: manifest.clone() });
-        let problems: Vec<Error> = inputs
-            .manifests
-            .is_empty()
-            .then_some(Error::NoManifests)
-            .into_iter()
-            .chain(output_problems)
-            .chain(unnamed)
-            .collect();
-        let output = candidate.filter(|_| problems.is_empty()).ok_or(problems)?;
-        let placements = inputs
-            .manifests
-            .into_iter()
-            .map(|manifest| Placement {
-                relative_output: output.relative_path(&manifest, &module_name),
-                manifest,
-            })
-            .collect();
+            inputs.manifests.iter().count(),
+        )?;
+        check_stems(&output, &inputs.manifests)?;
+        let placements = inputs.manifests.map(|manifest| Placement {
+            relative_output: output.relative_path(&manifest, &module_name),
+            manifest,
+        });
         Ok(Self {
             placements,
             settings: inputs.settings,
@@ -252,7 +250,6 @@ impl Job {
         match self.settings.backend {
             codegen::Backend::Html => self.place::<sofi::Html>(path, manifest),
             codegen::Backend::Maud => self.place::<sofi::maud::Maud>(path, manifest),
-            codegen::Backend::Askama => self.place::<sofi::askama::Askama>(path, manifest),
             codegen::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(path, manifest),
             codegen::Backend::Leptos => self.place::<sofi::leptos::Leptos>(path, manifest),
         }
@@ -289,8 +286,11 @@ mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::{collections::BTreeSet, fmt::Debug};
 
-    use clap::ValueEnum as _;
-    use sofi_core::codegen::{self, CodegenSettings, Layout};
+    use clap::Parser as _;
+    use sofi_core::{
+        codegen::{self, CodegenSettings, Layout},
+        validated::NonEmptyVec,
+    };
 
     use crate::{
         error::Error,
@@ -310,7 +310,7 @@ mod tests {
 
     fn inputs(manifests: &[&str], output: &str, layout: Layout) -> Inputs {
         Inputs {
-            manifests: manifests.iter().map(Into::into).collect(),
+            manifests: NonEmptyVec::try_from_iter(manifests.iter().map(Into::into)).unwrap(),
             settings: CodegenSettings {
                 output: output.into(),
                 types: None,
@@ -333,19 +333,29 @@ mod tests {
 
     fn prepare(inputs: Inputs) -> Result<Job, Vec<Error>> {
         Job::prepare(inputs, |manifest| crate::generate::module_name(manifest, None))
+            .map_err(NonEmptyVec::into_vec)
     }
 
-    #[test]
-    fn backend_names_are_the_cli_values() {
-        let choices = codegen::Backend::value_variants();
-        let cli: Vec<String> = choices
-            .iter()
-            .filter_map(clap::ValueEnum::to_possible_value)
-            .map(|value| value.get_name().to_owned())
-            .collect();
-        let names: Vec<&str> = choices.iter().map(|choice| choice.name()).collect();
-        assert_eq!(cli, ["html", "maud", "askama", "dioxus", "leptos"]);
-        assert_eq!(names, cli);
+    const CHOICES: [codegen::Backend; 4] = [
+        codegen::Backend::Html,
+        codegen::Backend::Maud,
+        codegen::Backend::Dioxus,
+        codegen::Backend::Leptos,
+    ];
+    #[rstest::rstest]
+    fn backend_names_are_the_cli_values(
+        #[values(
+            codegen::Backend::Html,
+            codegen::Backend::Maud,
+            codegen::Backend::Dioxus,
+            codegen::Backend::Leptos
+        )]
+        choice: codegen::Backend,
+    ) {
+        let cli = crate::Cli::try_parse_from(["sofi", "gen", "--backend", choice.name()]).unwrap();
+        assert!(
+            matches!(cli.command, crate::Subcommand::Generate(args) if args.backend == Some(choice))
+        );
     }
 
     /// The module the one-file plan of `backend` writes for the button, or
@@ -362,13 +372,9 @@ mod tests {
 
     #[test]
     fn each_choice_plans_its_own_port() {
-        let modules: BTreeSet<String> = codegen::Backend::value_variants()
-            .iter()
-            .copied()
-            .map(planned_module)
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(modules.len(), 5, "one distinct module per port");
+        let modules: BTreeSet<String> =
+            CHOICES.iter().copied().map(planned_module).collect::<Result<_, _>>().unwrap();
+        assert_eq!(modules.len(), CHOICES.len(), "one distinct module per port");
         assert!(modules.iter().all(|module| module.contains("SlButton")));
     }
 
@@ -407,13 +413,10 @@ mod tests {
 
     #[test]
     fn every_problem_in_the_job_inputs_arrives_together() {
-        let problems = prepare(Inputs { ..inputs(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
-            .err()
-            .unwrap_or_default();
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert_eq!(
-            prepare(inputs(&[], "x", Layout::File)).err().unwrap_or_default(),
-            [Error::NoManifests]
+        let problems = prepare(inputs(&[BUTTON, BUTTON], "x.rs", Layout::Modules)).unwrap_err();
+        std::assert_matches!(
+            problems.as_slice(),
+            [Error::FileForMany { count: 2, .. }, Error::LayoutForFile { .. }]
         );
     }
 
@@ -442,8 +445,10 @@ mod tests {
     #[test]
     fn a_manifest_stem_that_is_not_utf8_cannot_name_a_file_of_a_directory() {
         let manifest = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"ui-\xffkit.json"));
-        let each =
-            Inputs { manifests: vec![manifest.clone()], ..inputs(&[], "src/gen", Layout::File) };
+        let each = Inputs {
+            manifests: NonEmptyVec::from(manifest.clone()),
+            ..inputs(&[BUTTON], "src/gen", Layout::File)
+        };
         assert_eq!(prepare(each).err(), Some(vec![Error::NotUtf8Stem { manifest }]));
     }
 }

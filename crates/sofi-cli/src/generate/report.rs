@@ -8,11 +8,14 @@ pub(crate) fn render_errors(
     errors: impl IntoIterator<Item = impl miette::Diagnostic>,
     format: Format,
 ) -> Report {
-    Report {
-        stderr: errors.into_iter().flat_map(|error| render(&error, format)).collect(),
-        status: ExitStatus::Error,
-        ..Report::default()
-    }
+    Report { stderr: error_lines(errors, format), status: ExitStatus::Error, ..Report::default() }
+}
+
+pub(crate) fn error_lines(
+    errors: impl IntoIterator<Item = impl miette::Diagnostic>,
+    format: Format,
+) -> Vec<String> {
+    errors.into_iter().flat_map(|error| render(&error, format)).collect()
 }
 
 #[cfg(test)]

@@ -84,8 +84,8 @@ fn index_array<'a>(inner: &EvalType<'a>, idx: &EvalType<'a>) -> EvalType<'a> {
 }
 
 fn index_tuple<'a>(elems: &[EvalTupleElem<'a>], idx: &EvalType<'a>) -> EvalType<'a> {
-    if let EvalType::NumberLit { key: NumKey(bits), .. } = idx {
-        index_tuple_lit(elems, f64::from_bits(*bits))
+    if let EvalType::NumberLit { key, .. } = idx {
+        index_tuple_lit(elems, key.as_f64())
     } else if matches!(idx, EvalType::Number) {
         index_tuple_by_number(elems)
     } else if matches!(idx, EvalType::StringLit { value, .. } if value == "length") {
@@ -95,13 +95,29 @@ fn index_tuple<'a>(elems: &[EvalTupleElem<'a>], idx: &EvalType<'a>) -> EvalType<
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BroadIndexScope {
+    AllKeys,
+    NumericOnly,
+}
+
+const fn broad_index_scope(idx: &EvalType<'_>) -> Option<BroadIndexScope> {
+    if matches!(idx, EvalType::Number) {
+        Some(BroadIndexScope::NumericOnly)
+    } else if matches!(idx, EvalType::String) {
+        Some(BroadIndexScope::AllKeys)
+    } else {
+        None
+    }
+}
+
 fn index_object<'a>(
     obj: &EvalObject<'a>,
     idx: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    if matches!(idx, EvalType::String | EvalType::Number) {
-        return index_object_broad(obj, matches!(idx, EvalType::Number), state);
+    if let Some(scope) = broad_index_scope(idx) {
+        return index_object_broad(obj, scope, state);
     }
     PropKey::try_from(idx)
         .map(|prop| index_object_key(obj, &prop, state))
@@ -160,8 +176,11 @@ pub(in crate::model::eval) fn index_by_key<'a>(
     index_type(obj, &EvalType::from(key), state)
 }
 
-fn optionalize((val, opt): (EvalType<'_>, bool)) -> EvalType<'_> {
-    if opt { make_union([val, EvalType::Undefined]) } else { val }
+fn optionalize(found: object::FoundField<'_>) -> EvalType<'_> {
+    match found.presence {
+        Presence::Optional => make_union([found.value, EvalType::Undefined]),
+        Presence::Required => found.value,
+    }
 }
 
 fn index_object_key<'a>(
@@ -174,29 +193,29 @@ fn index_object_key<'a>(
 
 fn index_object_broad<'a>(
     obj: &EvalObject<'a>,
-    numeric_only: bool,
+    scope: BroadIndexScope,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     let values: Vec<_> = object::keys(obj)
         .into_iter()
-        .filter(|k| !numeric_only || k.is_numeric)
+        .filter(|k| scope == BroadIndexScope::AllKeys || matches!(k, PropKey::Number(_)))
         .filter_map(|k| object::lookup(obj, &k, state))
         .map(optionalize)
         .collect();
     let sig_values =
-        obj.layers.iter().filter_map(|layer| index_sig_broad_value(layer, numeric_only, state));
+        obj.layers.iter().filter_map(|layer| index_sig_broad_value(layer, scope, state));
     make_union(values.into_iter().chain(sig_values))
 }
 
 fn index_sig_broad_value<'a>(
     layer: &ObjectLayer<'a>,
-    numeric_only: bool,
+    scope: BroadIndexScope,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<EvalType<'a>> {
     let ObjectLayer::IndexSig { key, value } = layer else {
         return None;
     };
-    if !sig_key_matches_broad(key, numeric_only) {
+    if !sig_key_matches_broad(key, scope) {
         return None;
     }
     Some(value.eval(state))
@@ -204,7 +223,7 @@ fn index_sig_broad_value<'a>(
 
 pub(in crate::model::eval) enum IndexKey<'s, 'a> {
     String(Option<&'s str>),
-    Number(Option<&'s str>),
+    Number(Option<NumKey>),
     Pattern(&'s TemplatePattern),
     Union(&'s [EvalType<'a>]),
     Unsupported,
@@ -215,7 +234,7 @@ pub(in crate::model::eval) fn index_key<'s, 'a>(ty: &'s EvalType<'a>) -> IndexKe
         EvalType::String => IndexKey::String(None),
         EvalType::Number => IndexKey::Number(None),
         EvalType::StringLit { value, .. } => IndexKey::String(Some(value)),
-        EvalType::NumberLit { text, .. } => IndexKey::Number(Some(text)),
+        EvalType::NumberLit { key, .. } => IndexKey::Number(Some(*key)),
         EvalType::TemplatePattern(pattern) => IndexKey::Pattern(pattern),
         EvalType::Union(arms) => IndexKey::Union(&arms.items),
         EvalType::Never
@@ -238,12 +257,12 @@ pub(in crate::model::eval) fn index_key<'s, 'a>(ty: &'s EvalType<'a>) -> IndexKe
     }
 }
 
-fn sig_key_matches_broad(sig_key: &EvalType<'_>, numeric_only: bool) -> bool {
+fn sig_key_matches_broad(sig_key: &EvalType<'_>, scope: BroadIndexScope) -> bool {
     match index_key(sig_key) {
         IndexKey::String(None) => true,
-        IndexKey::Number(_) => numeric_only,
-        IndexKey::String(Some(_)) | IndexKey::Pattern(_) => !numeric_only,
-        IndexKey::Union(items) => items.iter().any(|arm| sig_key_matches_broad(arm, numeric_only)),
+        IndexKey::Number(_) => scope == BroadIndexScope::NumericOnly,
+        IndexKey::String(Some(_)) | IndexKey::Pattern(_) => scope == BroadIndexScope::AllKeys,
+        IndexKey::Union(items) => items.iter().any(|arm| sig_key_matches_broad(arm, scope)),
         IndexKey::Unsupported => false,
     }
 }
@@ -300,40 +319,46 @@ fn keyof_object<'a>(obj: &EvalObject<'a>) -> EvalType<'a> {
     {
         return (**key).clone();
     }
-    if has_index_sig(obj, false) {
+    if has_index_sig(obj, BroadIndexScope::AllKeys) {
         return make_union([EvalType::String, EvalType::Number]);
     }
     let keys = object::keys(obj);
-    if keys.is_empty() && has_index_sig(obj, true) {
+    if keys.is_empty() && has_index_sig(obj, BroadIndexScope::NumericOnly) {
         return EvalType::Number;
     }
     make_union(keys.iter().map(EvalType::from))
 }
 
-fn has_index_sig(obj: &EvalObject<'_>, numeric_only: bool) -> bool {
-    obj.layers.iter().any(|layer| layer_has_index_sig(layer, numeric_only))
+fn has_index_sig(obj: &EvalObject<'_>, scope: BroadIndexScope) -> bool {
+    obj.layers.iter().any(|layer| layer_has_index_sig(layer, scope))
 }
 
-fn layer_has_index_sig(layer: &ObjectLayer<'_>, numeric_only: bool) -> bool {
+fn layer_has_index_sig(layer: &ObjectLayer<'_>, scope: BroadIndexScope) -> bool {
     let ObjectLayer::IndexSig { key, .. } = layer else {
         return false;
     };
-    if numeric_only {
-        matches!(&**key, EvalType::Number)
-    } else {
-        !matches!(&**key, EvalType::Number)
+    match scope {
+        BroadIndexScope::NumericOnly => matches!(&**key, EvalType::Number),
+        BroadIndexScope::AllKeys => !matches!(&**key, EvalType::Number),
     }
 }
 
 fn keyof_union<'a>(arms: &[EvalType<'a>], state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
     let Some((head, tail)) = arms.split_first() else { return EvalType::Never };
     let first = keyof_type(head, state);
-    let sets: Vec<BTreeSet<String>> = tail
+    let sets: Option<Vec<BTreeSet<String>>> = tail
         .iter()
         .map(|arm| union_items(keyof_type(arm, state)).map(|key| eval_key(&key)).collect())
         .collect();
-    make_union(union_items(first).filter(|key| {
-        let key = eval_key(key);
-        sets.iter().all(|set| set.contains(&key))
-    }))
+    let Some(sets) = sets else { return record_cutoff(state) };
+    make_union(union_items(first).map(|key| common_key(key, &sets, state)))
+}
+
+fn common_key<'a>(
+    key: EvalType<'a>,
+    sets: &[BTreeSet<String>],
+    state: &mut EvalState<'_, 'a>,
+) -> EvalType<'a> {
+    let Some(id) = eval_key(&key) else { return record_cutoff(state) };
+    if sets.iter().all(|set| set.contains(&id)) { key } else { EvalType::Never }
 }

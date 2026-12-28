@@ -1,0 +1,5 @@
+{"modules": [{"path": "widget.js", "declarations": [
+  {"name": "UiSized", "customElement": true, "tagName": "ui-sized",
+   "cssProperties": [{"name": "--default"}],
+   "attributes": [{"name": "status", "type": {"text": "Visitor"}}]}
+]}]}

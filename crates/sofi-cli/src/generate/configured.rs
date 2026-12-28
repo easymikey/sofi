@@ -1,16 +1,17 @@
 //! Plans Rust modules and custom data for the libraries in the config file.
 
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use sofi::{Cache, PackageName, used::UsedMentions};
+use sofi::{Cache, used::UsedMentions};
 use sofi_core::{
     codegen::Diagnostic,
-    config::{AssetPath, ConfigEntries, Source},
-    exchange::{CodegenRequest, CodegenResponse, GenerationJob},
-    package_name::PackageId,
+    config::AssetPath,
+    exchange::{AssetSource, CodegenRequest, CodegenResponse, GenerationJob, Stylesheets},
+    file::{Cause, Error as FileError},
     validated::{self, NonEmptyVec},
 };
 
@@ -21,7 +22,7 @@ use crate::{
         job::{self, Job},
         output_path_errors, read_module_name, report,
     },
-    shell::filesystem,
+    shell::{filesystem, listing},
     vendor_exec,
 };
 
@@ -31,24 +32,20 @@ pub(crate) fn plan(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<CodegenResponse, Vec<String>> {
-    let format = request.format;
-    let error_lines = |problems: Vec<Error>| report::render_errors(problems, format).stderr;
+    let error_lines = |problems: Vec<Error>| report::error_lines(problems, request.format);
     let mentions = scan_request_mentions(request);
-    let diagnostics = unused_data_diagnostics(request, mentions.as_deref());
-    match jobs_with_mentions(request, cache, mentions.as_ref()) {
-        Err(problems) => Err(error_lines(problems)),
-        Ok(named_jobs) => match output_path_errors(&request.config, &named_jobs) {
-            path_errors if path_errors.is_empty() => {
-                let editor_paths = check_editor_paths(
-                    named_jobs.iter().map(|(name, job)| (name.as_str(), job)),
-                    &request.custom_data,
-                )
-                .map_err(|problems| error_lines(problems.into_vec()))?;
-                Ok(CodegenResponse { diagnostics, ..plan_outputs(&named_jobs, editor_paths) })
-            }
-            path_errors => Err(error_lines(path_errors)),
-        },
+    let named_jobs = jobs_with_mentions(request, cache, mentions.as_ref()).map_err(error_lines)?;
+    let path_errors = output_path_errors(&request.config, &named_jobs);
+    if !path_errors.is_empty() {
+        return Err(error_lines(path_errors));
     }
+    let editor_paths = check_editor_paths(
+        named_jobs.iter().map(|(name, job)| (name.as_str(), job)),
+        &request.custom_data,
+    )
+    .map_err(|problems| error_lines(problems.into_vec()))?;
+    let diagnostics = unused_data_diagnostics(request, mentions.as_deref());
+    Ok(CodegenResponse { diagnostics, ..plan_outputs(&named_jobs, editor_paths) })
 }
 
 /// Plans custom data files once all Rust outputs have been planned.
@@ -97,19 +94,17 @@ fn unused_data_diagnostics(
     request: &CodegenRequest,
     mentions: Option<&UsedMentions>,
 ) -> Vec<(PathBuf, Diagnostic)> {
-    if request.scan.is_empty() {
-        return Vec::new();
+    if !request.scan.is_empty()
+        && let Some(mentions) = mentions
+        && let Some(names) = request.data_attributes.as_ref()
+    {
+        sofi::used::unused_data_attributes(names, mentions)
+            .into_iter()
+            .map(|diagnostic| (request.config.clone(), diagnostic))
+            .collect()
+    } else {
+        Vec::new()
     }
-    let Some(mentions) = mentions else {
-        return Vec::new();
-    };
-    request
-        .data_attributes
-        .as_ref()
-        .into_iter()
-        .flat_map(|names| sofi::used::unused_data_attributes(names, mentions))
-        .map(|diagnostic| (request.config.clone(), diagnostic))
-        .collect()
 }
 
 /// Builds one job per configured library and collects dependency errors.
@@ -128,10 +123,8 @@ fn jobs_with_mentions(
     cache: Option<&Cache>,
     mentions: Option<&Arc<UsedMentions>>,
 ) -> Result<Vec<(String, Job)>, Vec<Error>> {
-    let stylesheet_urls = match &request.stylesheet_urls {
-        Some(urls) => urls.clone(),
-        None => resolve_config_stylesheet_urls(&request.config, cache),
-    };
+    let stylesheet_urls = resolve_stylesheets(&request.stylesheets, cache)
+        .map_err(|error| vec![Error::from(error)])?;
     validated::collect(
         request
             .jobs
@@ -141,93 +134,55 @@ fn jobs_with_mentions(
     .map_err(NonEmptyVec::into_vec)
 }
 
-fn resolve_config_stylesheet_urls(config_path: &Path, cache: Option<&Cache>) -> Vec<String> {
-    filesystem::read_text(config_path)
-        .ok()
-        .and_then(|text| sofi_core::config::read_file(config_path, &text).ok())
-        .map(|(config_dir, config)| collect_stylesheet_urls(&config_dir, &config, cache))
-        .unwrap_or_default()
+fn resolve_stylesheets<'a>(
+    stylesheets: &'a Stylesheets,
+    cache: Option<&Cache>,
+) -> Result<Cow<'a, [String]>, FileError> {
+    let (url_prefix, packages) = match stylesheets {
+        Stylesheets::Resolved(urls) => return Ok(Cow::Borrowed(urls)),
+        Stylesheets::Configured { url_prefix, packages } => (url_prefix, packages),
+    };
+    let batches = packages
+        .iter()
+        .filter(|(_, paths)| !paths.is_empty())
+        .map(|(source, paths)| package_stylesheet_urls(source, cache, url_prefix, paths))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Cow::Owned(vendor_exec::unique_in_order(batches.into_iter().flatten(), String::clone)))
 }
 
-fn collect_stylesheet_urls(
-    config_dir: &Path,
-    config: &ConfigEntries,
+fn package_stylesheet_urls(
+    source: &AssetSource,
     cache: Option<&Cache>,
-) -> Vec<String> {
-    let url_prefix = config
-        .vendor
-        .as_ref()
-        .and_then(|vendor| vendor.url_prefix.as_ref())
-        .map(sofi::ImportBase::as_str)
-        .unwrap_or("/vendor")
-        .trim_end_matches('/');
-    let urls = config.ordered_assets().flat_map(|(name, assets)| {
-        package_stylesheet_urls(config_dir, config, cache, (url_prefix, name, assets))
-    });
-    vendor_exec::unique_in_order(urls, String::clone)
-}
-
-fn resolve_package_location(
-    config_dir: &Path,
-    config: &ConfigEntries,
-    cache: Option<&Cache>,
-    name: &PackageName,
-) -> Option<(Option<PathBuf>, PathBuf)> {
-    let dep = config.dependencies.get(name)?;
-    match dep.clone().into_source() {
-        Source::Path(rel) => {
-            let target = vendor_exec::library_target(&config_dir.join(rel)).ok().flatten()?;
-            Some((Some(target.root), target.dest_subdir))
+    url_prefix: &str,
+    assets: &[AssetPath],
+) -> Result<Vec<String>, FileError> {
+    match source {
+        AssetSource::Directory(dir) => {
+            let dest = vendor_exec::stylesheet_destination(dir)?;
+            vendor_exec::package_css_urls(Some(dir), &dest, url_prefix, assets)
         }
-        Source::Registry(_) => {
-            let pin = config.pins.get(name)?;
-            let id = PackageId::from((name, pin));
-            let root = cache.map(|store| store.package(&pin.integrity).path().to_path_buf());
-            Some((root, PathBuf::from(id.to_string())))
+        AssetSource::Registry(id, integrity) => {
+            let package = cache.map(|store| store.package(integrity));
+            let root = package.as_ref().map(sofi::PackageDir::path);
+            let available = root.map(cached_root).transpose()?.flatten();
+            vendor_exec::package_css_urls(available, Path::new(&id.to_string()), url_prefix, assets)
         }
     }
 }
 
-fn package_stylesheet_urls(
-    config_dir: &Path,
-    config: &ConfigEntries,
-    cache: Option<&Cache>,
-    (url_prefix, name, assets): (&str, &PackageName, &[AssetPath]),
-) -> Vec<String> {
-    resolve_package_location(config_dir, config, cache, name)
-        .map(|(root, dest_subdir)| {
-            resolve_urls_for_location(root.as_deref(), &dest_subdir, url_prefix, assets)
-        })
-        .unwrap_or_default()
-}
-
-fn resolve_urls_for_location(
-    root: Option<&Path>,
-    dest_subdir: &Path,
-    url_prefix: &str,
-    assets: &[AssetPath],
-) -> Vec<String> {
-    root.and_then(|dir| vendor_exec::package_css_urls(dir, dest_subdir, url_prefix, assets))
-        .unwrap_or_else(|| fallback_css_urls(url_prefix, dest_subdir, assets))
-}
-
-fn fallback_css_urls(url_prefix: &str, dest_subdir: &Path, assets: &[AssetPath]) -> Vec<String> {
-    vendor_exec::url_path(dest_subdir)
-        .map(|subdir| fallback_css_urls_for_subdir(url_prefix, &subdir, assets))
-        .unwrap_or_default()
-}
-
-fn fallback_css_urls_for_subdir(
-    url_prefix: &str,
-    subdir: &str,
-    assets: &[AssetPath],
-) -> Vec<String> {
-    assets
-        .iter()
-        .filter(|asset| vendor_exec::is_css_file(asset.as_path()))
-        .filter_map(|asset| vendor_exec::url_path(asset.as_path()))
-        .map(|path| format!("{url_prefix}/{subdir}/{path}"))
-        .collect()
+// Only a cold cache permits deriving explicit stylesheet URLs without a listing.
+fn cached_root(root: &Path) -> Result<Option<&Path>, FileError> {
+    let algorithm = root.parent().ok_or_else(|| FileError::Read {
+        path: root.to_owned(),
+        cause: Cause::from(std::io::ErrorKind::InvalidInput),
+    })?;
+    if listing::real_directory(algorithm)? == listing::DirPresence::Missing
+        || listing::real_directory(root)? == listing::DirPresence::Missing
+    {
+        return Ok(None);
+    }
+    filesystem::regular_metadata(&root.join("package.json"))?;
+    Ok(Some(root))
 }
 
 fn configure_job(
@@ -250,23 +205,18 @@ fn manifest_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<Error>> {
     let manifest = entry
         .custom_elements
         .parse::<sofi::PackagePath>()
-        .ok()
         .map(|target| target.join_under(&entry.dir))
-        .ok_or_else(|| {
+        .map_err(|_| {
             NonEmptyVec::from(Error::NoCustomElements { path: entry.dir.join("package.json") })
         })?;
     Job::prepare(
         job::Inputs {
-            manifests: vec![manifest],
+            manifests: NonEmptyVec::from(manifest),
             settings: entry.settings.clone(),
             pins: Some(entry.pins.clone()),
         },
         read_module_name,
     )
-    .map_err(|problems| {
-        NonEmptyVec::try_from_iter(problems)
-            .unwrap_or_else(|| NonEmptyVec::from(Error::MissingOutput))
-    })
 }
 
 /// Attach the config path and dependency name to each project diagnostic.
@@ -333,8 +283,65 @@ mod tests {
             scan: Vec::new(),
             data_attributes: None,
             bundle_url: None,
-            stylesheet_urls: None,
+            stylesheets: sofi_core::exchange::Stylesheets::Resolved(Vec::new()),
         }
+    }
+
+    #[rstest::rstest]
+    #[case::cargo("Cargo.toml", "package.metadata.sofi.", false)]
+    #[case::edited("sofi.toml", "", true)]
+    #[case::standalone("sofi.toml", "", false)]
+    fn configured_css_uses_the_planned_config(
+        #[case] filename: &str,
+        #[case] prefix: &str,
+        #[case] edit: bool,
+    ) {
+        use crate::shell::filesystem::read_file;
+        use sofi_core::{Responses, Round, cli::Generate, event::Verbosity, execute};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let kit = root.join("kit");
+        let fixture = std::path::Path::new("../../tests/fixtures/sync-kit");
+        std::fs::create_dir_all(kit.join("dist")).unwrap();
+        for file in ["package.json", "dist/custom-elements.json", "dist/theme.css"] {
+            std::fs::copy(fixture.join(file), kit.join(file)).unwrap();
+        }
+        let selected = root.join(filename);
+        let text = format!(
+            "[{prefix}vendor]\n\
+             dir='public'\n\
+             url-prefix='/styles/'\n\
+             [{prefix}dependencies]\n\
+             tokens={{version='^1', assets=['tokens.css']}}\n\
+             '@acme/kit'={{path='kit', output='ui.rs', assets=['dist']}}\n\
+             [{prefix}pins]\n\
+             tokens={{version='1.0.0', integrity='sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='}}\n"
+        );
+        std::fs::write(&selected, text).unwrap();
+        let args = Generate { config: root.join("sofi.toml"), ..Generate::default() };
+        let responses = Responses {
+            read: [args.config.clone(), root.join("Cargo.toml"), kit.join("package.json")]
+                .into_iter()
+                .map(|path| {
+                    let file = read_file(&path);
+                    (path, file)
+                })
+                .collect(),
+            ..Responses::default()
+        };
+        let round = execute(args, &responses, Verbosity::Normal);
+        let Round::Requests { requests, .. } = round else { panic!("{round:?}") };
+        let request = crate::sole_codegen_request(&requests).expect("generate request");
+        if edit {
+            std::fs::write(&selected, "[dependencies]\n").unwrap();
+        }
+        let response = plan(request, None).unwrap();
+        let (_, code) = response.jobs[0].as_ref().unwrap().write.values().next().unwrap();
+        let tokens = code.find("/styles/tokens@1.0.0/tokens.css").expect("pinned stylesheet");
+        let theme = code.find("/styles/@acme/kit@1.0.0/dist/theme.css").expect("local stylesheet");
+        assert!(tokens < theme, "stylesheets must follow dependency declaration order");
+        assert_eq!(request.config, selected);
     }
 
     #[rstest::rstest]
@@ -352,7 +359,12 @@ mod tests {
         let mut request = request(vec![job]);
         request.custom_data.html = Some("editor.json".into());
         let response = plan(&request, None).unwrap();
-        assert!(response.jobs[0].is_ok(), "{:?}", response.jobs);
+        let changes = response.jobs[0].as_ref().unwrap();
+        assert!(
+            changes.write.values().any(|(_, code)| code.contains("app-button")),
+            "{:?}",
+            changes.write.keys().collect::<Vec<_>>()
+        );
         let files = response.custom_data_files.unwrap();
         let data: serde_json::Value = serde_json::from_str(&files[0].1).unwrap();
         assert_eq!(

@@ -1,0 +1,5 @@
+[build]
+backend = "maud"
+
+[dependencies]
+starter-kit = { path = "../../../crates/sofi-cli/starter/kit", assets = ["htmx.min.js"] }

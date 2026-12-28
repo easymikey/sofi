@@ -1,0 +1,17 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: text
+---
+SOFI0001: Invalid command arguments
+
+Sofi could not parse the command line, so the command did not run. Check for a missing argument, a misspelled flag or a value outside the listed choices. For example, pins accepts text or json for --format. To get one JSON object per line, use json rather than jsonl.
+
+Help: Check the usage line and run the subcommand with --help to see accepted values.
+
+Incorrect:
+sofi pins --format jsonl
+
+Correct:
+sofi pins --format json
+
+Related: SOFI0003

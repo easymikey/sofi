@@ -89,14 +89,9 @@ impl Property {
     /// # Examples
     ///
     /// ```
-    /// use sofi_codegen::ir::{
-    ///     Access, AttributeReflection, JsPropertyType, Nullish, Property, ValueKind, ValueType,
-    /// };
-    /// let meta = (AttributeReflection::PropertyOnly, Access::ReadWrite);
+    /// # use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Nullish, Property, ValueKind, ValueType};
     /// let ty = ValueType { kind: ValueKind::Number, nullish: Nullish::Null };
-    /// let field = Property::new(
-    ///     "value".into(), "number | null".into(), meta, JsPropertyType::Modelled(ty),
-    /// );
+    /// let field = Property::new("value".into(), "number | null".into(), (AttributeReflection::PropertyOnly, Access::ReadWrite), JsPropertyType::Modelled(ty));
     /// assert!(field.is_optional());
     /// ```
     #[must_use]
@@ -131,15 +126,13 @@ impl Property {
         }
     }
 
-    /// Returns write access through the generated property interface.
-    /// Reflected fields use their attribute setters instead.
+    /// Returns write access through the generated property interface (`ReadOnly` for reflected attributes).
     ///
     /// # Examples
     ///
     /// ```
-    /// use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Property};
-    /// let meta = (AttributeReflection::ReflectedAttribute, Access::ReadWrite);
-    /// let field = Property::new("value".into(), String::new(), meta, JsPropertyType::Untyped);
+    /// # use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Property};
+    /// let field = Property::new("value".into(), String::new(), (AttributeReflection::ReflectedAttribute, Access::ReadWrite), JsPropertyType::Untyped);
     /// assert_eq!(field.effective_access(), Access::ReadOnly);
     /// ```
     #[must_use]

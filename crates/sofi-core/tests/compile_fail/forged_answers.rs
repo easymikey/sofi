@@ -1,5 +1,5 @@
 use sofi_core::{
-    npmrc::Registries,
+    registries::Registries,
     plan::answer::{
         Audited, Cached, ComparedManifests, Fetched, Generated, Linted, Listed, Read, Resolved,
     },

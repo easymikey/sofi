@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 use sofi_types::codegen::Diagnostic;
 
 use crate::{
-    backend::{Children, ElementCode, Erased, FieldCode, Interop, Setters, WriterHelper},
+    backend::{AnyBackend, Children, ElementCode, FieldCode, Interop, Setters, WriterHelper},
     engine::{
         content::{ElementContent, SlotTypes},
         css, docs, from_event,
@@ -194,10 +194,10 @@ pub(in crate::engine) struct NamedElement<'a> {
 
 pub(in crate::engine) fn emit<'a>(
     input: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     match backend.setters() {
         Setters::Included => ssr(input, backend, content, emitter),
         Setters::Omitted => client(input, backend, content, emitter),
@@ -216,10 +216,10 @@ fn ssr<'a>(
         opt_num,
         event_enum,
     }: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     let children = children(element);
     let event_reserved: &[&str] =
         if element.events.is_empty() { &[] } else { &["hx_trigger", "hx_trigger_with"] };
@@ -269,14 +269,14 @@ fn ssr<'a>(
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let buf_ty = buf.cloned().unwrap_or_else(|| format_ident!("ElementBuf"));
     let item = quote! {
-        #(#enum_items)* #doc #deprecated
+        #doc #deprecated
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
         #[must_use]
         pub struct #name(#buf_ty);
         impl #name {
             /// An element with no attribute set; equals `Default`.
             pub fn new() -> Self { Self::default() }
-            fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+            fn write_html<W: core::fmt::Write + ?core::marker::Sized>(&self, f: &mut W) -> core::fmt::Result {
                 #record_tag
                 self.0.write_to(f, #open, #close)
             }
@@ -293,15 +293,15 @@ fn ssr<'a>(
             }
         }
     };
-    (item, view)
+    (enum_items, item, view)
 }
 
 fn client<'a>(
     input: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     let NamedElement { element, name, attribute_enums, slotted, tag, .. } = input;
     let setters_mode = backend.setters();
     let vis = setters_mode.field_visibility();
@@ -377,7 +377,7 @@ fn client<'a>(
         (docs::element(element), docs::deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let item = quote! {
-        #(#enum_items)* #doc #deprecated
+        #doc #deprecated
         #[derive(Debug, Clone, Default #partial_eq)]
         #must_use
         pub struct #name #body
@@ -391,14 +391,10 @@ fn client<'a>(
             }
         }
     };
-    (item, view)
+    (enum_items, item, view)
 }
 
-fn client_names(
-    element: &Element,
-    children: Children,
-    backend: &dyn Erased,
-) -> (Names, Vec<Ident>) {
+fn client_names(element: &Element, children: Children, backend: AnyBackend) -> (Names, Vec<Ident>) {
     Names::from_bases(
         (children == Children::Default)
             .then_some("children")
@@ -994,7 +990,7 @@ fn render_attribute(
 /// next to the component).
 pub(in crate::engine) fn struct_names(
     elements: &[Element],
-    backend: &dyn Erased,
+    backend: AnyBackend,
     taken: &mut TypeNames,
     prefix: Option<&str>,
 ) -> (Vec<Ident>, Vec<Diagnostic>) {
@@ -1044,7 +1040,7 @@ pub(in crate::engine) fn struct_names(
 struct PrefixNames<'a> {
     counts: BTreeMap<String, usize>,
     taken: &'a mut TypeNames,
-    backend: &'a dyn Erased,
+    backend: AnyBackend,
 }
 
 fn allocate(
@@ -1082,7 +1078,7 @@ fn short_name(suffix: &str) -> String {
     }
 }
 
-fn reserved_short(name: &str, backend: &dyn Erased) -> bool {
+fn reserved_short(name: &str, backend: AnyBackend) -> bool {
     matches!(name, "" | "Self" | "From" | "Into" | "FromIterator" | "IntoIterator" | "ToString")
         || backend.reserved_prelude_types().contains(&name)
 }

@@ -1,5 +1,4 @@
-//! Script registration for server pages: per element the module that defines
-//! its tag, and free functions that list the modules a page needs.
+//! Emits server-page import maps, stylesheet links, and per-tag script registration helpers.
 
 use core::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -97,43 +96,45 @@ pub struct Script<'a> {
     pub preload: Option<&'a str>,
 }
 
-/// Generates a tag enum, per-builder constants and page script helpers.
+#[derive(Clone, Copy)]
+pub(crate) enum StylesheetHead {
+    Absent,
+    #[cfg(any(feature = "engine", test))]
+    Included,
+}
+
+/// Generates a tag enum, per-builder `MODULE`/`DEPENDENCIES` constants, and page head helpers.
 ///
-/// Supply one row per distinct variant, including dependency-only entries.
-/// Dependencies refer to the first row with a matching tag; unknown tags
-/// are omitted. The generated module uses `IMPORT_MAP_TAG` from [`import_map`]
-/// and, for nonempty input, the writer from [`crate::escaping`] for preload URLs.
+/// Requires `IMPORT_MAP_TAG` from [`import_map`] and, for nonempty `rows`, [`crate::escaping`].
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::element::InvalidTagName;
-/// # fn main() -> Result<(), InvalidTagName> {
-/// use quote::format_ident;
-/// use sofi_codegen::{Script, registration};
-///
+/// # use quote::format_ident;
+/// # use sofi_codegen::{Script, registration};
+/// # fn main() -> Result<(), sofi_types::element::InvalidTagName> {
+/// # let tag = "x-panel".parse()?;
+/// # let variant = format_ident!("XPanel");
 /// let panel = Script {
-///     tag: &"x-panel".parse()?, variant: &format_ident!("XPanel"),
-///     builder: Some(&format_ident!("Panel")), module: "kit/panel.js",
-///     dependencies: &[], preload: Some("/kit/panel.js"),
+///     tag: &tag, variant: &variant, builder: None,
+///     module: "kit/panel.js", dependencies: &[], preload: Some("/kit/panel.js"),
 /// };
-/// let items = registration(&format_ident!("Tag"), &[panel]);
-/// assert!(!items.is_empty());
+/// assert!(!registration(&format_ident!("Tag"), &[panel]).is_empty());
 /// # Ok(())
 /// # }
 /// ```
 #[must_use]
 pub fn registration(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
-    registration_with_stylesheets(tag, rows, false)
+    registration_with_stylesheets(tag, rows, StylesheetHead::Absent)
 }
 
 pub(crate) fn registration_with_stylesheets(
     tag: &Ident,
     rows: &[Script<'_>],
-    has_stylesheets: bool,
+    stylesheets: StylesheetHead,
 ) -> TokenStream {
     if rows.is_empty() {
-        return empty_registration(tag, has_stylesheets);
+        return empty_registration(tag, stylesheets);
     }
     let consts = rows.iter().filter_map(|row| {
         let name = row.builder?;
@@ -151,7 +152,7 @@ pub(crate) fn registration_with_stylesheets(
     });
     let tags = tag_enum(tag, rows);
     let scripts = script_helpers(tag);
-    let page = page_helpers(tag, has_stylesheets);
+    let page = page_helpers(tag, stylesheets);
     quote! {
         #(#consts)*
         #tags
@@ -171,17 +172,17 @@ fn distinct_indices<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usi
     (indices, ids.len())
 }
 
-fn empty_registration(tag: &Ident, has_stylesheets: bool) -> TokenStream {
-    let (head_body, head_doc) = if has_stylesheets {
-        (
+fn empty_registration(tag: &Ident, stylesheets: StylesheetHead) -> TokenStream {
+    let (head_body, head_doc) = match stylesheets {
+        #[cfg(any(feature = "engine", test))]
+        StylesheetHead::Included => (
             quote! { format!("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}") },
             " [`IMPORT_MAP_TAG`], [`STYLESHEET_TAGS`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
-        )
-    } else {
-        (
+        ),
+        StylesheetHead::Absent => (
             quote! { IMPORT_MAP_TAG.to_owned() },
             " [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
-        )
+        ),
     };
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
@@ -492,9 +493,10 @@ fn script_helpers(tag: &Ident) -> TokenStream {
     }
 }
 
-fn page_helpers(tag: &Ident, has_stylesheets: bool) -> TokenStream {
-    let (head_body, head_doc) = if has_stylesheets {
-        (
+fn page_helpers(tag: &Ident, stylesheets: StylesheetHead) -> TokenStream {
+    let (head_body, head_doc) = match stylesheets {
+        #[cfg(any(feature = "engine", test))]
+        StylesheetHead::Included => (
             quote! {
                 if css.is_empty() {
                     format!("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}{preloads}{scripts}")
@@ -503,9 +505,8 @@ fn page_helpers(tag: &Ident, has_stylesheets: bool) -> TokenStream {
                 }
             },
             " [`IMPORT_MAP_TAG`], [`STYLESHEET_TAGS`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
-        )
-    } else {
-        (
+        ),
+        StylesheetHead::Absent => (
             quote! {
                 if css.is_empty() {
                     format!("{IMPORT_MAP_TAG}{preloads}{scripts}")
@@ -514,7 +515,7 @@ fn page_helpers(tag: &Ident, has_stylesheets: bool) -> TokenStream {
                 }
             },
             " [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
-        )
+        ),
     };
     quote! {
         /// FOUC-prevention CSS rules for `tags`, deduplicated in first-use order;
@@ -605,42 +606,32 @@ fn dependencies(rows: &[Script<'_>]) -> Vec<TokenStream> {
 mod tests {
     use quote::format_ident;
 
-    use crate::scripts::{Script, registration_with_stylesheets, stylesheets};
+    use crate::scripts::{Script, StylesheetHead, registration_with_stylesheets, stylesheets};
 
     #[test]
     fn stylesheets_escapes_urls_and_preserves_declaration_order() {
         let code = stylesheets(&["/vendor/z@1.0.0/z.css", "/vendor/a@2.0.0/a\"&b.css"]).to_string();
-        assert!(code.contains(
-            r#"pub const STYLESHEET_URLS : & [& str] = & ["/vendor/z@1.0.0/z.css" , "/vendor/a@2.0.0/a\"&b.css"] ;"#
-        ));
-        assert!(code.contains(
-            r#"<link rel=\"stylesheet\" href=\"/vendor/z@1.0.0/z.css\"><link rel=\"stylesheet\" href=\"/vendor/a@2.0.0/a&quot;&amp;b.css\">"#
-        ));
+        insta::assert_snapshot!("stylesheets_escapes_urls_and_preserves_declaration_order", code);
     }
 
-    #[test]
-    fn registration_leaves_head_helpers_unchanged_without_stylesheets_and_includes_them_when_set() {
+    #[rstest::rstest]
+    fn registration_stylesheet_head(
+        #[values(false, true)] has_rows: bool,
+        #[values(StylesheetHead::Absent, StylesheetHead::Included)] head: StylesheetHead,
+    ) {
+        let tag = "x-panel".parse().unwrap();
+        let variant = format_ident!("XPanel");
         let panel = Script {
-            tag: &"x-panel".parse().unwrap(),
-            variant: &format_ident!("XPanel"),
+            tag: &tag,
+            variant: &variant,
             builder: None,
             module: "kit/panel.js",
             dependencies: &[],
             preload: Some("/kit/panel.js"),
         };
-        let without =
-            registration_with_stylesheets(&format_ident!("Tag"), &[panel], false).to_string();
-        assert!(!without.contains("STYLESHEET_TAGS"));
-
-        let with = registration_with_stylesheets(&format_ident!("Tag"), &[panel], true).to_string();
-        assert!(with.contains("STYLESHEET_TAGS"));
-
-        let empty_without =
-            registration_with_stylesheets(&format_ident!("Tag"), &[], false).to_string();
-        assert!(!empty_without.contains("STYLESHEET_TAGS"));
-
-        let empty_with =
-            registration_with_stylesheets(&format_ident!("Tag"), &[], true).to_string();
-        assert!(empty_with.contains("STYLESHEET_TAGS"));
+        let row = has_rows.then_some(panel);
+        let code =
+            registration_with_stylesheets(&format_ident!("Tag"), row.as_slice(), head).to_string();
+        assert_eq!(code.contains("STYLESHEET_TAGS"), matches!(head, StylesheetHead::Included));
     }
 }

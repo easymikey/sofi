@@ -7,8 +7,6 @@ use std::path::PathBuf;
 
 use sofi_types::package_name::PackageId;
 
-use crate::diagnostics;
-
 /// An IO failure as a value that can be compared: its kind, and the code of
 /// the operating system when it gave one. It prints as `std::io::Error` does,
 /// the system's text with `(os error N)` where there is a code.
@@ -45,11 +43,10 @@ impl From<std::io::ErrorKind> for Cause {
 }
 
 /// Why a file or a directory could not be used.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The world could not read the file.
     #[error("cannot read {}", path.display())]
-    #[diagnostic(code(SOFI0100))]
     Read {
         /// The file.
         path: PathBuf,
@@ -59,7 +56,6 @@ pub enum Error {
     },
     /// The world could not write the file.
     #[error("cannot write {}", path.display())]
-    #[diagnostic(code(SOFI0101))]
     Write {
         /// The file.
         path: PathBuf,
@@ -69,35 +65,30 @@ pub enum Error {
     },
     /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
-    #[diagnostic(code(SOFI0102), help("{}", diagnostics::native_help(self)))]
     ConfigChanged {
         /// The project file that was going to be edited.
         path: PathBuf,
     },
     /// Another project edit owns the staging file beside the target.
     #[error("cannot edit the file while {} exists", lock.display())]
-    #[diagnostic(code(SOFI0103), help("{}", diagnostics::native_help(self)))]
     ConfigLocked {
         /// The staging file.
         lock: PathBuf,
     },
     /// A generated file is, or sits under, a symbolic link.
     #[error("{} is a symbolic link; sofi does not write through it", link.display())]
-    #[diagnostic(code(SOFI0104))]
     Symlink {
         /// The link.
         link: PathBuf,
     },
     /// A file that has to be there is not.
     #[error("{} does not exist", path.display())]
-    #[diagnostic(code(SOFI0105))]
     Missing {
         /// The file.
         path: PathBuf,
     },
     /// A file that has to be text is not UTF-8.
     #[error("{} is not UTF-8 text", path.display())]
-    #[diagnostic(code(SOFI0106))]
     NotText {
         /// The file.
         path: PathBuf,
@@ -105,7 +96,6 @@ pub enum Error {
     /// The `Cargo.toml` beside the config file is not TOML, so it cannot be
     /// told whether the config is in it.
     #[error("{} is not valid TOML", path.display())]
-    #[diagnostic(code(SOFI0107))]
     NotToml {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -115,7 +105,6 @@ pub enum Error {
     },
     /// The config is in a `sofi.toml` and in a `Cargo.toml`.
     #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
-    #[diagnostic(code(SOFI0108), help("{}", diagnostics::native_help(self)))]
     BothConfigs {
         /// The `sofi.toml`.
         sofi_toml: PathBuf,
@@ -124,8 +113,25 @@ pub enum Error {
     },
     /// A package is not unpacked in the cache.
     #[error("{0} is not in the cache")]
-    #[diagnostic(code(SOFI0109), help("run sofi fetch"))]
     Uncached(PackageId),
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Read { .. } => Details::coded("SOFI0100"),
+            Self::Write { .. } => Details::coded("SOFI0101"),
+            Self::ConfigChanged { .. } => Details::registered("SOFI0102"),
+            Self::ConfigLocked { .. } => Details::registered("SOFI0103"),
+            Self::Symlink { .. } => Details::coded("SOFI0104"),
+            Self::Missing { .. } => Details::coded("SOFI0105"),
+            Self::NotText { .. } => Details::coded("SOFI0106"),
+            Self::NotToml { .. } => Details::coded("SOFI0107"),
+            Self::BothConfigs { .. } => Details::registered("SOFI0108"),
+            Self::Uncached(_) => Details::coded("SOFI0109").with_help("run sofi fetch"),
+        }
+    }
 }
 
 /// A file as the world read it.
@@ -258,14 +264,6 @@ pub trait Paths {
         Vec::new()
     }
 
-    /// The directory whose `.npmrc` is read with the files, as the config
-    /// file it sits beside is: its registries come with the answer
-    /// ([`Read::into_parts_with_registries`](crate::plan::answer::Read::into_parts_with_registries)).
-    /// None for a read that wants no registries.
-    fn npmrc(&self) -> Option<PathBuf> {
-        None
-    }
-
     /// The config file, disjoint from [`Paths::paths`]: the read also asks for
     /// any `Cargo.toml` beside it, and answers with the selected file
     /// ([`config::select_config_file`](crate::config::select_config_file)) in
@@ -352,7 +350,7 @@ mod tests {
     fn read_error_preserves_the_typed_cause_and_its_message(#[case] io: io::Error) {
         let cause = Cause::from(&io);
         let error = Error::Read { path: "input".into(), cause };
-        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0100");
+        assert_eq!(crate::diagnostics::Diagnostic::code(&error).unwrap(), "SOFI0100");
         let source = error.source().unwrap();
         assert_eq!(source.downcast_ref::<Cause>(), Some(&cause));
         assert_eq!(source.to_string(), io.to_string());

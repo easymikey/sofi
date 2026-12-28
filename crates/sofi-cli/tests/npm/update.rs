@@ -18,13 +18,6 @@ fn update(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-/// The string at the JSON `pointer` into `sofi.toml` of `dir`.
-fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
-    let table: serde_json::Value =
-        toml_edit::de::from_str(&std::fs::read_to_string(dir.join("sofi.toml"))?)?;
-    Ok(table.pointer(pointer).and_then(serde_json::Value::as_str).map(str::to_owned))
-}
-
 /// `sofi.toml` of `dir` with every `~1.0.0` range written as `^1.0.0`: the
 /// pins stay at 1.0.0 while a newer version fits.
 fn loosen_ranges(dir: &Path) -> TestResult {
@@ -39,7 +32,10 @@ mod tests {
     use rstest::rstest;
 
     use crate::{
-        npm::update::{loosen_ranges, update, value},
+        npm::{
+            update::{loosen_ranges, update},
+            value,
+        },
         support::{AddRun, KIT, MiniRegistry, cached_dir, stderr, stdout},
     };
 
@@ -230,16 +226,13 @@ mod tests {
 
     #[test]
     fn updating_within_a_range_that_excludes_the_newer_version_changes_nothing() {
-        // given the kit pinned at 1.0.0 under ~1.0.0
         let registry = MiniRegistry::start(None).unwrap();
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
 
-        // when everything is updated
         let updated = update(dir, &[]).unwrap();
 
-        // then the file is as it was and the output says everything is current
         assert!(updated.status.success(), "{}", stderr(&updated));
         assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
         let stdout = stdout(&updated);
@@ -299,16 +292,13 @@ mod tests {
 
     #[test]
     fn updating_an_unknown_name_is_an_error_that_writes_nothing() {
-        // given the kit added
         let registry = MiniRegistry::start(None).unwrap();
         let added = added(&registry, &[KIT]);
         let dir = added.project.path();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
 
-        // when another name is updated
         let updated = update(dir, &["@acme/nope"]).unwrap();
 
-        // then it fails naming it and the file is untouched
         let text = stderr(&updated);
         assert_eq!(updated.status.code(), Some(2), "{text}");
         assert!(text.contains("@acme/nope"), "{text}");
@@ -317,8 +307,6 @@ mod tests {
 
     #[test]
     fn a_tarball_the_registry_changed_under_a_pinned_version_stops_the_update() {
-        // given the kit added, and lit pinned with a digest the registry no longer
-        // serves for 3.3.1
         let registry = MiniRegistry::start(None).unwrap();
         let added = added(&registry, &[KIT]);
         let dir = added.project.path();
@@ -335,13 +323,10 @@ mod tests {
         .unwrap();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
 
-        // when the icons are updated, then again accepting the change
         let refused = update(dir, &["@acme/icons"]).unwrap();
         let kept = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
         let accepted = update(dir, &["@acme/icons", "--accept-tarball-change"]).unwrap();
 
-        // then the first run fails naming lit and writes nothing, the second pins
-        // the served digest and says so
         let text = stderr(&refused);
         assert!(!refused.status.success(), "{text}");
         assert!(text.contains("  × the registry changed the tarball of lit@3.3.1\n  help: check it, then run again with --accept-tarball-change"), "{text}");

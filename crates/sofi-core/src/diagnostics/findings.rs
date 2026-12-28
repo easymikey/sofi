@@ -64,7 +64,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
             props require an ASCII letter followed by ASCII letters, digits or hyphens. \
             If you control the component, expose a compatible name and update its \
             manifest.",
-        incorrect: "\"attributes\":[{\"name\":\"icon_size\"}]",
+        incorrect: "\"attributes\":[{\"name\":\"icon.size\"}]",
         correct: "\"attributes\":[{\"name\":\"icon-size\"}]",
         related: &["SOFI0604", "SOFI0605"],
     },

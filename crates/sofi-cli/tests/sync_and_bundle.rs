@@ -123,7 +123,7 @@ mod tests {
     #[rstest::rstest]
     #[case::config_alias("alias/sofi.toml", "project/vendor")]
     #[case::vendor_alias("project/sofi.toml", "alias/vendor")]
-    fn vendor_used_excludes_cli_output_across_aliases(#[case] config: &str, #[case] out: &str) {
+    fn vendor_used_ignores_output_aliases(#[case] config: &str, #[case] out: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let project = dir.join("project");
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn vendor_used_selects_modules_from_cargo_metadata_without_sofi_toml() {
+    fn vendor_used_reads_cargo_metadata() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
@@ -171,8 +171,34 @@ mod tests {
         assert!(!dist.join("unused.js").exists());
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::vendor(&["vendor", "--used"])]
+    #[case::sync(&["sync", "--offline", "--used"])]
+    #[case::check(&["sync", "--offline", "--used", "--check"])]
+    fn used_rejects_dangling_import_link(#[case] args: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir='vendor'\n[dependencies]\n'@acme/kit'={path='kit', output='ui.rs'}\n",
+        )
+        .unwrap();
+        write(dir.join("index.html"), "<x-button>").unwrap();
+        write(kit.join("dist/button.js"), "import './z-link.js';").unwrap();
+        std::os::unix::fs::symlink("shared.js", kit.join("dist/z-link.js")).unwrap();
+
+        let result = sofi_in(dir, args).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("z-link.js"), "{}", stderr(&result));
+        assert!(!dir.join("vendor").exists());
+        assert!(!dir.join("ui.rs").exists());
+    }
+
     #[test]
-    fn vendor_used_keeps_both_import_routes_into_a_nested_library() {
+    fn vendor_used_keeps_nested_import_routes() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -203,7 +229,42 @@ mod tests {
     }
 
     #[test]
-    fn init_vendor_writes_vendor_config_and_vendor_reads_default_dir() {
+    fn init_scaffolds_build_backend_in_cargo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        let cargo = dir.join("Cargo.toml");
+        let package = "[package]\nname = 'app'\nversion = '0.1.0'\n";
+        let metadata = "[package.metadata]\nsofi = { dependencies = {}, }\n";
+        std::fs::write(&cargo, format!("{package}{metadata}")).unwrap();
+
+        let result = sofi_in(
+            dir,
+            &[
+                "init",
+                "./kit",
+                "--build-rs",
+                "--backend",
+                "maud",
+                "--config",
+                "Cargo.toml",
+                "--cache",
+                "cache",
+            ],
+        )
+        .unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let text = std::fs::read_to_string(&cargo).unwrap();
+        let (_, config) = sofi_core::config::read_file(&cargo, &text).unwrap();
+        assert_eq!(config.build.backend, Some(sofi_core::codegen::Backend::Maud));
+        assert!(config.dependencies.contains_key("@acme/kit"));
+        assert!(text.starts_with(package));
+        assert!(dir.join("build.rs").is_file());
+        assert!(!dir.join("sofi.toml").exists());
+    }
+
+    #[test]
+    fn init_vendor_sets_default_vendor_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -285,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn used_prunes_unused_components_and_js_and_handles_zero_matches() {
+    fn used_prunes_components_and_allows_empty() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -321,10 +382,7 @@ mod tests {
         let gen_out = sofi_in(dir, &["gen", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
         assert!(gen_out.status.success(), "{}", stderr(&gen_out));
         let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
-        assert!(ui.contains("pub struct XButton"), "{ui}");
-        assert!(ui.contains("pub struct XSpinner"), "transitive dep should remain: {ui}");
-        assert!(ui.contains("pub struct XCard"), "{ui}");
-        assert!(!ui.contains("XUnused"), "unused component should be pruned: {ui}");
+        insta::assert_snapshot!("used_pruned_ui_bindings", ui);
 
         let vendor_out =
             sofi_in(dir, &["vendor", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
@@ -358,9 +416,7 @@ mod tests {
     #[case::directory(|path: &Path, _: &Path| std::fs::create_dir(path).unwrap())]
     #[cfg(unix)]
     #[case::symlink(|path: &Path, original: &Path| std::os::unix::fs::symlink(original, path).unwrap())]
-    fn bundle_check_distinguishes_an_unreadable_destination_from_drift(
-        #[case] block: fn(&Path, &Path),
-    ) {
+    fn bundle_check_rejects_unreadable_target(#[case] block: fn(&Path, &Path)) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         copy_dir_all(&fixture("sync-helper"), &dir.join("helper")).unwrap();
@@ -401,12 +457,16 @@ mod tests {
         assert!(sync.status.success(), "{}", stderr(&sync));
 
         let bundle = find_bundle_file(&dir.join("vendor")).expect("bundle.<hash>.js");
-        let run = Command::new("node")
+        let run = match Command::new("node")
             .arg("--input-type=module")
             .stdin(std::fs::File::open(bundle).unwrap())
             .current_dir(dir)
             .output()
-            .expect("Node.js is required to execute the generated bundle");
+        {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to run node: {error}"),
+        };
         assert!(run.status.success(), "{}", stderr(&run));
         assert_eq!(stdout(&run).trim_end(), expected);
     }
@@ -422,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn maud_bundle_head_tracks_components_used_only_in_fragments() {
+    fn maud_bundle_head_tracks_fragment_tags() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
@@ -495,7 +555,7 @@ fn main() {
     }
 
     #[test]
-    fn sync_bundle_produces_hashed_minified_bundle_rewrites_import_map_and_checks_drift() {
+    fn sync_bundle_hashes_and_checks_drift() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -537,17 +597,15 @@ fn main() {
         let bundle_path = find_bundle_file(&dir.join("public/vendor")).expect("bundle.<hash>.js");
         let bundle_name = bundle_path.file_name().unwrap().to_str().unwrap().to_owned();
         let bundle_js = std::fs::read_to_string(&bundle_path).unwrap();
-        assert!(bundle_js.contains("x-button-v1"), "{bundle_js}");
-        assert!(bundle_js.contains("x-spinner"), "{bundle_js}");
-        assert!(!bundle_js.contains("NEVER_REACHED"), "{bundle_js}");
+        insta::assert_snapshot!("sync_bundle_minified_js", bundle_js);
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/theme.css").is_file());
         assert!(!old_module.exists(), "unbundled module should be removed");
 
         let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
-        let expected_url = format!("/assets/vendor/{bundle_name}");
-        assert!(ui.contains(&expected_url), "expected bundle URL in IMPORT_MAP: {ui}");
-        assert!(ui.contains("preload_tags"), "{ui}");
-        assert!(!ui.contains("lit/"), "dependency specifiers stay out of the import map: {ui}");
+        insta::assert_snapshot!(
+            "sync_bundle_import_map_ui",
+            ui.replace(&bundle_name, "bundle.<hash>.js")
+        );
 
         // Clean check exits 0.
         let clean = sofi_in(
@@ -589,7 +647,7 @@ fn main() {
     }
 
     #[test]
-    fn sync_expands_directory_assets_and_rejects_bad_library_version_and_aborts_on_error() {
+    fn sync_expands_assets_and_aborts_on_error() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -662,7 +720,7 @@ fn main() {
     }
 
     #[test]
-    fn sync_uses_explicit_cache_and_offline_skips_network() {
+    fn sync_offline_skips_network_requests() {
         let registry = crate::support::MiniRegistry::start(None).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -677,18 +735,19 @@ fn main() {
         enable_lit_dep(&kit).unwrap();
         let lit_integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap();
 
-        std::fs::write(dir.join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
         std::fs::write(
             dir.join("sofi.toml"),
             format!(
-                "[vendor]\n\
+                "registry = {:?}\n\n\
+                 [vendor]\n\
                  dir = \"public/vendor\"\n\
                  \n\
                  [dependencies]\n\
                  \"@acme/kit\" = {{ path = \"kit\", output = \"src/ui.rs\" }}\n\
                  \n\
                  [pins]\n\
-                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n"
+                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n",
+                registry.url
             ),
         )
         .unwrap();
@@ -776,13 +835,39 @@ fn main() {
         let sync = sofi_in(dir, &["sync", "--offline"]).unwrap();
         assert!(sync.status.success(), "{}\n{}", stdout(&sync), stderr(&sync));
         let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
-        assert!(ui.contains("pub struct XButton"), "{ui}");
-        assert!(ui.contains("pub struct XSpinner"), "{ui}");
-        assert!(ui.contains("pub struct XCard"), "{ui}");
-        assert!(!ui.contains("XUnused"), "{ui}");
+        insta::assert_snapshot!("sync_used_scan_bindings", ui);
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js").is_file());
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/card.js").is_file());
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
+    }
+
+    #[rstest::rstest]
+    #[case::generate(&["gen"])]
+    #[case::sync(&["sync", "--offline"])]
+    fn stylesheet_urls_encode_names_only(#[case] args: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir='vendor'\nurl-prefix='/site%20assets'\n[dependencies]\n\
+             '@acme/kit'={path='kit', output='ui.rs', assets=['dist/layers #1']}\n",
+        )
+        .unwrap();
+        let name = "dist/layers #1/theme%20red.css";
+        write_pkg_css(&kit, name, "body{}").unwrap();
+        let result = sofi_in(dir, args).unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let generated = read_text(dir.join("ui.rs")).unwrap();
+        assert!(
+            generated.contains(
+                "\"/site%20assets/@acme/kit@1.0.0/dist/layers%20%231/theme%2520red.css\""
+            )
+        );
+        if args.contains(&"sync") {
+            assert_eq!(read_text(dir.join("vendor/@acme/kit@1.0.0").join(name)).unwrap(), "body{}");
+        }
     }
 
     fn write_pkg_css(pkg: &Path, rel: &str, body: &str) -> std::io::Result<()> {
@@ -806,6 +891,48 @@ fn main() {
         )
         .unwrap();
         css_files.iter().try_fold((), |(), &(rel, body)| write_pkg_css(&pkg, rel, body)).unwrap();
+    }
+
+    #[rstest::rstest]
+    #[cfg(unix)]
+    #[case::algorithm_link(|pkg: &Path, old: &Path| sofi_test_common::fixture::redirect(pkg.parent().unwrap(), old))]
+    #[cfg(unix)]
+    #[case::digest_link(sofi_test_common::fixture::redirect)]
+    #[cfg(unix)]
+    #[case::manifest_link(|pkg: &Path, old: &Path| sofi_test_common::fixture::redirect(&pkg.join("package.json"), old))]
+    #[case::missing_manifest(|pkg: &Path, _: &Path| std::fs::remove_file(pkg.join("package.json")))]
+    #[case::directory_manifest(|pkg: &Path, _: &Path| {
+        let manifest = pkg.join("package.json");
+        std::fs::remove_file(&manifest)?;
+        create_dir(manifest)
+    })]
+    fn css_requires_complete_cache_entry(#[case] damage: fn(&Path, &Path) -> std::io::Result<()>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            format!(
+                "[dependencies]\n'@acme/kit'={{path='kit', output='ui.rs'}}\n\
+             styles={{version='^1', assets=['theme.css']}}\n[pins]\n\
+             styles={{version='1.0.0', integrity='{integrity}'}}\n"
+            ),
+        )
+        .unwrap();
+        let cache = dir.join("cache");
+        write_cached_css_package(
+            &cache,
+            ("styles", "1.0.0"),
+            integrity,
+            &[("theme.css", "body{}")],
+        );
+        let package = cache.join("npm").join(integrity.parse::<Integrity>().unwrap().cache_path());
+        damage(&package, &dir.join("original")).unwrap();
+        let result = sofi_in(dir, &["gen", "--cache", "cache"]).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("sha256"), "{}", stderr(&result));
+        assert!(!dir.join("ui.rs").exists());
     }
 
     fn run_cargo_head_probe(dir: &Path) -> String {
@@ -893,33 +1020,8 @@ fn main() {
         .unwrap();
     }
 
-    fn assert_probe_lines(probe: &str, prefixes: &[&str], expected: &str) {
-        assert!(
-            prefixes.iter().all(|prefix| probe
-                .lines()
-                .find(|line| line.starts_with(prefix))
-                .is_some_and(|line| line.contains(expected))),
-            "missing {expected} in:\n{probe}"
-        );
-    }
-
-    fn assert_probe_matches_urls(probe: &str, expected_urls: &[&str]) {
-        let expected_tags = expected_urls
-            .iter()
-            .map(|url| format!(r#"<link rel="stylesheet" href="{url}">"#))
-            .collect::<Vec<_>>()
-            .concat();
-        assert!(probe.contains(&format!("URLS={}", expected_urls.join(","))), "{probe}");
-        assert!(probe.contains(&format!("TAGS={expected_tags}")), "{probe}");
-        assert_probe_lines(
-            probe,
-            &["EMPTY_HEAD=", "BUTTON_HEAD=", "RENDERED=", "RENDERED_MARKUP="],
-            &expected_tags,
-        );
-    }
-
     #[test]
-    fn pin_update_advances_stylesheet_urls_tags_and_head_helpers_without_template_changes() {
+    fn pin_update_advances_stylesheet_urls() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let _kit = write_pin_upgrade_project(dir);
@@ -928,13 +1030,7 @@ fn main() {
         let sync1 = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
         assert!(sync1.status.success(), "{}\n{}", stdout(&sync1), stderr(&sync1));
 
-        let v1_urls = [
-            "/static/ui/@zeta/tokens@1.0.0/dist/tokens.css",
-            "/static/ui/@acme/kit@1.0.0/dist/z-override.css",
-            "/static/ui/@acme/kit@1.0.0/dist/layers/01-base.css",
-            "/static/ui/@acme/kit@1.0.0/dist/layers/02-comp.css",
-        ];
-        assert_probe_matches_urls(&run_cargo_head_probe(dir), &v1_urls);
+        insta::assert_snapshot!("pin_update_probe_v1", run_cargo_head_probe(dir));
 
         write_pin_upgrade_config(dir, "2.0.0", PIN_DIGEST_V2);
         let gen2 = sofi_in(dir, &["gen", "--cache", "cache"]).unwrap();
@@ -947,15 +1043,7 @@ fn main() {
 
         let sync2 = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
         assert!(sync2.status.success(), "{}\n{}", stdout(&sync2), stderr(&sync2));
-        let probe2 = run_cargo_head_probe(dir);
-        let v2_urls = [
-            "/static/ui/@zeta/tokens@2.0.0/dist/tokens.css",
-            "/static/ui/@acme/kit@1.0.0/dist/z-override.css",
-            "/static/ui/@acme/kit@1.0.0/dist/layers/01-base.css",
-            "/static/ui/@acme/kit@1.0.0/dist/layers/02-comp.css",
-        ];
-        assert_probe_matches_urls(&probe2, &v2_urls);
-        assert!(!probe2.contains("@zeta/tokens@1.0.0"), "{probe2}");
+        insta::assert_snapshot!("pin_update_probe_v2", run_cargo_head_probe(dir));
     }
 
     const BUNDLE_HEAD_PROBE_MAIN: &str = r#"mod ui;
@@ -1002,15 +1090,10 @@ fn main() {
     fn assert_bundle_head_and_drift(dir: &Path, vendor_dir: &Path, css_bundle: &Path) {
         let css_name = css_bundle.file_name().unwrap().to_str().unwrap();
         let bundled_css = std::fs::read_to_string(css_bundle).unwrap();
-        let expected_url = format!("/assets/ui/{css_name}");
-        let expected_tag = format!(r#"<link rel="stylesheet" href="{expected_url}">"#);
         let probe = run_cargo_head_probe(dir);
-        assert!(probe.contains(&format!("URLS={expected_url}\n")), "{probe}");
-        assert!(probe.contains(&format!("TAGS={expected_tag}\n")), "{probe}");
-        assert_probe_lines(
-            &probe,
-            &["HEAD_TAGS=", "HEAD_MARKUP=", "BUNDLE_HEAD=", "RENDER_PAGE="],
-            &expected_tag,
+        insta::assert_snapshot!(
+            "bundle_css_head_probe",
+            probe.replace(css_name, "bundle.<hash>.css")
         );
 
         let clean = sofi_in(dir, &["sync", "--check", "--offline", "--cache", "cache"]).unwrap();
@@ -1033,9 +1116,83 @@ fn main() {
         std::fs::write(css_bundle, &bundled_css).unwrap();
     }
 
+    const BUDGET_PROJECT: &str = "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/kit' = { path = 'kit', output = 'ui.rs', assets = ['dist/theme.css'] }\n";
+
+    #[rstest::rstest]
+    #[case::vendor(&["vendor", "--bundle"], "js")]
+    #[case::sync(&["sync", "--bundle", "--offline"], "css")]
+    #[case::check(&["sync", "--bundle", "--offline", "--check"], "total")]
+    fn bundle_budget_error_writes_nothing(#[case] args: &[&str], #[case] key: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        write(dir.join("sofi.toml"), format!("{BUDGET_PROJECT}[build.budget]\n{key} = 0\n"))
+            .unwrap();
+        let vendor = dir.join("vendor");
+        std::fs::create_dir(&vendor).unwrap();
+        let stale = vendor.join("bundle.deadbeefcafe.css");
+        write(&stale, "keep").unwrap();
+        let result = sofi_in(dir, args).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains(&format!("build.budget.{key}")), "{}", stderr(&result));
+        assert_eq!(std::fs::read_to_string(stale).unwrap(), "keep");
+        assert_eq!(std::fs::read_dir(vendor).unwrap().count(), 1);
+        assert!(!dir.join("ui.rs").exists());
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn bundle_config_emits_hashed_css_updates_head_prunes_stale_preserves_foreign_and_checks_drift()
-    {
+    fn bundle_budget_uses_minified_css_size() {
+        use sha2::{Digest as _, Sha256};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        let input = "a { color: red; }\n";
+        let output = "a{color:red}";
+        write(dir.join("kit/dist/theme.css"), input).unwrap();
+        let tool = dir.join("lightningcss");
+        write(&tool, "#!/bin/sh\nread -r line || exit 1\nprintf 'a{color:red}'\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = dir.join("sofi.toml");
+        let options = format!(
+            "{BUDGET_PROJECT}[build]\nminify_css = true\n[build.budget]\ncss = {}\n",
+            output.len()
+        );
+        write(&config, &options).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sofi"));
+        command.args(["sync", "--bundle", "--offline"]).current_dir(dir).env("PATH", dir);
+        let sync = command.output().unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let vendor = dir.join("vendor");
+        let mut digest = format!("{:x}", Sha256::digest(output.as_bytes()));
+        digest.truncate(12);
+        assert_eq!(
+            std::fs::read_to_string(vendor.join(format!("bundle.{digest}.css"))).unwrap(),
+            output
+        );
+        let js = std::fs::read(find_bundle_file(&vendor).unwrap()).unwrap().len();
+        let total = js + output.len();
+        let sizes = format!("CSS {} bytes input, {} bytes output", input.len(), output.len());
+        insta::assert_snapshot!("bundle_budget_sync_report", stdout(&sync));
+        write(&config, format!("{options}js = {js}\ntotal = {total}\n")).unwrap();
+        let check = command.arg("--check").output().unwrap();
+        assert!(check.status.success(), "{}", stderr(&check));
+        assert!(stdout(&check).contains(&sizes), "{}", stdout(&check));
+        write(&config, format!("{options}total = 0\n")).unwrap();
+        let rejected = command.output().unwrap();
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(stderr(&rejected).contains("build.budget.total"));
+        assert!(!stderr(&rejected).contains("ui.rs"), "{}", stderr(&rejected));
+        write(&config, options).unwrap();
+        std::fs::remove_file(tool).unwrap();
+        let missing = command.output().unwrap();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(stderr(&missing).contains("lightningcss"), "{}", stderr(&missing));
+    }
+
+    #[test]
+    fn bundle_css_hashes_head_and_prunes_stale() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = write_bundle_stylesheet_project(dir);
@@ -1070,17 +1227,35 @@ fn main() {
             stderr(&stale_drift)
         );
 
+        // A plausible hash in a filename isn't evidence of an earlier publication.
+        let blocked = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
+        assert_eq!(blocked.status.code(), Some(2), "{}", stderr(&blocked));
+        assert!(stderr(&blocked).contains("unexpected existing vendor file"));
+        assert_eq!(std::fs::read(&stale_css).unwrap(), b"/* stale */\n");
+        assert_eq!(std::fs::read_to_string(&css_bundle).unwrap(), bundled_css);
+        std::fs::remove_file(&stale_css).unwrap();
+
         let src_theme = kit.join("dist/theme.css");
         let theme_text = std::fs::read_to_string(&src_theme).unwrap();
         std::fs::write(&src_theme, format!("{theme_text}:root {{ --updated: 1; }}\n")).unwrap();
 
+        let outdated = sofi_in(dir, &["sync", "--offline", "--check", "--cache", "cache"]).unwrap();
+        assert_eq!(outdated.status.code(), Some(1));
+        assert!(stderr(&outdated).contains(css_bundle.file_name().unwrap().to_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(&css_bundle).unwrap(), bundled_css);
         let resync = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
         assert!(resync.status.success(), "{}\n{}", stdout(&resync), stderr(&resync));
         let new_css_bundle =
             crate::sync_and_bundle::find_css_bundle_file(&vendor_dir).expect("new css bundle");
         assert_ne!(new_css_bundle, css_bundle);
         assert!(!css_bundle.exists(), "previous hashed CSS bundle must be pruned");
-        assert!(!stale_css.exists(), "stale hashed CSS bundle must be pruned");
+        let remaining_css = std::fs::read_dir(&vendor_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css")))
+            .collect::<std::collections::BTreeSet<_>>();
+        let expected = [new_css_bundle.clone(), foreign_css.clone(), foreign_bundle_name.clone()];
+        assert_eq!(remaining_css, expected.into());
         assert_eq!(std::fs::read_to_string(&foreign_css).unwrap(), "/* keep */\n");
         assert_eq!(std::fs::read_to_string(&foreign_notes).unwrap(), "keep me\n");
         assert_eq!(std::fs::read_to_string(&foreign_bundle_name).unwrap(), "/* foreign */\n");
@@ -1091,7 +1266,7 @@ fn main() {
     }
 
     #[test]
-    fn no_stylesheet_assets_leaves_head_helpers_unchanged_and_omits_css_bundle() {
+    fn no_stylesheets_omits_css_bundle() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
@@ -1131,7 +1306,7 @@ fn main() {
     }
 
     #[test]
-    fn sync_check_and_gen_report_unused_data_attributes_when_scan_is_configured() {
+    fn scan_warns_on_unused_data_attributes() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
@@ -1164,12 +1339,10 @@ fn main() {
         let sync = sofi_in(dir, &["sync", "--offline"]).unwrap();
         assert!(sync.status.success(), "{}", stderr(&sync));
         let err = stderr(&sync);
-        assert!(err.contains("SOFI0622") && err.contains("data-stale"), "{err}");
-        assert!(!err.contains("data-id"), "{err}");
+        insta::assert_snapshot!("scan_unused_data_attributes_warning", err);
 
         let check = sofi_in(dir, &["sync", "--offline", "--check"]).unwrap();
         assert!(check.status.success(), "{}", stderr(&check));
-        let check_err = stderr(&check);
-        assert!(check_err.contains("SOFI0622") && check_err.contains("data-stale"), "{check_err}");
+        assert_eq!(stderr(&check).lines().collect::<Vec<_>>(), [err.lines().last().unwrap()]);
     }
 }

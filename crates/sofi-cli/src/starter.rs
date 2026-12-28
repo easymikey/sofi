@@ -24,7 +24,14 @@ fn invalid_name(name: &str) -> clap::Error {
     failure
 }
 
-pub(crate) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
+#[derive(Clone, Copy, Default)]
+pub(crate) enum StarterOutput {
+    #[default]
+    Summary,
+    Quiet,
+}
+
+pub(crate) fn run(name: &str, output: StarterOutput) -> Result<Vec<u8>, clap::Error> {
     if !name.starts_with(|c: char| c.is_ascii_lowercase())
         || !name
             .bytes()
@@ -39,10 +46,11 @@ pub(crate) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
     create(name).map_err(|error| {
         clap::Error::raw(clap::error::ErrorKind::Io, format!("cannot create {name:?}: {error}\n"))
     })?;
-    Ok(if quiet {
-        Vec::new()
-    } else {
-        format!("Created {name}. Run: cd {name} && cargo run\n").into_bytes()
+    Ok(match output {
+        StarterOutput::Quiet => Vec::new(),
+        StarterOutput::Summary => {
+            format!("Created {name}. Run: cd {name} && cargo run\n").into_bytes()
+        }
     })
 }
 

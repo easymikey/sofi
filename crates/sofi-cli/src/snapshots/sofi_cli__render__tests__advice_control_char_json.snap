@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "&records[0]"
+---
+{"message":"bad \u0000 path","code":"test::bad_path","severity":"advice","causes":["invalid name","contains \u0000"],"url":"https://example.com/\"a\\b\"","filename":"source\u0000.txt","labels":[{"label":"bad path","span":{"offset":0,"length":4}}],"related":[{"message":"also invalid\n","severity":"error","causes":[],"url":"https://example.com/a\\b","filename":"source\u0000.txt","labels":[{"span":{"offset":1,"length":2}}],"related":[]}],"kind":"advice","help":"rename the path"}

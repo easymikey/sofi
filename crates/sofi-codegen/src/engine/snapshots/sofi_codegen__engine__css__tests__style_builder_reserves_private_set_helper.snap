@@ -1,0 +1,63 @@
+---
+source: crates/sofi-codegen/src/engine/css.rs
+expression: formatted
+---
+/// CSS custom properties of [`XWidget`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct XWidgetStyle(Vec<(&'static str, String)>);
+impl XWidgetStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        <Self as ::core::default::Default>::default()
+    }
+    #[must_use]
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
+        }
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
+    }
+    /// Sets `--x-set`.
+    ///
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn set_2(self, value: impl ::core::fmt::Display) -> Self {
+        self.set("--x-set", value)
+    }
+    /// Sets `--x-color`.
+    ///
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn color(self, value: impl ::core::fmt::Display) -> Self {
+        self.set("--x-color", value)
+    }
+}
+impl ::core::fmt::Display for XWidgetStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        self.0
+            .iter()
+            .enumerate()
+            .try_for_each(|(index, (name, value))| {
+                if index > 0 {
+                    f.write_str(" ")?;
+                }
+                write!(f, "{name}: {value};")
+            })
+    }
+}
+impl ::core::convert::From<XWidgetStyle> for String {
+    fn from(style: XWidgetStyle) -> Self {
+        style.to_string()
+    }
+}

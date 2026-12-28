@@ -1,11 +1,10 @@
-//! What the shared types refuse to compile: a newtype built by hand,
-//! without its parser.
+//! Verifies that validated newtypes cannot be forged with struct literals.
 
 #[cfg(test)]
-mod forging {
+mod tests {
     #[cfg(feature = "config")]
     #[test]
-    fn newtypes_refuse_forging() {
+    fn rejects_forged_newtype_constructors() {
         trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
     }
 }

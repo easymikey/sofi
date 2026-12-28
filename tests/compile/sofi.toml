@@ -1,6 +1,6 @@
 [build]
 module = "bundled.rs"
-backend = "askama"
+backend = "maud"
 
 [dependencies]
 "@acme/kit" = { path = "../fixtures/sync-kit", assets = ["dist/theme.css", "dist/icons", "dist/shared.js.map"] }

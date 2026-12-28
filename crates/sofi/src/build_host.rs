@@ -1,27 +1,29 @@
 //! Accesses the build host's environment, standard output and Rust formatter.
 
+use std::{env, path::PathBuf};
+#[cfg(feature = "codegen")]
 use std::{
-    env,
     fmt::{self, Write as _},
     io::{self, Write as _},
-    path::PathBuf,
     process::{Command, ExitStatus, Stdio},
 };
 
+#[cfg(feature = "codegen")]
 use sofi_types::codegen::Error;
 
 /// Locks the stream Cargo reads for build script directives.
+#[cfg(feature = "codegen")]
 pub(crate) fn cargo_output() -> io::StdoutLock<'static> {
     io::stdout().lock()
 }
 
 /// Preserves the distinction between an unset `OUT_DIR` and an empty path for `Codegen::run`.
+#[cfg(feature = "codegen")]
 pub(crate) fn out_dir() -> Result<PathBuf, Error> {
     env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
 }
 
 /// Looks up a non-empty cache or project path without Unicode conversion.
-#[cfg(feature = "packages")]
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
     env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
@@ -32,7 +34,69 @@ pub(crate) fn executable() -> io::Result<PathBuf> {
     env::current_exe()
 }
 
+/// Outcome of trying to populate missing pinned packages with the `sofi` CLI.
+#[cfg(feature = "build")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FetchAttempt {
+    /// Network downloads are disabled by environment configuration.
+    Offline,
+    /// The `sofi` CLI binary could not be found.
+    MissingCli,
+    /// `sofi fetch` succeeded.
+    Fetched,
+    /// `sofi fetch` exited unsuccessfully with diagnostic output.
+    Failed(String),
+}
+
+/// Reports whether `CARGO_NET_OFFLINE` or `SOFI_OFFLINE` disables network access.
+///
+/// # Examples
+/// ```
+/// let _offline = sofi::cli_files::is_offline_env();
+/// ```
+#[cfg(feature = "build")]
+#[must_use]
+pub fn is_offline_env() -> bool {
+    let is_set = |value: std::ffi::OsString| {
+        value == "1" || value.to_str().is_some_and(|text| text.eq_ignore_ascii_case("true"))
+    };
+    ["CARGO_NET_OFFLINE", "SOFI_OFFLINE"]
+        .into_iter()
+        .any(|name| env::var_os(name).is_some_and(is_set))
+}
+
+/// Runs `sofi --quiet fetch --config <config>` in `root` when online.
+#[cfg(feature = "build")]
+pub(crate) fn fetch_pinned_packages(
+    root: &std::path::Path,
+    config: &std::path::Path,
+) -> io::Result<FetchAttempt> {
+    if is_offline_env() {
+        return Ok(FetchAttempt::Offline);
+    }
+    let bin = env_path("SOFI_BIN").unwrap_or_else(|| PathBuf::from("sofi"));
+    let output = match Command::new(&bin)
+        .args(["--quiet", "fetch", "--config"])
+        .arg(config)
+        .current_dir(root)
+        .output()
+    {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(FetchAttempt::MissingCli);
+        }
+        result => result?,
+    };
+    if output.status.success() {
+        return Ok(FetchAttempt::Fetched);
+    }
+    let detail = String::from_utf8(output.stderr)
+        .map(|stderr| stderr.trim().to_owned())
+        .unwrap_or_else(|_| format!("`{}` exited with {}", bin.display(), output.status));
+    Ok(FetchAttempt::Failed(detail))
+}
+
 /// Describes formatter failures carried by [`io::Error::get_ref`] in [`rustfmt_batch`].
+#[cfg(feature = "codegen")]
 #[derive(Debug)]
 enum RustfmtError {
     /// The child did not provide the requested input pipe.
@@ -53,6 +117,7 @@ enum RustfmtError {
     },
 }
 
+#[cfg(feature = "codegen")]
 impl fmt::Display for RustfmtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -66,15 +131,13 @@ impl fmt::Display for RustfmtError {
     }
 }
 
+#[cfg(feature = "codegen")]
 impl std::error::Error for RustfmtError {}
 
+#[cfg(feature = "codegen")]
 const BOUNDARY: &str = "// __sofi_file_boundary__";
 
-/// Formats independent sequences of generated Rust items in one process.
-/// Returns `None` when rustfmt is missing. Inputs must have no inner attributes.
-///
-/// # Errors
-/// Reports process I/O errors, invalid UTF-8 or a [`RustfmtError`].
+#[cfg(feature = "codegen")]
 pub(crate) fn rustfmt_batch(
     files: impl IntoIterator<Item = String>,
 ) -> io::Result<Option<Vec<String>>> {
@@ -89,6 +152,7 @@ pub(crate) fn rustfmt_batch(
     run_rustfmt(&input)?.map(|output| split_files(output, count)).transpose()
 }
 
+#[cfg(feature = "codegen")]
 fn split_files(output: String, count: usize) -> io::Result<Vec<String>> {
     if count == 1 {
         return Ok(vec![output]);
@@ -108,6 +172,7 @@ fn split_files(output: String, count: usize) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
+#[cfg(feature = "codegen")]
 fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
     let mut child = match Command::new("rustfmt")
         .args(["--emit", "stdout", "--edition", "2024"])
@@ -137,6 +202,7 @@ fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
 }
 
 #[cfg(test)]
+#[cfg(feature = "codegen")]
 mod tests {
     use crate::build_host::{BOUNDARY, RustfmtError, rustfmt_batch, split_files};
 

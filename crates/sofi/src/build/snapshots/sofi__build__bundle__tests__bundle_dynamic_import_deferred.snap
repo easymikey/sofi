@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: dynamic_code
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){return Promise.resolve().then(()=>t(e))}function r(e){Object.defineProperty(e,"load",{enumerable:!0,get:()=>t});let t=()=>n(i)}function i(e){Object.defineProperty(e,"value",{enumerable:!0,get:()=>t});let t=`LAZY_DEFERRED`}t(r);

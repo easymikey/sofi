@@ -1,7 +1,9 @@
 //! Built-in zero-Node ESM dependency tracer and Oxc bundler (`--used` and `--bundle`).
 
+mod css;
 mod error;
 pub(in crate::build) mod link;
+mod prune;
 pub(in crate::build) mod registry;
 mod trace;
 
@@ -14,61 +16,125 @@ pub use trace::reachable_package_files;
 mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
-        fmt::Write as _,
         path::{Path, PathBuf},
     };
 
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
     use oxc_span::SourceType;
+    use rstest::{fixture, rstest};
     use sha2::{Digest as _, Sha256};
     use sofi_test_common::fixture;
     use sofi_types::package_name::PackageId;
+    use tempfile::TempDir;
 
     use crate::build::bundle::{
         error::BundleError,
         link::{BundledJs, bundle_esm, minify_esm},
-        registry::{PackageRegistry, browser_resolver, canonicalize_or_keep, preloaded},
+        registry::{
+            PackageRegistry, RegisteredPackage, browser_resolver, canonicalize_or_keep, preloaded,
+        },
         trace::reachable_package_files,
     };
 
-    #[rstest::rstest]
-    #[case::conditional_remap("@ui/kit/button", Some("browser.js"))]
-    #[case::private_file("@ui/kit/private.js", None)]
-    #[case::blocked_exact("@ui/kit/public/blocked", None)]
-    #[case::pattern("@ui/kit/public/icon", Some("icon.js"))]
-    #[case::root_module_fallback("@ui/kit", Some("module.js"))]
-    fn registered_exports_control_browser_access(
-        #[case] spec: &str,
-        #[case] expected: Option<&str>,
-    ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_path_buf();
-        fixture::write(
-            root.join("package.json"),
-            r#"{
-            "name":"@ui/kit", "module":"module.js", "browser":"browser.js",
-            "exports": {
-                "./button":{"browser":"./browser.js", "default":"./button.js"},
-                "./public/blocked":null, "./public/*":"./*.js"
-            }
-        }"#,
-        )
-        .unwrap();
-        for file in ["module.js", "browser.js", "button.js", "private.js", "blocked.js", "icon.js"]
-        {
-            fixture::write(root.join(file), "export {};").unwrap();
-        }
-        let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
-        let result = reachable_package_files(&registry, &[spec.to_owned()]);
-        if let Some(file) = expected {
-            assert_eq!(result.unwrap()[&root], BTreeSet::from([PathBuf::from(file)]));
-        } else {
-            assert!(result.unwrap_err().to_string().contains(spec));
-        }
+    fn write_pkg_file(pkg: &Path, rel: &str, content: &str) {
+        let path = pkg.join(rel);
+        drop(fixture::create_dir(path.parent().unwrap()));
+        fixture::write(path, content).unwrap();
     }
 
-    #[rstest::rstest]
+    fn write_pkg_files(pkg: &Path, files: &[(&str, &str)]) {
+        let (): () =
+            files.iter().map(|&(rel, content)| write_pkg_file(pkg, rel, content)).collect();
+    }
+
+    fn setup_pkg(files: &[(&str, &str)]) -> (TempDir, PathBuf, PackageRegistry) {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        write_pkg_files(&pkg, files);
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        (tmp, pkg, registry)
+    }
+
+    fn bundle_pkg(files: &[(&str, &str)], entries: &[&str]) -> String {
+        let (_tmp, _pkg, registry) = setup_pkg(files);
+        let owned: Vec<String> = entries.iter().map(|&entry| entry.to_owned()).collect();
+        bundle_esm(&registry, &owned).unwrap().code
+    }
+
+    fn assert_valid_esm(code: &str) {
+        let alloc = Allocator::default();
+        let parsed = Parser::new(&alloc, code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{:?}\n{code}", parsed.diagnostics);
+    }
+
+    fn assert_only_expected_globals(code: &str) {
+        let alloc = Allocator::default();
+        let parsed = Parser::new(&alloc, code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{:?}\n{code}", parsed.diagnostics);
+        let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+        let unresolved = semantic.scoping().root_unresolved_references();
+        assert!(unresolved.contains_key("globalThis"), "{code}");
+        assert!(
+            unresolved
+                .keys()
+                .all(|k| matches!(k.as_str(), "Object" | "Map" | "Promise" | "globalThis")),
+            "{unresolved:?}\n{code}"
+        );
+    }
+
+    #[fixture]
+    fn browser_exports_pkg() -> (TempDir, PathBuf, PackageRegistry) {
+        setup_pkg(&[
+            (
+                "package.json",
+                r#"{
+                    "name":"@ui/kit", "module":"module.js", "browser":"browser.js",
+                    "exports": {
+                        "./button":{"browser":"./browser.js", "default":"./button.js"},
+                        "./public/blocked":null, "./public/*":"./*.js"
+                    }
+                }"#,
+            ),
+            ("module.js", "export {};"),
+            ("browser.js", "export {};"),
+            ("button.js", "export {};"),
+            ("private.js", "export {};"),
+            ("blocked.js", "export {};"),
+            ("icon.js", "export {};"),
+        ])
+    }
+
+    #[rstest]
+    #[case::conditional_remap("@ui/kit/button", "browser.js")]
+    #[case::pattern("@ui/kit/public/icon", "icon.js")]
+    #[case::root_module_fallback("@ui/kit", "module.js")]
+    fn registered_exports_allow_browser_access(
+        browser_exports_pkg: (TempDir, PathBuf, PackageRegistry),
+        #[case] spec: &str,
+        #[case] expected: &str,
+    ) {
+        let (tmp, root, registry) = browser_exports_pkg;
+        let files = reachable_package_files(&registry, &[spec.to_owned()]).unwrap();
+        assert_eq!(files[&root], BTreeSet::from([PathBuf::from(expected)]));
+        drop(tmp);
+    }
+
+    #[rstest]
+    #[case::private_file("@ui/kit/private.js")]
+    #[case::blocked_exact("@ui/kit/public/blocked")]
+    fn registered_exports_block_private_and_null_targets(
+        browser_exports_pkg: (TempDir, PathBuf, PackageRegistry),
+        #[case] spec: &str,
+    ) {
+        let (tmp, _root, registry) = browser_exports_pkg;
+        let error = reachable_package_files(&registry, &[spec.to_owned()]).unwrap_err();
+        assert!(error.to_string().contains(spec), "{error}");
+        drop(tmp);
+    }
+
+    #[rstest]
     #[case::blocked_condition(
         r#"{"./private":{"browser":null,"default":"./private.js"}}"#,
         "kit/private"
@@ -76,29 +142,25 @@ mod tests {
     #[case::blocked_empty_capture(r#"{"./priv*ate":null,"./*":"./*.js"}"#, "kit/private")]
     #[case::deprecated_folder(r#"{"./folder/":"./"}"#, "kit/folder/private.js")]
     fn browser_fallback_does_not_expose_private_files(#[case] exports: &str, #[case] spec: &str) {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_path_buf();
-        fixture::write(
-            root.join("package.json"),
-            format!(r#"{{"name":"kit","exports":{exports}}}"#),
-        )
-        .unwrap();
-        fixture::write(root.join("private.js"), "export {};").unwrap();
-        let registry = PackageRegistry::new(&[], &[root]).unwrap();
+        let (_tmp, _pkg, registry) = setup_pkg(&[
+            ("package.json", &format!(r#"{{"name":"kit","exports":{exports}}}"#)),
+            ("private.js", "export {};"),
+        ]);
         let error = reachable_package_files(&registry, &[spec.to_owned()]).unwrap_err();
         assert!(error.to_string().contains(spec), "{error}");
     }
 
     #[cfg(unix)]
-    #[rstest::rstest]
+    #[rstest]
     #[case::legacy_alias(r#"{"name":"kit"}"#)]
     #[case::exported_alias(r#"{"name":"kit","exports":{"./link":"./link.js"}}"#)]
     fn bare_links_cannot_escape_their_registered_root(#[case] manifest: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("pkg");
-        fixture::create_dir(&root).unwrap();
-        fixture::write(root.join("package.json"), manifest).unwrap();
-        fixture::write(tmp.path().join("outside.js"), "export {};").unwrap();
+        write_pkg_files(
+            tmp.path(),
+            &[("pkg/package.json", manifest), ("outside.js", "export {};")],
+        );
         fixture::symlink("../outside.js", root.join("link.js")).unwrap();
         let registry = PackageRegistry::new(&[], &[root]).unwrap();
         let err = reachable_package_files(&registry, &["kit/link".to_owned()]).unwrap_err();
@@ -124,43 +186,34 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pkg_a = tmp.path().join("kit");
         let pkg_b = tmp.path().join("lit");
-        sofi_fs::create_dir_all(pkg_a.join("dist")).unwrap();
-        sofi_fs::create_dir_all(pkg_b.join("sub")).unwrap();
-
-        fixture::write(
-            pkg_a.join("package.json"),
-            r#"{"name":"@ui/kit","version":"1.0.0","exports":{"./dist/*":"./dist/*"}}"#,
-        )
-        .unwrap();
-        fixture::write(
-            pkg_a.join("dist/button.js"),
-            "
-            import { html } from 'lit';
-            import def, * as utils from './shared.js';
-            export class UiButton { render() { return html(def + utils.ok); } }
-            ",
-        )
-        .unwrap();
-        fixture::write(
-            pkg_a.join("dist/shared.js"),
-            r#"
-            export * from 'lit/sub';
-            export default "hi:";
-            "#,
-        )
-        .unwrap();
-        fixture::write(
-            pkg_a.join("dist/unused.js"),
-            r#"export const UNUSED_MARKER = "should_never_appear";"#,
-        )
-        .unwrap();
-        fixture::write(
-            pkg_b.join("package.json"),
-            r#"{"name":"lit","version":"3.0.0","exports":{".":"./index.js","./sub":"./sub/ok.js"}}"#,
-        )
-        .unwrap();
-        fixture::write(pkg_b.join("index.js"), "export function html(s) { return s; }").unwrap();
-        fixture::write(pkg_b.join("sub/ok.js"), r#"export const ok = "ok";"#).unwrap();
+        write_pkg_files(
+            &pkg_a,
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"@ui/kit","version":"1.0.0","exports":{"./dist/*":"./dist/*"}}"#,
+                ),
+                (
+                    "dist/button.js",
+                    "import { html } from 'lit';\n\
+                     import def, * as utils from './shared.js';\n\
+                     export class UiButton { render() { return html(def + utils.ok); } }\n",
+                ),
+                ("dist/shared.js", "export * from 'lit/sub';\nexport default \"hi:\";\n"),
+                ("dist/unused.js", r#"export const UNUSED_MARKER = "should_never_appear";"#),
+            ],
+        );
+        write_pkg_files(
+            &pkg_b,
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"lit","version":"3.0.0","exports":{".":"./index.js","./sub":"./sub/ok.js"}}"#,
+                ),
+                ("index.js", "export function html(s) { return s; }"),
+                ("sub/ok.js", r#"export const ok = "ok";"#),
+            ],
+        );
 
         let lit_id = PackageId { name: "lit".parse().unwrap(), version: "3.0.0".parse().unwrap() };
         let registry =
@@ -168,80 +221,72 @@ mod tests {
         let entries = vec!["@ui/kit/dist/button.js".to_owned()];
 
         let files = reachable_package_files(&registry, &entries).unwrap();
-        assert!(files[&pkg_a].contains(&PathBuf::from("dist/button.js")));
-        assert!(files[&pkg_a].contains(&PathBuf::from("dist/shared.js")));
-        assert!(!files[&pkg_a].contains(&PathBuf::from("dist/unused.js")));
-        assert!(files[&pkg_b].contains(&PathBuf::from("index.js")));
-        assert!(files[&pkg_b].contains(&PathBuf::from("sub/ok.js")));
+        assert_eq!(
+            files,
+            BTreeMap::from([
+                (
+                    pkg_a,
+                    BTreeSet::from([
+                        PathBuf::from("dist/button.js"),
+                        PathBuf::from("dist/shared.js")
+                    ])
+                ),
+                (pkg_b, BTreeSet::from([PathBuf::from("index.js"), PathBuf::from("sub/ok.js")])),
+            ])
+        );
 
         let bundled = bundle_esm(&registry, &entries).unwrap();
         let full = format!("{:x}", Sha256::digest(&bundled.code));
         assert_eq!(Some(bundled.hash.as_str()), full.get(..12));
-        assert!(bundled.code.contains("UiButton"));
-        assert!(!bundled.code.contains("UNUSED_MARKER"));
-
-        // Verify minified bundle is valid ES module syntax.
-        let alloc = Allocator::default();
-        let parsed = Parser::new(&alloc, &bundled.code, SourceType::mjs()).parse();
-        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        assert_valid_esm(&bundled.code);
+        insta::assert_snapshot!("bundle_multi_package_pruned", bundled.code);
     }
 
     #[test]
     fn browser_bundle_defines_only_global_node_env() {
-        let tmp = tempfile::tempdir().unwrap();
-        fixture::write(
-            tmp.path().join("package.json"),
-            r#"{"name":"mode-check","main":"index.js"}"#,
-        )
-        .unwrap();
-        fixture::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
-        fixture::write(
-            tmp.path().join("dep.js"),
-            "
-            if (process.env.NODE_ENV !== 'production') globalThis.devOnly();
-            globalThis.mode = process['env'].NODE_ENV;
-            globalThis.modeOf = process => process.env.NODE_ENV;
-            globalThis.other = () => process.env.OTHER;
-            globalThis.literal = 'process.env.NODE_ENV';
-        ",
-        )
-        .unwrap();
-        let registry = PackageRegistry::new(&[], &[tmp.path().into()]).unwrap();
-        let js = bundle_esm(&registry, &["mode-check".into()]).unwrap().code;
-        assert!(!js.contains("devOnly"), "{js}");
-        assert!(js.contains("production"));
-        assert_eq!(js.matches(".env.NODE_ENV").count(), 2, "shadowed read and string");
-        assert!(js.contains("process.env.OTHER"));
-        assert!(js.contains("process.env.NODE_ENV"));
+        let js = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"mode-check","main":"index.js"}"#),
+                ("index.js", "import './dep.js';"),
+                (
+                    "dep.js",
+                    "if (process.env.NODE_ENV !== 'production') globalThis.devOnly();\n\
+                     globalThis.mode = process['env'].NODE_ENV;\n\
+                     globalThis.modeOf = process => process.env.NODE_ENV;\n\
+                     globalThis.other = () => process.env.OTHER;\n\
+                     globalThis.literal = 'process.env.NODE_ENV';\n",
+                ),
+            ],
+            &["mode-check"],
+        );
+        assert_valid_esm(&js);
+        insta::assert_snapshot!("bundle_browser_define_node_env", js);
     }
 
     #[test]
     fn browser_define_leaves_mutation_targets_alone() {
         let js = minify_esm(
-            "process.env.NODE_ENV = next(); observe(process.env.NODE_ENV);
-            process.env.NODE_ENV++; delete process.env.NODE_ENV; observe(process.env[key()]);",
+            "process.env.NODE_ENV = next(); observe(process.env.NODE_ENV);\n\
+             process.env.NODE_ENV++; delete process.env.NODE_ENV; observe(process.env[key()]);",
         )
         .unwrap();
-        assert_eq!(js.matches("process.env.NODE_ENV").count(), 3, "{js}");
-        assert!(js.contains("production"), "{js}");
-        assert!(js.contains("process.env[key()]"), "{js}");
+        assert_valid_esm(&js);
+        insta::assert_snapshot!("bundle_browser_define_mutations", js);
     }
 
     #[test]
     fn dynamic_imports_decode_literals_and_leave_expressions_at_runtime() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonicalize_or_keep(tmp.path());
-        fixture::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#).unwrap();
-        fixture::write(
-            pkg.join("index.js"),
-            r"
-            export const load = () => import('./\x6cazy.js');
-            export const computed = name => import('./' + name + '.js');
-        ",
-        )
-        .unwrap();
-        fixture::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';").unwrap();
-        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let (_tmp, pkg, registry) = setup_pkg(&[
+            ("package.json", r#"{"name":"ui","version":"1.0.0"}"#),
+            (
+                "index.js",
+                r"
+                export const load = () => import('./\x6cazy.js');
+                export const computed = name => import('./' + name + '.js');
+            ",
+            ),
+            ("lazy.js", "export const value = 'LAZY_MARKER';"),
+        ]);
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
         assert!(files[&pkg].contains(&PathBuf::from("lazy.js")));
@@ -252,7 +297,7 @@ mod tests {
         assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
     }
 
-    #[rstest::rstest]
+    #[rstest]
     #[case::options("import('./data.json', getOptions());", "data.json", "getOptions()")]
     #[case::parenthesized("import(('./lazy.js'), getOptions());", "lazy.js", "getOptions()")]
     #[case::phase("import.defer('./lazy.js');", "lazy.js", "import.defer(")]
@@ -261,12 +306,11 @@ mod tests {
         #[case] dependency: &str,
         #[case] retained: &str,
     ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonicalize_or_keep(tmp.path());
-        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(pkg.join("index.js"), source).unwrap();
-        fixture::write(pkg.join(dependency), "{}").unwrap();
-        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let (_tmp, pkg, registry) = setup_pkg(&[
+            ("package.json", r#"{"name":"ui"}"#),
+            ("index.js", source),
+            (dependency, "{}"),
+        ]);
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
         assert!(files[&pkg].contains(Path::new(dependency)));
@@ -277,17 +321,21 @@ mod tests {
         assert!(js.contains(retained), "{js}");
     }
 
-    #[rstest::rstest]
+    #[rstest]
     #[case::entry("index.js")]
     #[case::manifest("package.json")]
     #[case::resolver_probe("sub/package.json")]
     fn oversized_text_in_bundle_reports_path(#[case] input: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonicalize_or_keep(tmp.path());
-        fixture::create_dir(root.join("sub")).unwrap();
-        fixture::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(root.join("index.js"), "import './sub';").unwrap();
-        fixture::write(root.join("sub/index.js"), "").unwrap();
+        write_pkg_files(
+            &root,
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("index.js", "import './sub';"),
+                ("sub/index.js", ""),
+            ],
+        );
         let oversized = root.join(input);
         fixture::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
         let err = PackageRegistry::new(&[], &[root])
@@ -301,18 +349,19 @@ mod tests {
     }
 
     fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, BundleError> {
-        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(
-            pkg.join("index.js"),
-            "import data from './data.json'; globalThis.data = data;",
-        )
-        .unwrap();
-        fixture::write(pkg.join("data.json"), source).unwrap();
+        write_pkg_files(
+            pkg,
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("index.js", "import data from './data.json'; globalThis.data = data;"),
+                ("data.json", source),
+            ],
+        );
         let registry = PackageRegistry::new(&[], &[pkg.to_owned()]).unwrap();
         bundle_esm(&registry, &["ui/index.js".to_owned()])
     }
 
-    #[rstest::rstest]
+    #[rstest]
     #[case::expression(r#"(1, {"ok": true})"#)]
     #[case::comment("{} // comment")]
     #[case::empty("")]
@@ -330,11 +379,12 @@ mod tests {
         assert!(err.to_string().contains(&pkg.join("data.json").display().to_string()), "{err}");
     }
 
-    #[test]
-    fn json_module_limits_nesting_but_not_brackets_in_strings() {
+    #[rstest]
+    #[case::quoted_brackets(r#""\"[{""#)]
+    #[case::escaped_slash(r#""\\""#)]
+    fn json_module_limits_nesting_but_not_brackets_in_strings(#[case] inner: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        let quoted = r#""\"[{""#;
-        let nested = format!("{}{quoted}{}", "[".repeat(127), "]".repeat(127));
+        let nested = format!("{}{inner}{}", "[".repeat(127), "]".repeat(127));
         bundle_json_module(tmp.path(), &nested).unwrap();
         let err = bundle_json_module(tmp.path(), &format!("[{nested}]")).unwrap_err();
         assert!(
@@ -347,7 +397,8 @@ mod tests {
     fn json_module_leaves_large_exponents_to_json_parse() {
         let tmp = tempfile::tempdir().unwrap();
         let code = bundle_json_module(tmp.path(), "[1e400,-1e400]").unwrap().code;
-        assert!(code.contains("JSON.parse(") && code.contains("[1e400,-1e400]"), "{code}");
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_json_large_exponents", code);
     }
 
     #[test]
@@ -356,11 +407,8 @@ mod tests {
         let source = "\u{feff}{\"__proto__\": [true, null, 2], \"text\": \"a\u{2028}b\u{2029}c\"}";
         let code = bundle_json_module(tmp.path(), source).unwrap().code;
         assert!(!code.contains(['\u{feff}', '\u{2028}', '\u{2029}']), "{code}");
-        let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, &code, SourceType::mjs()).parse();
-        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-        assert!(code.contains("JSON.parse(") && code.contains("__proto__"), "{code}");
-        assert!(code.contains(r"\\u2028") && code.contains(r"\\u2029"), "{code}");
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_json_preserves_data", code);
     }
 
     #[test]
@@ -368,11 +416,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let outer = canonicalize_or_keep(tmp.path());
         let inner = outer.join("child");
-        fixture::create_dir(&inner).unwrap();
-        fixture::write(outer.join("package.json"), r#"{"name":"app"}"#).unwrap();
-        fixture::write(outer.join("index.js"), "import 'ui/button.js';").unwrap();
-        fixture::write(inner.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(inner.join("button.js"), "export const button = 1;").unwrap();
+        write_pkg_files(
+            &outer,
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                ("index.js", "import 'ui/button.js';"),
+                ("child/package.json", r#"{"name":"ui"}"#),
+                ("child/button.js", "export const button = 1;"),
+            ],
+        );
         let registry = PackageRegistry::new(&[], &[outer.clone(), inner.clone()]).unwrap();
         assert_eq!(
             reachable_package_files(&registry, &["app/index.js".to_owned()]).unwrap(),
@@ -387,21 +439,29 @@ mod tests {
     fn wide_graph_shares_one_cyclic_dependency_across_import_kinds() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = canonicalize_or_keep(tmp.path());
-        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(pkg.join("shared.js"), "import './index.js'; globalThis.sharedMarker();")
-            .unwrap();
         let branches = (0..64).map(|id| format!("branch{id}.js"));
-        let mut index = String::new();
-        branches.clone().for_each(|name| writeln!(index, "import './{name}';").unwrap());
-        fixture::write(pkg.join("index.js"), index).unwrap();
-        branches
+        let index = branches
+            .clone()
+            .map(|name| format!("import './{name}';"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        write_pkg_files(
+            &pkg,
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("shared.js", "import './index.js'; globalThis.sharedMarker();"),
+                ("index.js", &index),
+            ],
+        );
+        let (): () = branches
             .clone()
             .zip(
                 ["import './shared.js';", "import('./shared.js');", "require('./shared.js');"]
                     .into_iter()
                     .cycle(),
             )
-            .for_each(|(name, source)| fixture::write(pkg.join(name), source).unwrap());
+            .map(|(name, source)| fixture::write(pkg.join(name), source).unwrap())
+            .collect();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned(), "ui/branch0.js".to_owned()];
         let expected =
@@ -447,11 +507,8 @@ mod tests {
 
     #[test]
     fn invalid_script_is_traceable_but_fails_bundling_with_its_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonicalize_or_keep(tmp.path());
-        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        fixture::write(pkg.join("broken.js"), "const x = ;").unwrap();
-        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let (_tmp, pkg, registry) =
+            setup_pkg(&[("package.json", r#"{"name":"ui"}"#), ("broken.js", "const x = ;")]);
         let entries = ["ui/broken.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
         assert!(files[&pkg].contains(Path::new("broken.js")));
@@ -463,38 +520,43 @@ mod tests {
         );
     }
 
-    #[rstest::rstest]
-    #[case::current(".", true)]
-    #[case::parent("..", true)]
-    #[case::absolute("/entry.js", true)]
-    #[case::internal("#alias", true)]
-    #[case::dot_name(".hidden/entry.js", false)]
-    #[case::backslash(r"..\entry.js", false)]
-    fn local_imports_require_a_registered_owner(#[case] specifier: &str, #[case] local: bool) {
+    #[rstest]
+    fn local_imports_require_a_registered_owner(
+        #[values(".", "..", "/entry.js", "#alias")] specifier: &str,
+    ) {
         let registry = PackageRegistry::new(&[], &[]).unwrap();
-        let result =
-            registry.resolve_from_file(&browser_resolver(), Path::new("entry.js"), specifier);
-        if local {
-            assert!(result.unwrap_err().to_string().contains("outside registered packages"));
-        } else {
-            assert_eq!(result.unwrap(), None);
-        }
+        let err = registry
+            .resolve_from_file(&browser_resolver(), Path::new("entry.js"), specifier)
+            .unwrap_err();
+        assert!(err.to_string().contains("outside registered packages"), "{err}");
+    }
+
+    #[rstest]
+    fn non_local_specifiers_without_owner_return_none(
+        #[values(".hidden/entry.js", r"..\entry.js")] specifier: &str,
+    ) {
+        let registry = PackageRegistry::new(&[], &[]).unwrap();
+        let resolved = registry
+            .resolve_from_file(&browser_resolver(), Path::new("entry.js"), specifier)
+            .unwrap();
+        assert_eq!(resolved, None);
     }
 
     #[test]
     fn rejects_relative_traversal_and_unresolved_static_specifiers() {
         let tmp = tempfile::tempdir().unwrap();
-        let outside = tmp.path().join("outside.js");
-        fixture::write(&outside, "export const SECRET = 1;").unwrap();
         let pkg = tmp.path().join("pkg");
-        sofi_fs::create_dir_all(&pkg).unwrap();
-        fixture::write(
-            pkg.join("package.json"),
-            r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
-        )
-        .unwrap();
-        fixture::write(pkg.join("index.js"), "import '../outside.js'; export const ok = 1;")
-            .unwrap();
+        write_pkg_files(
+            tmp.path(),
+            &[
+                ("outside.js", "export const SECRET = 1;"),
+                (
+                    "pkg/package.json",
+                    r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
+                ),
+                ("pkg/index.js", "import '../outside.js'; export const ok = 1;"),
+            ],
+        );
 
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let escape_err = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap_err();
@@ -512,35 +574,331 @@ mod tests {
 
     #[test]
     fn anonymous_default_export_asi_and_cyclic_function_exports_bundle_cleanly() {
+        let code = bundle_pkg(
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,
+                ),
+                (
+                    "a.js",
+                    "import { useA } from './b.js';\n\
+                     export function ping() { return 'pong'; }\n\
+                     export default class {}\n\
+                     [useA()].join(',');\n",
+                ),
+                (
+                    "b.js",
+                    "import { ping } from './a.js';\n\
+                     export function useA() { return ping(); }\n",
+                ),
+            ],
+            &["ui/a.js"],
+        );
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_anon_default_asi_cycle", code);
+    }
+
+    #[test]
+    fn live_bindings_preserve_mutated_exports_default_and_indirect_calls() {
+        let code = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                (
+                    "counter.js",
+                    "export let count = 1;\n\
+                     export function inc() { count += 1; }\n\
+                     export function receiver() { return this; }\n\
+                     export default 'def-val';\n",
+                ),
+                (
+                    "index.js",
+                    "import def, { count, inc, receiver } from './counter.js';\n\
+                     globalThis.first = [def, count];\n\
+                     inc();\n\
+                     globalThis.second = [count, receiver()];\n",
+                ),
+            ],
+            &["ui/index.js"],
+        );
+        assert_only_expected_globals(&code);
+        insta::assert_snapshot!("bundle_live_bindings_mutations_and_indirect_calls", code);
+    }
+
+    #[test]
+    fn live_bindings_support_export_before_import_shorthand_writes_and_shadowing() {
+        let code = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("a.js", "export let x = 10; export function bump() { x = 20; }\n"),
+                ("reexport.js", "export { x };\nimport { x } from './a.js';\n"),
+                (
+                    "index.js",
+                    "import { x, bump } from './a.js';\n\
+                     import { x as reX } from './reexport.js';\n\
+                     function shadowed(x) { return x + 1; }\n\
+                     globalThis.out = [{ x }, reX, shadowed(5)];\n\
+                     bump();\n\
+                     globalThis.failAssign = () => { x = 99; };\n\
+                     globalThis.failDestructure = obj => { ({ x } = obj); };\n",
+                ),
+            ],
+            &["ui/index.js"],
+        );
+        assert_only_expected_globals(&code);
+        insta::assert_snapshot!("bundle_live_bindings_reexport_shorthand_and_shadowing", code);
+    }
+
+    #[test]
+    fn dynamic_import_uses_deferred_microtask_helper_and_tree_shakes_when_unused() {
+        let (_tmp, _pkg, registry) = setup_pkg(&[
+            ("package.json", r#"{"name":"ui"}"#),
+            ("lazy.js", "export const value = 'LAZY_DEFERRED';"),
+            (
+                "index.js",
+                "const Promise = { resolve() { throw new Error('shadowed'); } };\n\
+                 export const load = () => import('./lazy.js');\n",
+            ),
+            ("static.js", "export const ok = 1;"),
+        ]);
+
+        let dynamic_code = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap().code;
+        let alloc = Allocator::default();
+        let parsed = Parser::new(&alloc, &dynamic_code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{:?}\n{dynamic_code}", parsed.diagnostics);
+        assert!(parsed.module_record.dynamic_imports.is_empty(), "{dynamic_code}");
+        insta::assert_snapshot!("bundle_dynamic_import_deferred", dynamic_code);
+
+        let static_code = bundle_esm(&registry, &["ui/static.js".to_owned()]).unwrap().code;
+        insta::assert_snapshot!("bundle_dynamic_import_tree_shaken", static_code);
+    }
+
+    #[test]
+    fn deep_module_chain_traces_bundles_and_unwinds_errors_without_stack_overflow() {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = tmp.path().join("pkg");
-        sofi_fs::create_dir_all(&pkg).unwrap();
-        fixture::write(
-            pkg.join("package.json"),
-            r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,
-        )
-        .unwrap();
-        fixture::write(
-            pkg.join("a.js"),
-            "import { useA } from './b.js';\n\
-             export function ping() { return 'pong'; }\n\
-             export default class {}\n\
-             [useA()].join(',');\n",
-        )
-        .unwrap();
-        fixture::write(
-            pkg.join("b.js"),
-            "import { ping } from './a.js';\n\
-             export function useA() { return ping(); }\n",
-        )
-        .unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"deep"}"#).unwrap();
+        let depth = 2500_usize;
+        write_deep_chain(&pkg, depth);
+        let leaf = pkg.join(format!("m{}.js", depth - 1));
+        fixture::write(&leaf, "export const v = 'DEEP_CHAIN_LEAF';\n").unwrap();
 
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
-        let bundled = bundle_esm(&registry, &["ui/a.js".to_owned()]).unwrap();
-        assert!(bundled.code.contains("pong"), "{}", bundled.code);
+        let entries = ["deep/m0.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert_eq!(files[&pkg].len(), depth);
+        let code = bundle_esm(&registry, &entries).unwrap().code;
+        assert!(code.contains("DEEP_CHAIN_LEAF"));
+        assert_valid_esm(&code);
 
-        let alloc = Allocator::default();
-        let parsed = Parser::new(&alloc, &bundled.code, SourceType::mjs()).parse();
-        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        fixture::write(leaf, "import './missing.js';\n").unwrap();
+        let err = bundle_esm(&registry, &entries).unwrap_err();
+        assert!(matches!(err, BundleError::Resolve(_)), "{err}");
+        assert!(err.to_string().contains("missing.js"), "{err}");
+    }
+
+    fn write_deep_chain(pkg: &Path, depth: usize) {
+        let (): () = (0..depth - 1).map(|idx| write_chain_hop(pkg, idx)).collect();
+    }
+
+    fn write_chain_hop(pkg: &Path, idx: usize) {
+        let next = idx + 1;
+        fixture::write(
+            pkg.join(format!("m{idx}.js")),
+            format!("export {{ v }} from './m{next}.js';\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn prunes_unused_exports_inside_reached_module_and_keeps_side_effects() {
+        let code = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                (
+                    "util.js",
+                    "globalThis.__ran = 1;\n\
+                     export function used() { return 'USED_OK'; }\n\
+                     export function unusedHeavyMarker() { return 'UNUSED_HEAVY_MARKER'; }\n\
+                     export class UnusedClassMarker {}\n\
+                     export const UNUSED_CONST = 'UNUSED_CONST_MARKER';\n\
+                     export default { marker: 'UNUSED_DEFAULT_MARKER' };\n",
+                ),
+                (
+                    "anon.js",
+                    "const keep = 1;\n\
+                     export function ok() { return keep; }\n\
+                     export default function() { return 'UNUSED_ANON_FN_MARKER'; }\n",
+                ),
+                (
+                    "index.js",
+                    "import { used } from './util.js';\n\
+                     import { ok } from './anon.js';\n\
+                     export const out = used() + ':' + ok();\n",
+                ),
+            ],
+            &["ui/index.js"],
+        );
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_prunes_unused_exports_keeps_side_effects", code);
+    }
+
+    #[rstest]
+    #[case::pkg_side_effects_false(
+        "bundle_barrel_pkg_side_effects_false",
+        r#"{"name":"ui","sideEffects":false}"#,
+        "globalThis.SIDE_EFFECT_MARKER = 1;\nexport function unused() { return 'UNUSED_PKG_PURE'; }\n"
+    )]
+    #[case::ast_pure_without_manifest_flag(
+        "bundle_barrel_ast_pure",
+        r#"{"name":"ui"}"#,
+        "class Base {}\n\
+         export class PureUnused extends Base {}\n\
+         export function pureUnusedFn() { return 'AST_PURE_UNUSED'; }\n\
+         export const PURE_CONST = 'AST_PURE_CONST';\n\
+         export default class {}\n"
+    )]
+    #[case::ast_impure_custom_elements_define(
+        "bundle_barrel_ast_impure_custom_elements",
+        r#"{"name":"ui"}"#,
+        "customElements.define('x-side', class extends HTMLElement {});\n\
+         export function unusedExport() { return 'IMPURE_UNUSED_EXPORT'; }\n"
+    )]
+    fn barrel_compacts_unused_modules_with_side_effects_false_or_pure_ast(
+        #[case] snap: &str,
+        #[case] manifest: &str,
+        #[case] unused_src: &str,
+    ) {
+        let (_tmp, pkg, registry) = setup_pkg(&[
+            ("package.json", manifest),
+            ("used.js", "export function used() { return 'BARREL_USED'; }\n"),
+            ("unused.js", unused_src),
+            ("barrel.js", "export { used } from './used.js';\nexport * from './unused.js';\n"),
+            ("index.js", "import { used } from './barrel.js';\nexport const result = used();\n"),
+        ]);
+        let entries = ["ui/index.js".to_owned()];
+        // Unbundled `--used` must still report all traced files.
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert!(files[&pkg].contains(Path::new("unused.js")));
+
+        let code = bundle_esm(&registry, &entries).unwrap().code;
+        assert_valid_esm(&code);
+        insta::assert_snapshot!(snap, code);
+    }
+
+    #[test]
+    fn star_and_reexport_barrels_and_dead_export_pure_imports_are_pruned() {
+        let code = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("a.js", "export const fromA = 'FROM_A';\n"),
+                ("b.js", "export const fromB = 'FROM_B_UNUSED';\n"),
+                ("c.js", "export const fromC = 'FROM_C_UNUSED';\n"),
+                (
+                    "dead_consumer.js",
+                    "import { fromC } from './c.js';\n\
+                     export function alive() { return 'ALIVE_OK'; }\n\
+                     export function dead() { return fromC; }\n",
+                ),
+                (
+                    "reexport.js",
+                    "import { fromA } from './a.js';\n\
+                     import { fromB } from './b.js';\n\
+                     export { fromA, fromB };\n\
+                     export * from './b.js';\n",
+                ),
+                (
+                    "index.js",
+                    "import { fromA } from './reexport.js';\n\
+                     import { alive } from './dead_consumer.js';\n\
+                     export const value = fromA + ':' + alive();\n",
+                ),
+            ],
+            &["ui/index.js"],
+        );
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_star_reexport_barrel_pruned", code);
+    }
+
+    #[test]
+    fn cascade_tree_shaking_prunes_transitive_pure_dependencies() {
+        let code = bundle_pkg(
+            &[
+                ("package.json", r#"{"name":"ui"}"#),
+                ("d.js", "export const fromD = 'FROM_D_CASCADE';\n"),
+                (
+                    "c.js",
+                    "import { fromD } from './d.js';\n\
+                     export function fromC() { return fromD + '_C'; }\n",
+                ),
+                (
+                    "consumer.js",
+                    "import { fromC } from './c.js';\n\
+                     export function alive() { return 'LIVE_BRANCH'; }\n\
+                     export function dead() { return fromC(); }\n",
+                ),
+                (
+                    "index.js",
+                    "import { alive } from './consumer.js';\n\
+                     globalThis.out = alive();\n",
+                ),
+            ],
+            &["ui/index.js"],
+        );
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_cascade_tree_shaking", code);
+    }
+
+    #[test]
+    fn side_effects_globs_and_node_modules_boundary_respect_package_root() {
+        let (_tmp, pkg, registry) = setup_pkg(&[
+            ("package.json", r#"{"name":"ui","sideEffects":["*.css","./src/init.js"]}"#),
+            ("styles.css", "body {}"),
+            ("sub/theme.css", "a {}"),
+            ("sub/init.js", "export const sub = 1;"),
+            ("node_modules/nested/pure.js", "export const n = 1;"),
+            ("src/pure.js", "export const used = 'GLOB_USED';"),
+            (
+                "src/dead_pure.js",
+                "globalThis.DEAD_PURE = 1;\nexport const unused = 'DEAD_PURE_MARKER';\n",
+            ),
+            (
+                "src/init.js",
+                "globalThis.INIT_KEPT = 1;\nexport const initMarker = 'UNUSED_INIT_MARKER';\n",
+            ),
+            (
+                "barrel.js",
+                "export { used } from './src/pure.js';\n\
+                 export { unused } from './src/dead_pure.js';\n\
+                 export { initMarker } from './src/init.js';\n",
+            ),
+            ("index.js", "import { used } from './barrel.js';\nexport const out = used();\n"),
+        ]);
+
+        assert!(!registry.is_package_side_effect_free(&pkg.join("styles.css")));
+        assert!(!registry.is_package_side_effect_free(&pkg.join("sub/theme.css")));
+        assert!(!registry.is_package_side_effect_free(&pkg.join("src/init.js")));
+        assert!(registry.is_package_side_effect_free(&pkg.join("sub/init.js")));
+        assert!(registry.is_package_side_effect_free(&pkg.join("src/pure.js")));
+        assert!(!registry.is_package_side_effect_free(&pkg.join("node_modules/nested/pure.js")));
+
+        let code = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap().code;
+        assert_valid_esm(&code);
+        insta::assert_snapshot!("bundle_side_effects_globs", code);
+    }
+
+    #[test]
+    fn resolved_package_reads_side_effects_from_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"pin","sideEffects":false}"#).unwrap();
+        let manifest: sofi_core::package_json::PackageJson =
+            serde_json::from_str(r#"{"name":"pin"}"#).unwrap();
+        let registered = RegisteredPackage::resolved(&pkg, &manifest);
+        let pin_name: sofi_types::package_name::PackageName = "pin".parse().unwrap();
+        let registry =
+            preloaded(Vec::new(), BTreeMap::from([(pin_name, registered)]), BTreeMap::new())
+                .unwrap();
+        assert!(registry.is_package_side_effect_free(&pkg.join("any.js")));
     }
 }

@@ -76,7 +76,7 @@ pub(in crate::engine) fn declaration(
             impl core::str::FromStr for #name {
                 type Err = core::convert::Infallible;
 
-                fn from_str(value: &str) -> Result<Self, Self::Err> {
+                fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
                     Ok(match value {
                         #(#parse_arms)*
                         other => Self::#fallback(other.to_owned()),
@@ -140,7 +140,7 @@ fn serde_impls(name: &Ident) -> TokenStream {
                 struct Visitor;
 
                 impl ::serde::de::Visitor<'_> for Visitor {
-                    type Value = #name;
+                    type Value = self::#name;
 
                     fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                         formatter.write_str("a string")

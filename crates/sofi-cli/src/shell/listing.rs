@@ -8,6 +8,12 @@ use std::{
 
 use sofi_core::file::{self, Cause};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirPresence {
+    Exists,
+    Missing,
+}
+
 /// Lists package files, including explicitly selected bundles in test or documentation folders.
 pub(crate) fn package_files(
     package_root: &Path,
@@ -41,6 +47,9 @@ fn output_within_package(
     package_root: &Path,
     vendor_root: &Path,
 ) -> Result<Option<PathBuf>, file::Error> {
+    if real_directory(vendor_root)? == DirPresence::Missing {
+        return Ok(None);
+    }
     let output = match fs::canonicalize(vendor_root) {
         Ok(real) => real,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -67,30 +76,36 @@ pub(crate) fn vendored_files(
     destination: &Path,
     vendor_root: &Path,
 ) -> Result<Vec<PathBuf>, file::Error> {
-    if vendor_dir_exists(destination, vendor_root)? {
-        walk(destination, visit_vendored_entry).map(|files| relative_paths(destination, &files))
-    } else {
-        Ok(Vec::new())
+    match vendor_dir_exists(destination, vendor_root)? {
+        DirPresence::Exists => {
+            walk(destination, visit_vendored_entry).map(|files| relative_paths(destination, &files))
+        }
+        DirPresence::Missing => Ok(Vec::new()),
     }
 }
 
 /// Checks the output path from its root down so even a dangling scope link is reported.
-fn vendor_dir_exists(destination: &Path, vendor_root: &Path) -> Result<bool, file::Error> {
+fn vendor_dir_exists(destination: &Path, vendor_root: &Path) -> Result<DirPresence, file::Error> {
     if destination != vendor_root
         && let Some(parent) =
             destination.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(vendor_root))
-        && !vendor_dir_exists(parent, vendor_root)?
+        && vendor_dir_exists(parent, vendor_root)? == DirPresence::Missing
     {
-        return Ok(false);
+        return Ok(DirPresence::Missing);
     }
-    match fs::symlink_metadata(destination) {
+    real_directory(destination)
+}
+
+// A trailing slash or `/.` would make the OS follow a final link even for lstat.
+pub(crate) fn real_directory(destination: &Path) -> Result<DirPresence, file::Error> {
+    match fs::symlink_metadata(destination.components().as_path()) {
         Ok(meta) if meta.is_symlink() => Err(file::Error::Symlink { link: destination.to_owned() }),
-        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(meta) if meta.is_dir() => Ok(DirPresence::Exists),
         Ok(_) => Err(file::Error::Read {
             path: destination.to_owned(),
             cause: ErrorKind::NotADirectory.into(),
         }),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(DirPresence::Missing),
         Err(error) => {
             Err(file::Error::Read { path: destination.to_owned(), cause: Cause::from(&error) })
         }
@@ -113,22 +128,6 @@ fn visit_vendored_entry(entry: &DirEntry) -> Result<Vec<PathBuf>, file::Error> {
     }
 }
 
-enum ItemsOrError<I, E> {
-    Items(I),
-    Error(Option<E>),
-}
-
-impl<T, I: Iterator<Item = T>, E> Iterator for ItemsOrError<I, E> {
-    type Item = Result<T, E>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Items(iter) => iter.next().map(Ok),
-            Self::Error(err) => err.take().map(Err),
-        }
-    }
-}
-
 /// The files under `dir`, each with `dir` in front.
 fn walk(
     dir: &Path,
@@ -136,13 +135,11 @@ fn walk(
 ) -> Result<Vec<PathBuf>, file::Error> {
     let unreadable =
         |error: io::Error| file::Error::Read { path: dir.to_owned(), cause: Cause::from(&error) };
-    fs::read_dir(dir)
+    let groups = fs::read_dir(dir)
         .map_err(unreadable)?
-        .flat_map(|result| match result.map_err(unreadable).and_then(|entry| visit(&entry)) {
-            Ok(paths) => ItemsOrError::Items(paths.into_iter()),
-            Err(error) => ItemsOrError::Error(Some(error)),
-        })
-        .collect()
+        .map(|entry| visit(&entry.map_err(unreadable)?))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(groups.into_iter().flatten().collect())
 }
 
 /// The files of one directory `entry`: itself, or those under it.

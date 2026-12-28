@@ -1,0 +1,29 @@
+error: invalid hx-boost value `yes`; expected `true` or `false`
+  --> tests/ui_htmx/invalid_values.rs:11:79
+   |
+11 |     let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; form hx-boost="yes" {});
+   |                                                                               ^^^^^
+
+error: invalid hx-target value `closest`; expected a selector, e.g. `this`, `#panel` or `closest form`
+  --> tests/ui_htmx/invalid_values.rs:12:86
+   |
+12 |     let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; ui-button hx-target=("closest"););
+   |                                                                                      ^^^^^^^^^
+
+error: invalid hx-trigger value `click delay:soon`; expected an interval after `delay:` or `throttle:`, e.g. `delay:150ms`
+  --> tests/ui_htmx/invalid_values.rs:14:83
+   |
+14 |         kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; kit-notice hx-trigger="click delay:soon";);
+   |                                                                                   ^^^^^^^^^^^^^^^^^^
+
+error: invalid hx-sync value `this:unknown`; expected `drop`, `abort`, `replace` or `queue` with optional `first`, `last` or `all`
+  --> tests/ui_htmx/invalid_values.rs:15:79
+   |
+15 |     let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; form hx-sync=("this:unknown") {});
+   |                                                                               ^^^^^^^^^^^^^^
+
+error: invalid hx-swap value `swap:soon`; use a nonnegative decimal for swap: or settle: (e.g. 100, 50ms, 0.5s or 1m)
+  --> tests/ui_htmx/invalid_values.rs:16:83
+   |
+16 |     let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; ui-button hx-swap="swap:soon";);
+   |                                                                                   ^^^^^^^^^^^

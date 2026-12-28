@@ -1,11 +1,14 @@
-//! Compiles a single include containing both libraries, a safe Askama head and the Axum routes.
+//! Compiles a single include containing both libraries, a safe Maud head and the Axum routes.
 include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
 #[cfg(test)]
 mod tests {
     use axum::http::{
         Request, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
+        header::{
+            ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+            VARY,
+        },
     };
     use sha2::{Digest as _, Sha256};
     use tower::ServiceExt as _;
@@ -42,7 +45,7 @@ mod tests {
         assert_eq!(dir.is_absolute(), cfg!(debug_assertions));
         assert!(dir.ends_with("sofi-assets"));
         let _fragment = lib_notice_kit::AcmeNotice::new();
-        let _head: askama::filters::Safe<&'static str> = bundle_head_markup();
+        let _head: maud::PreEscaped<&'static str> = bundle_head_markup();
         let js = std::str::from_utf8(BUNDLE_BYTES).unwrap_or_default();
         assert!(js.contains(concat!("acme-", "notice")));
         assert!(js.contains(concat!("x-", "spinner")));
@@ -53,7 +56,7 @@ mod tests {
 
     #[test]
     fn head_points_to_the_embedded_bundle_and_only_reloads_in_debug() {
-        let askama::filters::Safe(head) = bundle_head_markup();
+        let maud::PreEscaped(head) = bundle_head_markup();
         let script = format!(r#"<script type="module" src="/vendor/{BUNDLE_FILENAME}"></script>"#);
         assert!(head.contains(&script));
         assert!(head.contains("customElements.whenDefined"));
@@ -175,5 +178,75 @@ mod tests {
             response.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
             Some(cache)
         );
+    }
+
+    #[tokio::test]
+    async fn negotiates_gzip_with_vary_and_raw_fallback() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let bundle_url = format!("/vendor/{BUNDLE_FILENAME}");
+        let gz_js = send(Request::get(&bundle_url).header(ACCEPT_ENCODING, "gzip")).await?;
+        check_headers(
+            &gz_js,
+            "text/javascript; charset=utf-8",
+            "public, max-age=31536000, immutable",
+        );
+        assert_eq!(
+            gz_js.headers().get(CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gz_js.headers().get(VARY).and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        let gz_body = axum::body::to_bytes(gz_js.into_body(), BUNDLE_BYTES.len() + 64).await?;
+        assert!(gz_body.starts_with(&[0x1f, 0x8b]));
+        assert!(gz_body.len() < BUNDLE_BYTES.len());
+
+        let q_js =
+            send(Request::get(&bundle_url).header(ACCEPT_ENCODING, "br, gzip;q=0.8")).await?;
+        assert_eq!(
+            q_js.headers().get(CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+
+        let rejected = send(Request::get(&bundle_url).header(ACCEPT_ENCODING, "gzip;q=0")).await?;
+        check_headers(
+            &rejected,
+            "text/javascript; charset=utf-8",
+            "public, max-age=31536000, immutable",
+        );
+        assert!(rejected.headers().get(CONTENT_ENCODING).is_none());
+        assert_eq!(
+            rejected.headers().get(VARY).and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        let raw_body = axum::body::to_bytes(rejected.into_body(), BUNDLE_BYTES.len()).await?;
+        check_bytes(raw_body.as_ref(), BUNDLE_BYTES);
+
+        let css_url = "/vendor/@acme/kit@1.0.0/dist/theme.css";
+        let css = include_bytes!("../../fixtures/sync-kit/dist/theme.css");
+        let gz_css = send(Request::get(css_url).header(ACCEPT_ENCODING, "gzip")).await?;
+        check_headers(&gz_css, "text/css; charset=utf-8", "no-cache");
+        assert_eq!(
+            gz_css.headers().get(CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gz_css.headers().get(VARY).and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        let gz_css_body = axum::body::to_bytes(gz_css.into_body(), css.len() + 64).await?;
+        assert!(gz_css_body.starts_with(&[0x1f, 0x8b]));
+
+        let not_modified = send(
+            Request::get(css_url).header(ACCEPT_ENCODING, "gzip").header(IF_NONE_MATCH, etag(css)),
+        )
+        .await?;
+        assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            not_modified.headers().get(VARY).and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        Ok(())
     }
 }

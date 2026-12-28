@@ -264,13 +264,8 @@ pub(in crate::model::eval) fn matches(text: &str, pattern: &TemplatePattern) -> 
 }
 
 fn match_hole<'s>(rest: &'s str, hole: HoleKind, separator: &str) -> Option<&'s str> {
-    let end = if separator.is_empty() { rest.len() } else { separator_start(rest, separator)? };
-    let chunk = rest.get(..end)?;
-    accepts(hole, chunk).then(|| rest.get(end + separator.len()..)).flatten()
-}
-
-fn separator_start(rest: &str, separator: &str) -> Option<usize> {
-    rest.find(separator)
+    let (chunk, tail) = if separator.is_empty() { (rest, "") } else { rest.split_once(separator)? };
+    accepts(hole, chunk).then_some(tail)
 }
 
 fn accepts(hole: HoleKind, chunk: &str) -> bool {

@@ -1,0 +1,15 @@
+---
+source: crates/sofi-cli/tests/registry_set.rs
+expression: "fs::read_to_string(config).unwrap()"
+---
+[registries.source]
+url = 'https://old.example/'
+scopes = [
+  '@two' # keep two
+]
+[registries.target]
+url = 'https://new.example/'
+scopes = [
+  '@three', # keep three
+  "@one"
+]

@@ -1,6 +1,7 @@
 // shared test helpers, and a tiny npm registry: the packuments and tarballs of
-// `tests/fixtures/registry` (rebuilt by `crates/sofi-cli/tests/fixtures/registry-fixtures.sh`) over HTTP
-// on a free local port, with an optional required bearer token.
+// `tests/fixtures/registry` (rebuilt with `SOFI_BLESS=1 cargo test -p sofi-cli --test it
+// support::tests::regenerate_registry_fixtures`) over HTTP on a free local port, with an optional
+// required bearer token.
 
 use std::{
     io,
@@ -88,16 +89,12 @@ impl MiniRegistry {
     }
 
     /// `sofi add` of `specs` with this registry as the default one, with
-    /// `token` as its token when there is one.
+    /// `token` as `SOFI_REGISTRY_TOKEN` when there is one.
     pub(crate) fn add(&self, specs: &[&str], token: Option<&str>) -> io::Result<AddRun> {
-        let npmrc = format!(
-            "registry={}\n{}",
-            self.url,
-            token
-                .map(|token| format!("//{}/:_authToken={token}\n", self.host()))
-                .unwrap_or_default()
-        );
-        add(&npmrc, "", &[], specs)
+        let config = format!("registry = {:?}\n", self.url);
+        let env = token.map(|token| ("SOFI_REGISTRY_TOKEN", token));
+        let vars: Vec<_> = env.into_iter().collect();
+        add(&config, &vars, specs)
     }
 }
 
@@ -115,18 +112,14 @@ impl Deref for AddRun {
     }
 }
 
-/// `sofi add` of each of `specs` in turn in a project whose `.npmrc` says
-/// `project` and a home whose `.npmrc` says `home`, with only `env` in its
-/// environment and the cache in the project.
-pub(crate) fn add(
-    project: &str,
-    home: &str,
-    env: &[(&str, &str)],
-    specs: &[&str],
-) -> io::Result<AddRun> {
+/// `sofi add` of each of `specs` in turn in a project whose `sofi.toml` says
+/// `config` (absent when empty), with only `env` in its environment and the
+/// cache in the project.
+pub(crate) fn add(config: &str, env: &[(&str, &str)], specs: &[&str]) -> io::Result<AddRun> {
     let (project_dir, home_dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
-    std::fs::write(project_dir.path().join(".npmrc"), project)?;
-    std::fs::write(home_dir.path().join(".npmrc"), home)?;
+    if !config.is_empty() {
+        std::fs::write(project_dir.path().join("sofi.toml"), config)?;
+    }
     let output = specs
         .iter()
         .try_fold(None, |_, spec| {
@@ -193,9 +186,274 @@ fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'stat
         .unwrap_or(("401 Unauthorized", Vec::new()))
 }
 
+struct PackageSpec<'a> {
+    name: &'a str,
+    latest: &'a str,
+    releases: &'a [(&'a str, &'a [(&'a str, &'a str)])],
+    legacy_alias: Option<&'a str>,
+}
+
+const REGISTRY_PACKAGES: &[PackageSpec<'static>] = &[
+    PackageSpec {
+        name: "lit",
+        latest: "3.3.1",
+        releases: &[("2.8.0", &[]), ("3.0.0", &[]), ("3.1.0", &[]), ("3.3.1", &[])],
+        legacy_alias: Some("v3.0.0"),
+    },
+    PackageSpec {
+        name: "@acme/icons",
+        latest: "1.2.0",
+        releases: &[("1.0.0", &[]), ("1.2.0", &[]), ("2.0.0", &[])],
+        legacy_alias: None,
+    },
+    PackageSpec {
+        name: "@acme/ui-kit",
+        latest: "1.1.0",
+        releases: &[
+            ("1.0.0", &[("@acme/icons", "^1.0.0"), ("lit", "^3.0.0")]),
+            ("1.1.0", &[("@acme/icons", "^1.0.0"), ("lit", "^3.1.0")]),
+        ],
+        legacy_alias: None,
+    },
+    PackageSpec {
+        name: "@acme/legacy",
+        latest: "1.0.0",
+        releases: &[("1.0.0", &[("lit", "^2.0.0")])],
+        legacy_alias: None,
+    },
+    PackageSpec {
+        name: "@types/acme-tiny",
+        latest: "1.0.0",
+        releases: &[("1.0.0", &[])],
+        legacy_alias: None,
+    },
+];
+
+fn deps_value(deps: &[(&str, &str)]) -> serde_json::Value {
+    let map: serde_json::Map<String, serde_json::Value> = deps
+        .iter()
+        .map(|(pkg, range)| ((*pkg).to_owned(), serde_json::Value::String((*range).to_owned())))
+        .collect();
+    serde_json::Value::Object(map)
+}
+
+fn ui_kit_field(
+    key: &str,
+    value: &serde_json::Value,
+    name: &str,
+    version_and_deps: (&str, &[(&str, &str)]),
+) -> serde_json::Value {
+    match key {
+        "name" => serde_json::Value::String(name.to_owned()),
+        "version" => serde_json::Value::String(version_and_deps.0.to_owned()),
+        "dependencies" => deps_value(version_and_deps.1),
+        _ => value.clone(),
+    }
+}
+
+fn ui_kit_package_json(
+    repo: &Path,
+    name: &str,
+    version: &str,
+    deps: &[(&str, &str)],
+) -> io::Result<Vec<u8>> {
+    let raw = std::fs::read_to_string(repo.join("tests/fixtures/ui-kit/package.json"))?;
+    let value: serde_json::Value = serde_json::from_str(&raw).map_err(io::Error::other)?;
+    let object = value.as_object().ok_or_else(|| io::Error::other("expected JSON object"))?;
+    let updated: serde_json::Map<String, serde_json::Value> = object
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "private" | "devDependencies"))
+        .map(|(key, val)| (key.clone(), ui_kit_field(key, val, name, (version, deps))))
+        .collect();
+    let json = serde_json::to_string_pretty(&serde_json::Value::Object(updated))
+        .map_err(io::Error::other)?;
+    Ok(format!("{json}\n").into_bytes())
+}
+
+fn collect_dist_entry(root: &Path, path: &Path, name: &str) -> io::Result<Vec<(PathBuf, Vec<u8>)>> {
+    if sofi_test_common::fixture::is_dir(path)? {
+        return collect_dist_files(root, path, name);
+    }
+    let rel = Path::new("dist").join(path.strip_prefix(root).map_err(io::Error::other)?);
+    let text = std::fs::read_to_string(path)?.replace("@sofi-fixtures/ui-kit", name);
+    Ok(vec![(rel, text.into_bytes())])
+}
+
+fn collect_dist_files(root: &Path, dir: &Path, name: &str) -> io::Result<Vec<(PathBuf, Vec<u8>)>> {
+    sofi_test_common::fixture::entries(dir)?.into_iter().try_fold(Vec::new(), |acc, path| {
+        let items = collect_dist_entry(root, &path, name)?;
+        Ok(acc.into_iter().chain(items).collect())
+    })
+}
+
+fn package_files(
+    repo: &Path,
+    name: &str,
+    version: &str,
+    deps: &[(&str, &str)],
+) -> io::Result<Vec<(PathBuf, Vec<u8>)>> {
+    if name == "@acme/ui-kit" {
+        let pkg_json = ui_kit_package_json(repo, name, version, deps)?;
+        let dist = repo.join("tests/fixtures/ui-kit/dist");
+        let files = collect_dist_files(&dist, &dist, name)?;
+        return Ok(std::iter::once((PathBuf::from("package.json"), pkg_json))
+            .chain(files)
+            .collect());
+    }
+    let (entry_key, entry_file, body) = if name.starts_with("@types/") {
+        ("types", "index.d.ts", "export declare const tiny: number;\n")
+    } else {
+        ("main", "index.js", "export {};\n")
+    };
+    let pkg_json = serde_json::json!({
+        "name": name,
+        "version": version,
+        entry_key: entry_file,
+        "dependencies": deps_value(deps),
+    });
+    let json = serde_json::to_string_pretty(&pkg_json).map_err(io::Error::other)?;
+    Ok(vec![
+        (PathBuf::from("package.json"), format!("{json}\n").into_bytes()),
+        (PathBuf::from(entry_file), body.as_bytes().to_vec()),
+    ])
+}
+
+fn build_tgz(files: &[(PathBuf, Vec<u8>)]) -> io::Result<Vec<u8>> {
+    let encoder = flate2::GzBuilder::new().mtime(0).write(Vec::new(), flate2::Compression::best());
+    let mut archive = tar::Builder::new(encoder);
+    for (rel, bytes) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(u64::try_from(bytes.len()).map_err(io::Error::other)?);
+        header.set_mode(0o644);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mtime(946_684_800);
+        header.set_cksum();
+        archive.append_data(&mut header, Path::new("package").join(rel), bytes.as_slice())?;
+    }
+    archive.into_inner()?.finish()
+}
+
+fn write_release(
+    out: &Path,
+    repo: &Path,
+    name: &str,
+    version_and_deps: (&str, &[(&str, &str)]),
+) -> io::Result<(String, serde_json::Value)> {
+    let (version, deps) = version_and_deps;
+    let base = name.rsplit('/').next().unwrap_or(name);
+    let files = package_files(repo, name, version, deps)?;
+    let tgz = build_tgz(&files)?;
+    let integrity = format!("sha512-{}", BASE64.encode(&Sha512::digest(&tgz)));
+    let tgz_dir = out.join("tarballs").join(name);
+    std::fs::create_dir_all(&tgz_dir)?;
+    std::fs::write(tgz_dir.join(format!("{base}-{version}.tgz")), &tgz)?;
+    let entry = serde_json::json!({
+        "name": name,
+        "version": version,
+        "dependencies": deps_value(deps),
+        "dist": {
+            "tarball": format!("{{registry}}/tarballs/{name}/{base}-{version}.tgz"),
+            "integrity": integrity,
+        },
+    });
+    Ok((version.to_owned(), entry))
+}
+
+fn write_packument(out: &Path, repo: &Path, spec: &PackageSpec<'_>) -> io::Result<()> {
+    let releases = spec
+        .releases
+        .iter()
+        .map(|release| write_release(out, repo, spec.name, *release))
+        .collect::<io::Result<Vec<_>>>()?;
+    let legacy = spec.legacy_alias.into_iter().map(|alias| {
+        let entry = serde_json::json!({
+            "dist": {
+                "tarball": "{registry}/unused",
+                "shasum": "0000000000000000000000000000000000000000",
+            },
+        });
+        (alias.to_owned(), entry)
+    });
+    let versions: serde_json::Map<String, serde_json::Value> =
+        releases.into_iter().chain(legacy).collect();
+    let packument = serde_json::json!({
+        "name": spec.name,
+        "dist-tags": { "latest": spec.latest },
+        "versions": serde_json::Value::Object(versions),
+    });
+    let path = out.join("packuments").join(format!("{}.json", spec.name));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(&packument).map_err(io::Error::other)?;
+    std::fs::write(path, format!("{json}\n"))
+}
+
+pub(crate) fn generate_registry_fixtures(out: &Path) -> io::Result<()> {
+    if out.exists() {
+        std::fs::remove_dir_all(out)?;
+    }
+    std::fs::create_dir_all(out)?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for spec in REGISTRY_PACKAGES {
+        write_packument(out, &repo, spec)?;
+    }
+    Ok(())
+}
+
+fn verify_release_fixture(out: &Path, packument: &serde_json::Value, version: &str) -> TestResult {
+    let dist = packument
+        .get("versions")
+        .and_then(|versions| versions.get(version))
+        .and_then(|entry| entry.get("dist"))
+        .ok_or("missing version dist")?;
+    let tarball_url =
+        dist.get("tarball").and_then(serde_json::Value::as_str).ok_or("missing tarball URL")?;
+    let rel = tarball_url.strip_prefix("{registry}/").ok_or("unexpected tarball URL")?;
+    let bytes = std::fs::read(out.join(rel))?;
+    let expected = format!("sha512-{}", BASE64.encode(&Sha512::digest(&bytes)));
+    let actual = dist.get("integrity").and_then(serde_json::Value::as_str);
+    (actual == Some(expected.as_str())).then_some(()).ok_or("integrity mismatch")?;
+    Ok(())
+}
+
+fn verify_package_fixture(out: &Path, spec: &PackageSpec<'_>) -> TestResult {
+    let packument_path = out.join("packuments").join(format!("{}.json", spec.name));
+    let packument: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(packument_path)?)?;
+    let latest = packument
+        .get("dist-tags")
+        .and_then(|tags| tags.get("latest"))
+        .and_then(serde_json::Value::as_str);
+    (latest == Some(spec.latest)).then_some(()).ok_or("latest dist-tag mismatch")?;
+    for (version, _) in spec.releases {
+        verify_release_fixture(out, &packument, version)?;
+    }
+    Ok(())
+}
+
+fn verify_generated_fixtures(out: &Path) -> TestResult {
+    for spec in REGISTRY_PACKAGES {
+        verify_package_fixture(out, spec)?;
+    }
+    Ok(())
+}
+
+fn run_fixture_regeneration_test() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let out = if std::env::var_os("SOFI_BLESS").is_some() {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry")
+    } else {
+        temp.path().to_path_buf()
+    };
+    generate_registry_fixtures(&out)?;
+    verify_generated_fixtures(&out)
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::support::{ADVISORIES, answer};
+    use crate::support::{ADVISORIES, answer, run_fixture_regeneration_test};
 
     #[test]
     fn scoped_packument_requires_encoded_slash() {
@@ -205,5 +463,10 @@ mod tests {
             answer("/@acme/ui-kit", true, "http://127.0.0.1:9", ADVISORIES).0,
             "404 Not Found"
         );
+    }
+
+    #[test]
+    fn regenerate_registry_fixtures() {
+        run_fixture_regeneration_test().unwrap();
     }
 }

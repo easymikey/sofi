@@ -15,12 +15,12 @@ use sofi_types::{
 
 use crate::{
     command::{
-        Command,
+        Command, Lockfile,
         generate::libraries::{
             self, LibraryConfig, LibraryDirectory, LibraryEntry, LibraryJobs, LibrarySource,
         },
     },
-    config::{Dependency, read_file},
+    config::{Dependency, read_validated},
     diagnostics,
     elements::{FileFinding, LintRequest, LintTarget, MarkupSource},
     error,
@@ -33,28 +33,21 @@ use crate::{
 };
 
 /// Finds unknown custom elements in HTML and maud files.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Lint {
     /// The custom-elements.json the markup uses [default: libraries configured in `sofi.toml`]
-    #[arg(long, value_name = "PATH", conflicts_with = "config")]
     pub manifest: Option<PathBuf>,
     /// Read libraries from this config file when `--manifest` is omitted
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
-    #[arg(long, requires = "manifest")]
     pub types: Option<PathBuf>,
     /// Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
-    #[arg(long, value_name = "FROM=TO")]
     pub rename: Vec<RenameRule>,
     /// How markup findings are printed on stdout: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
     /// HTML files, and `.rs` files whose maud `html! { … }` blocks are checked
-    #[arg(required = true)]
     pub files: Vec<PathBuf>,
     /// The package cache to read dependency manifests and types from; for tests
-    #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
 }
 
@@ -104,23 +97,31 @@ impl Paths for Lint {
 }
 
 /// Why the markup cannot be checked.
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// A file to check cannot be read: its words are the file's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Unreadable(#[from] file::Error),
     /// The config file or one of its library entries cannot be used.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Config(#[from] libraries::Error),
     /// The config file has no custom element libraries to lint against.
     #[error("{} has no custom element libraries to lint against", path.display())]
-    #[diagnostic(code(SOFI0705), help("{}", diagnostics::native_help(self)))]
     NoLibraries {
         /// The config file.
         path: PathBuf,
     },
+}
+
+impl diagnostics::Diagnostic for Error {
+    fn details(&self) -> diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Unreadable(inner) => inner.details(),
+            Self::Config(inner) => inner.details(),
+            Self::NoLibraries { .. } => Details::registered("SOFI0705"),
+        }
+    }
 }
 
 /// Reads and validates markup files from `files`.
@@ -149,12 +150,19 @@ fn lint_manifest_request(read: Read<Lint>) -> Result<LintRequest, Error> {
 
 type LintConfig<P> = LibraryJobs<P, LintProject, LintSettings>;
 
+#[derive(Clone, Copy, Default)]
+enum ManifestRequirement {
+    #[default]
+    Required,
+    Optional,
+}
+
 struct LintSettings {
     types: Option<PathBuf>,
     only: Vec<TagGlob>,
     except: Vec<TagGlob>,
     rename: Vec<RenameRule>,
-    requires_custom_elements: bool,
+    manifest: ManifestRequirement,
 }
 
 struct LintProject {
@@ -164,12 +172,13 @@ struct LintProject {
 
 impl LintConfig<LibrarySource> {
     fn from_read(read: Read<Lint>) -> Result<Self, error::Error> {
-        let (Lint { config: asked, rename: cli_rename, .. }, config_file, files, _) =
-            read.into_config_parts();
+        let (Lint { config: asked, rename: cli_rename, .. }, config_file, lockfile, files, _) =
+            read.into_config_and_lock_parts();
         let sources = parse_sources(files)?;
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let (dir, config) = read_file(&path, &text)
+        let (dir, mut config) = read_validated(&path, &text)
             .map_err(|problems| error::Error::from(libraries::Error::Config { problems }))?;
+        config.pins = Lockfile::read_pins(lockfile)?.unwrap_or(config.pins);
         let project =
             LintProject { config: LibraryConfig { path, dir, pins: config.pins }, sources };
         let entries = config
@@ -187,22 +196,24 @@ fn lint_entry(
     project: &LintProject,
     cli_rename: &[RenameRule],
 ) -> LibraryEntry<LibrarySource, LintSettings> {
-    let (source, types, only, except, rename, requires_custom_elements) = match dep {
+    let (source, types, only, except, rename, manifest) = match dep {
         Dependency::WithOutput(lib) => (
             lib.source,
             lib.settings.types,
             lib.settings.only,
             lib.settings.except,
             lib.settings.rename,
-            true,
+            ManifestRequirement::Required,
         ),
+        Dependency::WithoutOutput(source, opts) if opts.is_empty() => {
+            (source, opts.types, opts.only, opts.except, opts.rename, ManifestRequirement::Optional)
+        }
         Dependency::WithoutOutput(source, opts) => {
-            let requires_ce = !opts.is_empty();
-            (source, opts.types, opts.only, opts.except, opts.rename, requires_ce)
+            (source, opts.types, opts.only, opts.except, opts.rename, ManifestRequirement::Required)
         }
     };
     let rename = rename.into_iter().chain(cli_rename.iter().cloned()).collect();
-    let settings = LintSettings { types, only, except, rename, requires_custom_elements };
+    let settings = LintSettings { types, only, except, rename, manifest };
     project.config.entry(name, source, settings)
 }
 
@@ -229,14 +240,11 @@ impl LintConfig<LibraryDirectory> {
 }
 
 fn entry_errors(config_path: &Path, problems: NonEmptyVec<(String, libraries::Problem)>) -> Error {
-    let problems = problems
-        .into_iter()
-        .map(|(name, problem)| libraries::EntryError {
-            path: config_path.to_path_buf(),
-            name,
-            problem,
-        })
-        .collect();
+    let problems = problems.map(|(name, problem)| libraries::EntryError {
+        path: config_path.to_path_buf(),
+        name,
+        problem,
+    });
     Error::Config(libraries::Error::Entries { problems })
 }
 
@@ -254,9 +262,10 @@ fn entry_target(
             libraries::Problem::NoCustomElements { path: library.dir.join("package.json") },
         )
     };
-    match json.get("customElements").and_then(serde_json::Value::as_str) {
-        None if !settings.requires_custom_elements => Ok(None),
-        Some(raw) => raw
+    match (json.get("customElements").and_then(serde_json::Value::as_str), settings.manifest) {
+        (None, ManifestRequirement::Optional) => Ok(None),
+        (None, ManifestRequirement::Required) => Err(missing()),
+        (Some(raw), ManifestRequirement::Optional | ManifestRequirement::Required) => raw
             .parse::<PackagePath>()
             .map(|manifest| {
                 Some(LintTarget {
@@ -268,7 +277,6 @@ fn entry_target(
                 })
             })
             .map_err(|_| missing()),
-        None => Err(missing()),
     }
 }
 
@@ -364,12 +372,12 @@ mod tests {
     #[test]
     fn no_libraries_reports_the_catalog_help_for_the_config_path() {
         let error = Error::NoLibraries { path: "app/sofi.toml".into() };
-        let code = miette::Diagnostic::code(&error).unwrap().to_string();
+        let code = diagnostics::Diagnostic::code(&error).unwrap();
         assert_eq!(code, "SOFI0705");
         assert!(error.to_string().contains("app/sofi.toml"));
         assert_eq!(
-            miette::Diagnostic::help(&error).unwrap().to_string(),
-            diagnostics::lookup(&code).unwrap().help
+            diagnostics::Diagnostic::help(&error).unwrap().to_string(),
+            diagnostics::lookup(code).unwrap().help
         );
     }
 

@@ -8,6 +8,7 @@ mod tests {
     use sofi_compile_tests::for_html::{
         button_serde::{SlButtonSize, SlButtonType, SlButtonVariant},
         json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue},
+        numeric_json::{XScale, XScaleSteps},
     };
 
     use crate::json::generated;
@@ -61,6 +62,35 @@ mod tests {
                 "/// Leaves out the function members `run`, `done`: they only exist in JS."
             )
         );
+    }
+
+    #[test]
+    fn numeric_fallback_cannot_insert_an_extra_array_item() {
+        let steps = vec![XScaleSteps::Other("3,4".to_owned())];
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", r#"["3,4"]"#));
+    }
+
+    #[test]
+    fn numeric_fallback_keeps_unknown_strings_as_one_json_value() {
+        let raw =
+            ["future", "", "NaN", "true", "null", "+3", "01", "-.1", "1.", "2e+", "3]", "a\"\n\\"];
+        let json = serde_json::to_string(&raw).unwrap();
+        let parsed = raw.map(|value| value.parse::<XScaleSteps>().unwrap());
+        let steps: Vec<XScaleSteps> = serde_json::from_str(&json).unwrap();
+        assert_eq!(steps, parsed);
+        assert_eq!(serde_json::to_string(&steps).unwrap(), json);
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", json));
+    }
+
+    #[test]
+    fn numeric_fallback_preserves_valid_number_lexemes() {
+        let raw = ["0", "-0", "-23.50", "0.01e+7", "9E-8", "9007199254740993", "1e500"];
+        let steps = core::iter::once(XScaleSteps::V1)
+            .chain(raw.map(|value| XScaleSteps::Other(value.to_owned())))
+            .chain([XScaleSteps::V2])
+            .collect::<Vec<_>>();
+        let json = format!("[1,{},2]", raw.join(","));
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", json));
     }
 
     #[test]

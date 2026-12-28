@@ -6,9 +6,17 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
+use data_encoding::BASE64;
 use url::{Host, Url};
 
 use crate::{package_name::PackageName, range::ParseError};
+
+/// Basic-auth payload of `user:pass`; an already-encoded value is only trimmed.
+#[must_use]
+pub fn encode_basic_auth(auth: &str) -> String {
+    let auth = auth.trim();
+    if auth.contains(':') { BASE64.encode(auth.as_bytes()) } else { auth.to_owned() }
+}
 
 /// URL text for diagnostics, with user information, query, and fragment removed.
 ///
@@ -33,7 +41,6 @@ impl From<&str> for RedactedUrl {
     }
 }
 
-/// Keep the scheme and leading slashes even for malformed or scheme-relative URLs.
 fn without_userinfo(text: &str) -> String {
     let authority_and_path =
         text.split_once("://").map(|(_, rest)| rest).unwrap_or(text).trim_start_matches('/');
@@ -43,11 +50,10 @@ fn without_userinfo(text: &str) -> String {
     format!(
         "{}{}",
         text.strip_suffix(authority_and_path).unwrap_or_default(),
-        authority_and_path.get(userinfo_len..).unwrap_or_default()
+        authority_and_path.split_at_checked(userinfo_len).map(|(_, rest)| rest).unwrap_or_default()
     )
 }
 
-/// `url` as shown for the `text` it was parsed from, without its credential.
 fn redact_credentials(mut url: Url, text: &str) -> String {
     // A path like `ci:TOKEN@host/x` has no authority, so the user is cut from the path.
     let redacted_opaque_path = match url.path().rsplit_once('@') {
@@ -67,10 +73,20 @@ fn redact_credentials(mut url: Url, text: &str) -> String {
     (if text.ends_with('/') { redacted } else { redacted.trim_end_matches('/') }).to_owned()
 }
 
-impl_str_newtype!(RedactedUrl, doc = "The redacted URL text.");
+impl_str_newtype!(RedactedUrl, doc = "Returns the redacted URL text.");
 
-/// A registry: https, or http to this machine; no user name or password. The
-/// path has no trailing `/`.
+/// Holds a validated registry base URL (`https://` or loopback `http://`) without trailing slashes or credentials.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::{range::ParseError, registry_url::RegistryUrl};
+/// # fn main() -> Result<(), ParseError> {
+/// let url = RegistryUrl::try_from("https://npm.acme.dev/")?;
+/// assert_eq!(url.as_str(), "https://npm.acme.dev");
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct RegistryUrl(Inner);
 
@@ -106,8 +122,7 @@ impl Hash for RegistryUrl {
     }
 }
 
-/// `http://` only to this machine, since the token and the packument (with
-/// the integrity that gets pinned) would travel unencrypted.
+// `http://` is permitted only on loopback so credentials and integrity digests never travel in plaintext.
 fn is_localhost(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(name)) => name == "localhost",
@@ -220,7 +235,7 @@ impl RegistryUrl {
         }
     }
 
-    /// The `//host/path/` key under which `.npmrc` keeps the token.
+    /// The `//host/path/` key used to match credentials for this registry.
     ///
     /// # Examples
     ///
@@ -266,8 +281,18 @@ impl RegistryUrl {
     }
 }
 
-/// A tarball: https, or http to this machine (a test registry); no user name
-/// or password.
+/// Holds a validated tarball URL (`https://` or loopback `http://`) without embedded credentials.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::{range::ParseError, registry_url::TarballUrl};
+/// # fn main() -> Result<(), ParseError> {
+/// let url = TarballUrl::try_from("https://npm.acme.dev/lit.tgz")?;
+/// assert_eq!(url.authority(), "npm.acme.dev");
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TarballUrl(Box<Url>);
 
@@ -313,7 +338,7 @@ impl TarballUrl {
         self.0.authority()
     }
 
-    /// The `//host/path` key the `.npmrc` token for this URL is looked up by.
+    /// The `//host/path` key used to match credentials for this tarball URL.
     ///
     /// # Examples
     ///
@@ -364,15 +389,14 @@ mod tests {
     };
 
     #[rstest]
-    #[case("https://npm.acme.dev/private/", "https://npm.acme.dev/private")]
-    #[case("http://127.0.0.1:4873", "http://127.0.0.1:4873")]
-    #[case("http://localhost:4873/", "http://localhost:4873")]
-    #[case("http://[::1]:4873", "http://[::1]:4873")]
-    fn a_registry_url_is_https_or_local_http_without_a_trailing_slash(
-        #[case] text: &str,
-        #[case] kept: &str,
-    ) {
-        assert_eq!(RegistryUrl::try_from(text).unwrap().as_str(), kept);
+    #[case::https("https://npm.acme.dev/private/", "https://npm.acme.dev/private")]
+    #[case::ipv4_loopback("http://127.0.0.1:4873", "http://127.0.0.1:4873")]
+    #[case::localhost("http://localhost:4873/", "http://localhost:4873")]
+    #[case::ipv6_loopback("http://[::1]:4873", "http://[::1]:4873")]
+    fn parses_registry_urls_without_trailing_slash(#[case] text: &str, #[case] kept: &str) {
+        let url = RegistryUrl::try_from(text).unwrap();
+
+        assert_eq!(url.as_str(), kept);
     }
 
     #[rstest]
@@ -398,21 +422,22 @@ mod tests {
         "https://me:pw@npm.acme.dev",
         "the URL https://npm.acme.dev carries a user name or password"
     )]
-    fn a_registry_url_is_refused_for_what_is_wrong_with_it(
-        #[case] text: &str,
-        #[case] message: &str,
-    ) {
-        assert_eq!(RegistryUrl::try_from(text).unwrap_err().to_string(), message);
+    fn rejects_invalid_registry_urls(#[case] text: &str, #[case] message: &str) {
+        let err = RegistryUrl::try_from(text).unwrap_err();
+
+        assert_eq!(err.to_string(), message);
     }
 
     #[rstest]
-    #[case("https://npm.acme.dev/lit.tgz?signature=abc")]
-    #[case("https://npm.acme.dev/lit.tgz")]
-    #[case("http://127.0.0.1:4873/lit.tgz")]
-    #[case("http://localhost/lit.tgz")]
-    #[case("http://[::1]:4873/lit.tgz")]
-    fn a_tarball_url_is_https_or_local_http(#[case] text: &str) {
-        assert_eq!(TarballUrl::try_from(text).unwrap().as_str(), text);
+    #[case::signed("https://npm.acme.dev/lit.tgz?signature=abc")]
+    #[case::plain("https://npm.acme.dev/lit.tgz")]
+    #[case::ipv4_loopback("http://127.0.0.1:4873/lit.tgz")]
+    #[case::localhost("http://localhost/lit.tgz")]
+    #[case::ipv6_loopback("http://[::1]:4873/lit.tgz")]
+    fn parses_valid_tarball_urls(#[case] text: &str) {
+        let url = TarballUrl::try_from(text).unwrap();
+
+        assert_eq!(url.as_str(), text);
     }
 
     #[rstest]
@@ -435,34 +460,35 @@ mod tests {
         "http://ci:pw@nexus.corp/a.tgz",
         "http://nexus.corp/a.tgz is not an https URL"
     )]
-    fn a_tarball_url_is_refused_for_what_is_wrong_with_it(
-        #[case] text: &str,
-        #[case] message: &str,
-    ) {
-        assert_eq!(TarballUrl::try_from(text).unwrap_err().to_string(), message);
+    fn rejects_invalid_tarball_urls(#[case] text: &str, #[case] message: &str) {
+        let err = TarballUrl::try_from(text).unwrap_err();
+
+        assert_eq!(err.to_string(), message);
     }
 
     #[rstest]
-    #[case("http://ci:TOKEN@nexus.corp/lit.tgz")]
-    #[case("ftp://ci:TOKEN@nexus.corp/lit.tgz")]
-    #[case("ci:TOKEN@nexus.corp/lit.tgz")]
-    #[case("https://ci:TOKEN@nexus.corp/lit.tgz")]
-    fn a_url_error_never_shows_the_password(#[case] text: &str) {
+    #[case::http("http://ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case::ftp("ftp://ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case::opaque("ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case::https("https://ci:TOKEN@nexus.corp/lit.tgz")]
+    fn redacts_passwords_from_url_errors(#[case] text: &str) {
         let shown = [TarballUrl::try_from(text).err(), RegistryUrl::try_from(text).err()]
             .into_iter()
             .flatten()
             .map(|error| error.to_string())
             .collect::<Vec<_>>()
             .join("\n");
+
         assert!(shown.contains("nexus.corp") && !shown.contains("TOKEN"), "{shown}");
     }
 
     #[rstest]
-    #[case("http://ci:pw@host:x/?token=pw#pw")]
-    #[case("http://ci:pw@host:x/")]
-    #[case("http://ci:pw@[::1]:x/lit.tgz")]
-    fn a_url_that_does_not_parse_never_shows_its_credential(#[case] text: &str) {
+    #[case::query_and_fragment("http://ci:pw@host:x/?token=pw#pw")]
+    #[case::invalid_port("http://ci:pw@host:x/")]
+    #[case::invalid_ipv6_port("http://ci:pw@[::1]:x/lit.tgz")]
+    fn redacts_credentials_from_unparsable_urls(#[case] text: &str) {
         let shown = RedactedUrl::from(text).to_string();
+
         assert!(shown.contains("host") || shown.contains("::1"), "{shown}");
         assert!(!shown.contains("pw") && !shown.contains("ci"), "{shown}");
     }
@@ -470,12 +496,14 @@ mod tests {
     #[rstest]
     #[case::root("https://registry.npmjs.org/")]
     #[case::normalized("https://REGISTRY.npmjs.org:443/base/..///")]
-    fn npm_default_matches_parsed_origin(#[case] text: &str) {
+    fn equates_npmjs_const_and_parsed_origin(#[case] text: &str) {
         const DEFAULT: RegistryUrl = RegistryUrl::npmjs();
+        let hasher = BuildHasherDefault::<DefaultHasher>::default();
+
         let parsed = RegistryUrl::try_from(text).unwrap();
+
         assert_eq!(DEFAULT, parsed);
         assert_eq!(DEFAULT.cmp(&parsed), Ordering::Equal);
-        let hasher = BuildHasherDefault::<DefaultHasher>::default();
         assert_eq!(hasher.hash_one(DEFAULT), hasher.hash_one(&parsed));
         assert_eq!(hasher.hash_one(DEFAULT), hasher.hash_one(parsed.as_str()));
         assert_eq!(DEFAULT.token_key(), "//registry.npmjs.org/");
@@ -486,8 +514,9 @@ mod tests {
     #[rstest]
     #[case::plain(r#""lit""#, "https://registry.npmjs.org/lit")]
     #[case::scoped(r#""@lit/task""#, "https://registry.npmjs.org/@lit%2ftask")]
-    fn npm_packument_from_serialized_name(#[case] json: &str, #[case] expected: &str) {
+    fn builds_npmjs_packument_urls(#[case] json: &str, #[case] expected: &str) {
         let name: PackageName = serde_json::from_str(json).unwrap();
+
         assert_eq!(serde_json::to_string(&name).unwrap(), json);
         assert_eq!(RegistryUrl::npmjs().packument_url(&name).as_str(), expected);
     }
@@ -499,29 +528,23 @@ mod tests {
         "@acme/ui",
         "https://npm.acme.dev:8443/team%2Fone/npm/@acme%2fui"
     )]
-    fn packument_preserves_the_base_and_appends_one_segment(
+    fn preserves_base_path_on_packument_urls(
         #[case] base: &str,
         #[case] name: &str,
         #[case] expected: &str,
     ) {
         let registry = RegistryUrl::try_from(base).unwrap();
-        assert_eq!(registry.packument_url(&name.parse().unwrap()).as_str(), expected);
+        let pkg: PackageName = name.parse().unwrap();
+
+        assert_eq!(registry.packument_url(&pkg).as_str(), expected);
     }
 
     #[test]
-    fn a_registry_url_names_its_host_and_key() {
+    fn formats_registry_authority_and_token_key() {
         let url = RegistryUrl::try_from("https://npm.acme.dev:8443/private/").unwrap();
-        assert_eq!(
-            (
-                url.authority().to_owned(),
-                url.token_key(),
-                RegistryUrl::npmjs().authority().to_owned(),
-            ),
-            (
-                "npm.acme.dev:8443".to_owned(),
-                "//npm.acme.dev:8443/private/".to_owned(),
-                "registry.npmjs.org".to_owned(),
-            )
-        );
+
+        assert_eq!(url.authority(), "npm.acme.dev:8443");
+        assert_eq!(url.token_key(), "//npm.acme.dev:8443/private/");
+        assert_eq!(RegistryUrl::npmjs().authority(), "registry.npmjs.org");
     }
 }

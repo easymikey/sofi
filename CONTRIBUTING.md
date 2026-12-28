@@ -11,9 +11,8 @@ The workspace layers flow in one direction:
 - `sofi-types`: internal shared types.
 - `sofi-macros`: procedural macros for typed Maud templates, local components and HTMX.
 - `sofi-codegen`: the prepared element model, sealed backends and pure Rust emitters. `PreparedModule::emit` takes resolved inputs and returns generated files in memory. Script registration and embedded asset helpers also work without the `engine` feature. Publish it after `sofi-types` and before `sofi`.
-- `sofi`: the `build.rs` facade. It parses manifests, resolves imports, prepares modules and places the generated files. Its private `build_host` module handles environment access, Cargo output and `rustfmt`.
+- `sofi`: the `build.rs` facade. It parses manifests, resolves imports, prepares modules and places the generated files. Its `files/{bounded,output,stage,watch}.rs` adapters own bounded input reads, managed output checks, staged writes and Cargo watch paths, and `build_host.rs` / `cli_build.rs` handle environment access, Cargo output and `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
-- `sofi-fs`: bounded input reads, managed output checks and snapshots, staged writes and Cargo watch paths. Publish it before `sofi` and `sofi-cli`.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
 
 The unpublished [`sofi-test-common`](tests/common) crate provides shared fixtures, including the local HTTP server. Add it only as a dev-dependency. Use `sofi_test_common::fixture` for on-disk fixtures in unit and integration tests.
@@ -50,7 +49,7 @@ just check
 `just check` runs formatting, spelling, lints, tests, and documentation checks. While iterating locally, run the targeted suite for your change:
 
 - `just test-consumer` fetches locked dependencies, generates a fresh app with `sofi new`, then runs the app's tests and the README example offline.
-- `just check-features` checks dependency isolation for Maud templates, Axum builds and Maud-only tests with `cargo tree`, without compiling them.
+- `just features` checks each feature combination in isolation across the workspace with `cargo-hack`.
 - `just test <filter>` (for example `just test registry` or `just test -p sofi-core`) runs fast unit and integration tests without `trybuild` or doctests.
 - `cargo test -p sofi-tests --all-features --locked` verifies the generator API, output, and diagnostics.
 - `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).
@@ -61,7 +60,7 @@ To speed up clean builds, this workspace uses Cargo's default `opt-level = 0` fo
 When updating outputs or CLI definitions:
 
 - Review `insta` snapshot diffs carefully, and set `INSTA_UPDATE=always` only when updating snapshots intentionally.
-- Run `just cli-docs` whenever `clap` definitions or help text change so [docs/reference/cli.md](docs/reference/cli.md) stays up to date.
+- Run `just cli-docs` whenever `clap` definitions, help text, or diagnostic entries change so [docs/reference/cli.md](docs/reference/cli.md) and [docs/diagnostics/index.md](docs/diagnostics/index.md) stay up to date. Update [docs/reference/errors.md](docs/reference/errors.md) when changing exit codes or JSON output schemas.
 
 ## Pull request titles
 
@@ -87,14 +86,14 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 
 ## Changelog
 
-For a user-visible change, add an entry under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
+For a user-visible change, add an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
 
 - Group entries under `Breaking`, `Features`, or `Fixes` using `- **scope:** summary`.
 - Include migration steps in `Breaking` entries.
 
 ## Preparing a crate release
 
-Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. For a release spanning all packages, publish `sofi-types` first, then `sofi-codegen`, `sofi-core` and `sofi-macros` in any order. Independent `sofi-fs` must also precede `sofi`. Publish `sofi` before `sofi-cli`. Before tagging each consumer, check that its dependency requirements exclude versions missing required features or APIs. In particular, the original `v0.5.0` packages do not provide the new feature split or `sofi::VERSION`. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
+Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. For a release spanning all packages, publish `sofi-types` first, then `sofi-codegen`, `sofi-core` and `sofi-macros` in any order. Publish `sofi` before `sofi-cli`. Before tagging each consumer, check that its dependency requirements exclude versions missing required features or APIs. In particular, the original `v0.5.0` packages do not provide the new feature split or `sofi::VERSION`. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
 
 1. Run `just release-check` on `main`. Preview one version change with `just release sofi-cli patch`, replacing the package and level as needed. This runs the version step of the pinned cargo-release without writing files.
 2. Move only that crate's notes out of `Unreleased` into a dated section named for its tag, `<package>-v<version>`. Commit the changelog separately. The old `v<version>` tags cover the whole workspace.

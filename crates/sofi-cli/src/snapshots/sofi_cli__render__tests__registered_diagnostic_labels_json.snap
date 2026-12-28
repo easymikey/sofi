@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: rendered
+---
+{"message":"invalid entry","code":"SOFI0001","severity":"error","causes":[],"filename":"sofi.toml","labels":[{"label":"bad path","span":{"offset":26,"length":4}}],"related":[],"kind":"error","help":"Check the usage line and run the subcommand with --help to see accepted values."}

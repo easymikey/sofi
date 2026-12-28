@@ -1,5 +1,4 @@
 //! Non-empty collections and applicative validation combinators.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::vec::IntoIter;
 use core::iter::{Chain, Once, once};
@@ -26,6 +25,13 @@ pub type Validated<T, E> = Result<T, NonEmptyVec<E>>;
 
 impl<T> NonEmptyVec<T> {
     /// Creates a one-element vector.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// assert_eq!(NonEmptyVec::singleton(42).into_vec(), vec![42]);
+    /// ```
     #[must_use]
     pub fn singleton(head: T) -> Self {
         Self(Box::new((head, Vec::new())))
@@ -48,11 +54,26 @@ impl<T> NonEmptyVec<T> {
     }
 
     /// Borrows every element in order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// let items = NonEmptyVec::singleton(1);
+    /// assert_eq!(items.iter().copied().collect::<Vec<_>>(), vec![1]);
+    /// ```
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         once(&self.0.0).chain(&self.0.1)
     }
 
     /// Converts into a standard `Vec<T>`, preserving order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// assert_eq!(NonEmptyVec::singleton("a").into_vec(), vec!["a"]);
+    /// ```
     #[must_use]
     pub fn into_vec(self) -> Vec<T> {
         let (head, tail) = *self.0;
@@ -60,23 +81,44 @@ impl<T> NonEmptyVec<T> {
     }
 
     /// Unpacks the guaranteed first element and the remaining elements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// assert_eq!(NonEmptyVec::singleton(1).into_parts(), (1, vec![]));
+    /// ```
     #[must_use]
     pub fn into_parts(self) -> (T, Vec<T>) {
         *self.0
     }
 
-    /// Returns `Ok(single)` if this vector holds one element, or `Err(vec)` if
-    /// it holds more than one.
+    /// Unwraps a single element, or returns every element as `Err(vec)` when more than one exists.
     ///
     /// # Errors
     ///
     /// Returns all elements in order as a `Vec<T>` when there are two or more.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// assert_eq!(NonEmptyVec::singleton(7).try_into_single(), Ok(7));
+    /// ```
     pub fn try_into_single(self) -> Result<T, Vec<T>> {
         let (head, tail) = *self.0;
         into_single_or_vec(head, tail)
     }
 
     /// Appends `other` after `self`, preserving order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// let combined = NonEmptyVec::singleton(1).append(NonEmptyVec::singleton(2));
+    /// assert_eq!(combined.into_vec(), vec![1, 2]);
+    /// ```
     #[must_use]
     pub fn append(self, other: Self) -> Self {
         self.append_items(other)
@@ -89,6 +131,13 @@ impl<T> NonEmptyVec<T> {
     }
 
     /// Transforms every element with `f`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    /// assert_eq!(NonEmptyVec::singleton(2).map(|x| x * 3).into_vec(), vec![6]);
+    /// ```
     #[must_use]
     pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> NonEmptyVec<U> {
         let (head, tail) = *self.0;
@@ -184,13 +233,13 @@ mod tests {
     use crate::validated::{NonEmptyVec, Validated, collect, zip};
 
     #[test]
-    fn vector_conversion_requires_a_head_and_preserves_order() {
+    fn rejects_empty_vec_on_conversion() {
         assert_eq!(NonEmptyVec::<u8>::try_from(Vec::new()), Err(()));
         assert_eq!(NonEmptyVec::<u8>::try_from(vec![1, 2, 3]).unwrap().into_vec(), [1, 2, 3]);
     }
 
     #[test]
-    fn collects_values_or_accumulates_all_errors_in_order() {
+    fn accumulates_errors_across_collect_and_zip() {
         let ok: Validated<Vec<i32>, &str> = collect([Ok(1), Ok(2)]);
         assert_eq!(ok, Ok(vec![1, 2]));
 
@@ -203,22 +252,26 @@ mod tests {
     }
 
     #[test]
-    fn collects_every_error_from_lazy_products_in_order() {
+    fn preserves_error_order_across_large_streams() {
         let products =
             (0..4096).map(|i| zip::<(), (), _>(Err((i, 'a').into()), Err((i, 'b').into())));
+
         let errors = collect(products).unwrap_err();
+
         assert!(errors.into_iter().eq((0..4096).flat_map(|i| [(i, 'a'), (i, 'b')])));
     }
 
     #[test]
-    fn a_single_failed_validation_keeps_its_whole_group() {
+    fn retains_grouped_errors_on_single_failure() {
         let errors = NonEmptyVec::try_from_iter([1, 2, 3]).unwrap();
+
         let result = collect([Ok(()), Err(errors), Ok(())]);
+
         assert_eq!(result.unwrap_err().into_vec(), [1, 2, 3]);
     }
 
     #[test]
-    fn drops_successes_as_it_drains_mixed_results_after_failure() {
+    fn drops_successes_eagerly_after_first_error() {
         let value = Rc::new(());
         let results =
             (0..6).inspect(|&i| assert!(i < 2 || Rc::strong_count(&value) == 1)).map(|i| match i {

@@ -2,7 +2,10 @@
   "schemaVersion": "1.0.0",
   "modules": [{ "kind": "javascript-module", "path": "style.js", "declarations": [{
     "kind": "class", "name": "XPanel", "customElement": true, "tagName": "x-panel",
-    "attributes": [{ "name": "class", "type": { "text": "string" } }],
+    "attributes": [{ "name": "write-html", "type": { "text": "string" } }, { "name": "hx-swap", "type": { "text": "string" } }, { "name": "class", "type": { "text": "string" } }],
     "slots": [{ "name": "" }, { "name": "style" }]
+  }, {
+    "kind": "class", "name": "HxSwap", "customElement": true, "tagName": "hx-swap",
+    "attributes": [{ "name": "hx-swap", "type": { "text": "boolean" } }]
   }] }]
 }

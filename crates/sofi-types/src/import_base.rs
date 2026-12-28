@@ -1,20 +1,13 @@
-//! Where self-hosted or CDN-hosted packages are served from.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
+//! Defines URL prefixes for self-hosted or CDN-hosted packages.
 
-use core::{fmt, net::Ipv6Addr, str::FromStr};
+use core::net::Ipv6Addr;
 
-/// Where the packages of the import map are served from: each package at
-/// `{base}/{name}@{version}/`, where `sofi vendor` puts it.
-///
-/// A base is a path from the site root (`/vendor`) or an absolute http(s) URL
-/// (`https://cdn.example.com/lib`); trailing slashes are dropped, so
-/// `/vendor/` and `/vendor` are one base.
+/// Holds the root-relative path or absolute HTTP(S) URL prefix for import-map packages.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi_types::import_base::{ImportBase, ImportBaseProblem};
-///
+/// # use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 /// # fn main() -> Result<(), ImportBaseProblem> {
 /// assert_eq!("/vendor/".parse::<ImportBase>()?, ImportBase::default());
 /// assert!("vendor".parse::<ImportBase>().is_err());
@@ -25,59 +18,68 @@ use core::{fmt, net::Ipv6Addr, str::FromStr};
 #[serde(try_from = "String")]
 pub struct ImportBase(String);
 
-/// What is wrong with an import base.
+/// Describes why an [`ImportBase`] spelling was rejected.
 ///
 /// # Examples
 ///
 /// ```
 /// use sofi_types::import_base::{ImportBase, ImportBaseProblem};
-///
 /// assert_eq!("".parse::<ImportBase>(), Err(ImportBaseProblem::Empty));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[cfg_attr(feature = "config", derive(miette::Diagnostic))]
 #[non_exhaustive]
 pub enum ImportBaseProblem {
-    /// The base is empty.
+    /// Rejects an empty base.
     #[error("the import base is empty")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0240)))]
     Empty,
-    /// The base is neither a path from the root nor an absolute http(s) URL.
+    /// Rejects text that is neither a root-relative path nor an HTTP(S) URL.
     #[error("{:?} is neither a path from the root (/vendor) nor an absolute http(s) URL", crate::range::diagnostic_value(.0))]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0241)))]
     Neither(String),
-    /// The base is the root itself, so a package would sit beside the pages.
+    /// Rejects `/` itself so vendored packages do not collide with site root routes.
     #[error("the import base is the root itself, give a directory such as /vendor")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0242)))]
     Root,
-    /// The base has a character that cannot be in the prefix of a URL.
+    /// Rejects characters disallowed in a URL prefix.
     #[error("the import base has {0:?}, which a URL prefix cannot have")]
-    #[cfg_attr(feature = "config", diagnostic(code(SOFI0243)))]
     Character(char),
 }
 
-impl FromStr for ImportBase {
-    type Err = ImportBaseProblem;
-
-    fn from_str(text: &str) -> Result<Self, ImportBaseProblem> {
-        let kept = text.trim_end_matches('/');
-        let url = is_http_url(text);
-        let path = text.starts_with('/') && !text.starts_with("//");
-        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#\\".contains(*c)) {
-            _ if text.is_empty() => Err(ImportBaseProblem::Empty),
-            Some(c) => Err(ImportBaseProblem::Character(c)),
-            None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
-            None if path || url => Ok(Self(kept.to_owned())),
-            None => Err(ImportBaseProblem::Neither(text.to_owned())),
+impl ImportBaseProblem {
+    /// Returns the stable diagnostic code for this failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::import_base::ImportBaseProblem;
+    /// assert_eq!(ImportBaseProblem::Empty.diagnostic_code(), "SOFI0240");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Empty => "SOFI0240",
+            Self::Neither(_) => "SOFI0241",
+            Self::Root => "SOFI0242",
+            Self::Character(_) => "SOFI0243",
         }
     }
 }
 
-impl TryFrom<String> for ImportBase {
-    type Error = ImportBaseProblem;
+impl_str_newtype!(
+    ImportBase,
+    err = ImportBaseProblem,
+    parse = parse_import_base,
+    doc = "Returns the URL prefix without any trailing slash."
+);
 
-    fn try_from(text: String) -> Result<Self, ImportBaseProblem> {
-        text.parse()
+fn parse_import_base(text: &str) -> Result<ImportBase, ImportBaseProblem> {
+    let kept = text.trim_end_matches('/');
+    let url = is_http_url(text);
+    let path = text.starts_with('/') && !text.starts_with("//");
+    match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#\\".contains(*c)) {
+        _ if text.is_empty() => Err(ImportBaseProblem::Empty),
+        Some(c) => Err(ImportBaseProblem::Character(c)),
+        None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
+        None if path || url => Ok(ImportBase(kept.to_owned())),
+        None => Err(ImportBaseProblem::Neither(text.to_owned())),
     }
 }
 
@@ -122,12 +124,6 @@ fn valid_port(port: &str) -> bool {
     port.is_empty() || (port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok())
 }
 
-impl fmt::Display for ImportBase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 impl Default for ImportBase {
     fn default() -> Self {
         Self("/vendor".to_owned())
@@ -135,13 +131,14 @@ impl Default for ImportBase {
 }
 
 impl ImportBase {
-    /// The URL prefix without any trailing slash.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The URL of the package directory.
+    /// Formats the URL of a vendored package directory.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::import_base::ImportBase;
+    /// assert_eq!(ImportBase::default().package("lit", "3.1.0"), "/vendor/lit@3.1.0");
+    /// ```
     #[must_use]
     pub fn package(&self, name: &str, version: &str) -> String {
         alloc::format!("{}/{name}@{version}", self.0)

@@ -4,7 +4,6 @@ use oxc_ast::ast::{
     TSConditionalType, TSInferType, TSSignature, TSTemplateLiteralType, TSTupleElement, TSType,
     TSTypeName, TSTypeReference,
 };
-use oxc_syntax::number::ToJsString as _;
 
 use crate::model::{
     eval::{
@@ -13,7 +12,7 @@ use crate::model::{
         env_lookup,
         expression::eval_ts_type,
         index::index_tuple_by_number,
-        ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items},
+        ir::{EvalType, NumKey, eval_key, make_union, union_items},
         push_frame, record_cutoff, template, tick_state,
     },
     typescript::{type_arguments, unparen},
@@ -95,7 +94,7 @@ fn eval_unknown_branches<'ar, 'a>(
     }
     let t = eval_ts_type(scope, &cond.true_type, state);
     let f = eval_ts_type(scope, &cond.false_type, state);
-    if eval_key(&t) == eval_key(&f) {
+    if eval_key(&t).zip(eval_key(&f)).is_some_and(|(left, right)| left == right) {
         return t;
     }
     if matches!(arm, EvalType::Opaque | EvalType::Unknown) {
@@ -340,8 +339,7 @@ fn match_hole<'a>(
     }
     rest.match_indices(next_quasi)
         .find_map(|(pos, _)| {
-            let head = rest.get(..pos).unwrap_or_default();
-            let tail = rest.get(pos..).unwrap_or_default();
+            let (head, tail) = rest.split_at_checked(pos)?;
             let success = capture_hole(matcher, head, hole, index)
                 && match_template(matcher, tail, literal, index + 1);
             (success || matcher.state.steps >= MAX_EVAL_STEPS).then_some(success)
@@ -381,11 +379,11 @@ fn capture_hole<'a>(
 }
 
 fn inferred_number<'a>(capture: &str) -> Option<EvalType<'a>> {
-    let n = finite_number(capture)?;
+    let key = NumKey::parse(capture)?;
     // TypeScript only infers a literal when it round-trips through Number.
-    let text = n.to_js_string();
+    let text = key.to_js_string();
     Some(if text == capture {
-        EvalType::NumberLit { text, key: NumKey::from(n), label: None }
+        EvalType::NumberLit { text, key, label: None }
     } else {
         EvalType::Number
     })

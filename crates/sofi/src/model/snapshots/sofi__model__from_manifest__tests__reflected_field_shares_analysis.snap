@@ -1,0 +1,74 @@
+---
+source: crates/sofi/src/model/from_manifest.rs
+expression: "(&card.attributes, &card.reflected_properties)"
+---
+(
+    [
+        Attribute {
+            name: "anchor",
+            description: None,
+            ty: ValueType {
+                kind: String,
+                nullish: Neither,
+            },
+            dropped: None,
+            default: None,
+            deprecated: None,
+        },
+        Attribute {
+            name: "placement",
+            description: None,
+            ty: ValueType {
+                kind: Alias {
+                    name: "ChoiceTopBottom",
+                    members: [
+                        StringLiteral {
+                            value: "top",
+                            label: None,
+                        },
+                        StringLiteral {
+                            value: "bottom",
+                            label: None,
+                        },
+                    ],
+                },
+                nullish: Neither,
+            },
+            dropped: Some(
+                "HTMLElement",
+            ),
+            default: None,
+            deprecated: None,
+        },
+    ],
+    [
+        Property {
+            name: "placement",
+            text: "Choice<'top' | 'bottom'> | HTMLElement",
+            ty: JsOnly {
+                host: HostValue {
+                    kind: Opaque,
+                    text: "Choice<'top' | 'bottom'> | HTMLElement",
+                },
+                nullish: Neither,
+                required_value: true,
+            },
+            exposure: ReflectedAttribute,
+            access: ReadWrite,
+        },
+        Property {
+            name: "anchor",
+            text: "Choice<'left' | 'right'> | HTMLElement",
+            ty: JsOnly {
+                host: HostValue {
+                    kind: Opaque,
+                    text: "Choice<'left' | 'right'> | HTMLElement",
+                },
+                nullish: Neither,
+                required_value: true,
+            },
+            exposure: ReflectedAttribute,
+            access: ReadWrite,
+        },
+    ],
+)

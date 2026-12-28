@@ -1,10 +1,12 @@
-//! Shared types of sofi.
-//!
-//! This crate is internal and makes no stability promise. Use the types
-//! through `sofi` or `sofi-core`, which re-export them.
+//! Internal types shared across `sofi` and `sofi-core`.
+#![cfg_attr(not(any(feature = "model", test)), no_std)]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
+#![cfg_attr(
+    not(test),
+    deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)
+)]
 
-#[cfg(any(feature = "model", feature = "htmx"))]
+#[cfg(any(feature = "model", feature = "htmx", not(test)))]
 extern crate alloc;
 
 /// Implements string-newtype accessors and standard conversion traits.
@@ -108,7 +110,11 @@ pub mod pin;
 pub mod range;
 #[cfg(feature = "model")]
 pub mod reconcile;
+#[cfg(feature = "model")]
+#[doc(hidden)]
+pub mod record;
 #[cfg(feature = "config")]
 pub mod registry_url;
+pub mod text;
 #[cfg(feature = "model")]
 pub mod validated;

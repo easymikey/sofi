@@ -131,7 +131,7 @@ fn value_decoder(
             quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) };
         return ValueDecoder { ty, decoder, body };
     }
-    let (ty, _) = value_type(kind);
+    let ty = value_type(kind).tokens();
     ValueDecoder {
         ty,
         decoder: TokenStream::new(),
@@ -210,7 +210,7 @@ fn property_getter(
             &mismatch,
         ),
         JsPropertyType::JsOnly { host, nullish, required_value } => {
-            apply_presence(*nullish, *required_value, js_cast(host_type(host).0), &mismatch)
+            apply_presence(*nullish, *required_value, js_cast(host_type(host).tokens()), &mismatch)
         }
         JsPropertyType::Unmodelled { nullish, required_value, .. } => apply_presence(
             *nullish,

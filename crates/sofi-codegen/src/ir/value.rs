@@ -6,14 +6,12 @@
 ///
 /// ```
 /// use sofi_codegen::ir::{JsonShape, Presence};
-/// let pair = JsonShape::Tuple(vec![
-///     (JsonShape::Number, Presence::Required),
-///     (JsonShape::Number, Presence::Optional),
-/// ]);
+/// let pair = JsonShape::Tuple(vec![(JsonShape::Number, Presence::Required)]);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Presence {
     /// Always present.
+    #[default]
     Required,
     /// May be absent.
     Optional,
@@ -133,21 +131,18 @@ pub enum ValueKind {
     Boolean,
     /// A union of literals and keywords, in source order.
     Union(Vec<UnionMember>),
-    /// A union declared as a named type in the package; emitted once, under
-    /// the name.
+    /// A union declared as a named type in the package.
     Alias {
         /// The type's name.
         name: String,
         /// The members, in source order.
         members: Vec<UnionMember>,
     },
-    /// Arrays, tuples and objects, rendered as JSON the way Lit's default
-    /// converter reads `Array` and `Object` attributes.
+    /// Arrays, tuples and objects serialized as JSON attributes.
     Json(JsonShape),
-    /// A type that only exists in JS (DOM nodes, `Date`, functions, …);
-    /// holds the original type text.
+    /// A type that exists only in JavaScript (DOM nodes, `Date`, functions).
     JsOnly(HostValue),
-    /// Anything sofi does not model; holds the original type text.
+    /// An unmodelled type with its original TypeScript text.
     Unknown(String),
 }
 
@@ -219,27 +214,13 @@ impl ValueKind {
         }
     }
 
-    /// Reports whether no representation was found, even for JavaScript.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi_codegen::ir::ValueKind;
-    /// assert!(ValueKind::Unknown("MissingAlias".into()).is_unknown());
-    /// ```
-    #[must_use]
-    pub fn is_unknown(&self) -> bool {
-        matches!(self, Self::Unknown(_))
-    }
-
     /// Borrows the original type text for an unsupported value.
     ///
     /// # Examples
     ///
     /// ```
     /// use sofi_codegen::ir::ValueKind;
-    /// let ty = ValueKind::Unknown("MissingAlias".into());
-    /// assert_eq!(ty.unmodelled(), Some("MissingAlias"));
+    /// assert_eq!(ValueKind::Unknown("MissingAlias".into()).unmodelled(), Some("MissingAlias"));
     /// ```
     #[must_use]
     pub fn unmodelled(&self) -> Option<&str> {
@@ -382,8 +363,7 @@ pub enum UnionMember {
     Boolean,
 }
 
-/// How a union of these members is written: displayed when any member is
-/// a keyword (`string`, `number`, `boolean`), else by variant name.
+// Any keyword member (`string`, `number`, `boolean`) makes the union open.
 fn union_format(members: &[UnionMember]) -> AttributeFormat<'static> {
     members
         .iter()

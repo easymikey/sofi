@@ -45,8 +45,8 @@ pub mod for_html {
     }
 
     generated!("for_html", files: [
-        bare, button, button_serde, css, deprecated, escaping, events, json, names,
-        properties, reserved, scripts_dialog, slot_entities, stripped_helpers
+        bare, button, button_serde, colliding_traits, css, deprecated, escaping, events, json,
+        names, numeric_json, properties, reserved, scripts_dialog, slot_entities, stripped_helpers
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
@@ -74,14 +74,6 @@ pub mod for_maud {
 
         include!(concat!(env!("OUT_DIR"), "/for_maud/shoelace.rs"));
     }
-}
-
-/// The askama port.
-#[cfg(feature = "askama")]
-pub mod for_askama {
-    generated!("for_askama", files: [button], modules: []);
-    #[cfg(feature = "real-kits")]
-    generated!("for_askama", files: [shoelace], modules: []);
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -189,6 +181,7 @@ pub mod for_dioxus {
             // rsx! emits paths through both framework reexports.
             prelude::{Element, ScopeId, VirtualDom, dioxus_core, dioxus_signals, rsx, use_signal},
         };
+        use rstest::rstest;
 
         use crate::for_dioxus::{
             binary_tag::components::SlButton as BinaryButton,
@@ -217,25 +210,17 @@ pub mod for_dioxus {
             Some(tag)
         }
 
-        #[test]
-        fn numeric_segments_render_the_manifest_tag() {
-            assert_eq!(rendered_tag(|| rsx! { BinaryButton {} }), Some("x-0b2"));
-            assert_eq!(rendered_tag(|| rsx! { DottedButton {} }), Some("x-1.2"));
-        }
-
-        #[test]
-        fn a_keyword_segment_renders_the_manifest_tag() {
-            assert_eq!(rendered_tag(|| rsx! { KeywordButton {} }), Some("x-box"));
-        }
-
-        #[test]
-        fn decomposed_unicode_renders_the_original_codepoints() {
-            assert_eq!(rendered_tag(|| rsx! { UnicodeButton {} }), Some("x-e\u{301}"));
-        }
-
-        #[test]
-        fn a_tag_outside_rust_identifier_syntax_renders_verbatim() {
-            assert_eq!(rendered_tag(|| rsx! { EmojiButton {} }), Some("x-\u{1f600}"));
+        #[rstest]
+        #[case::binary(|| rsx! { BinaryButton {} }, "x-0b2")]
+        #[case::dotted(|| rsx! { DottedButton {} }, "x-1.2")]
+        #[case::keyword(|| rsx! { KeywordButton {} }, "x-box")]
+        #[case::decomposed_unicode(|| rsx! { UnicodeButton {} }, "x-e\u{301}")]
+        #[case::emoji(|| rsx! { EmojiButton {} }, "x-\u{1f600}")]
+        fn renders_verbatim_manifest_tag_names(
+            #[case] app: fn() -> Element,
+            #[case] expected: &str,
+        ) {
+            assert_eq!(rendered_tag(app), Some(expected));
         }
 
         #[test]

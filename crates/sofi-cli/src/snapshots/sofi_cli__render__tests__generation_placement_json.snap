@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "report.stderr.join(\"\\n\")"
+---
+{"message":"cannot generate from lib/cem.json","code":"SOFI0515","severity":"error","causes":["cannot place \"../ui.rs\"","the path has a `..` component"],"filename":"lib/cem.json","labels":[],"related":[],"kind":"error","help":"Remove .. from the placement and choose the output root separately."}

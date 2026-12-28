@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "render(&error, format).join(\"\\n\")"
+---
+{"message":"cannot use the project","code":"SOFI0221","severity":"error","causes":["cannot use the config file"],"help":"Fix the reported configuration problems together, then rerun the command.","labels":[],"related":[{"message":"sofi.toml: the entry a cannot be used","code":"SOFI0211","severity":"error","causes":["it has neither path nor version"],"labels":[],"related":[],"help":"Set path to a library directory or version to an npm range."},{"message":"sofi.toml: the entry b cannot be used","code":"SOFI0211","severity":"error","causes":["it has neither path nor version"],"labels":[],"related":[],"help":"Set path to a library directory or version to an npm range."}],"kind":"error"}

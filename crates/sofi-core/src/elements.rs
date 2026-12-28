@@ -20,7 +20,7 @@ pub use sofi_types::{
 use crate::file;
 
 /// Why a manifest could not be described.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The world could not read the manifest or what it points at.
     #[error("cannot describe {manifest}")]
@@ -29,12 +29,10 @@ pub enum Error {
         manifest: Manifest,
         /// What could not be read.
         #[source]
-        #[diagnostic_source]
         source: file::Error,
     },
     /// The manifest declares no element.
     #[error("{manifest} has no custom elements")]
-    #[diagnostic(code(SOFI0510))]
     NoElements {
         /// The manifest.
         manifest: Manifest,
@@ -44,13 +42,23 @@ pub enum Error {
         "cannot generate from {manifest}: {}",
         reasons.join("; ")
     )]
-    #[diagnostic(code(SOFI0521))]
     Generator {
         /// The manifest.
         manifest: Manifest,
         /// What the generator said, one reason per error.
         reasons: Vec<String>,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Unreadable { source, .. } => Details::default().caused_by(source),
+            Self::NoElements { .. } => Details::coded("SOFI0510"),
+            Self::Generator { .. } => Details::coded("SOFI0521"),
+        }
+    }
 }
 
 /// A `custom-elements.json`: a file, or the one of a cached package.

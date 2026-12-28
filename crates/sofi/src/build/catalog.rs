@@ -34,28 +34,24 @@ impl Component {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct EntrySpecifier(String);
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-pub(in crate::build) struct Selected {
-    tag: TagName,
-    module: EntrySpecifier,
-}
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(in crate::build) struct Selected(TagName, EntrySpecifier);
 
 impl Selected {
-    pub(in crate::build) fn module(&self) -> &str {
-        &self.module.0
+    #[cfg(test)]
+    fn tag(&self) -> &TagName {
+        &self.0
     }
-}
 
-// Keep the persisted state readable by older builds: [tag, module].
-impl Serialize for Selected {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        (&self.tag, &self.module).serialize(serializer)
+    pub(in crate::build) fn module(&self) -> &str {
+        &self.1.0
     }
 }
 
 pub(in crate::build) struct Bindings {
     pub components: Vec<Component>,
     pub modules: BTreeMap<String, String>,
+    pub schemas: Vec<String>,
 }
 
 pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
@@ -72,12 +68,12 @@ pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> B
         frontier = frontier
             .into_iter()
             .flat_map(|tag| dependencies(&by_tag, tag))
-            .filter(|dep| tags.record(*dep))
+            .filter(|dep| crate::record(&mut tags, *dep))
             .collect();
     }
     rows.iter()
         .filter(|row| tags.contains(&row.tag))
-        .map(|row| Selected { tag: row.tag.clone(), module: row.module.clone() })
+        .map(|row| Selected(row.tag.clone(), row.module.clone()))
         .collect()
 }
 
@@ -100,10 +96,28 @@ pub(in crate::build) fn unknown_warning(
     let unknown = mentions
         .markup_tags()
         .iter()
-        .filter(|tag| !known.contains(tag.as_str()))
+        .filter(|tag| !known.contains(tag.as_str()) && !is_local_component_tag(tag))
         .map(|tag| format!("<{tag}>"))
         .collect::<Vec<_>>();
     (!unknown.is_empty()).then(|| format!("no components selected; unknown custom tags: {}. Check the tag spelling and the libraries configured in Sofi.", unknown.join(", ")))
+}
+
+fn is_local_component_tag(tag: &str) -> bool {
+    tag.strip_prefix("kit-").is_some_and(|rest| !rest.is_empty())
+        || has_compound_local_marker(tag, "-kit-")
+        || has_compound_local_marker(tag, "-ui-")
+}
+
+fn has_compound_local_marker(tag: &str, marker: &str) -> bool {
+    let Some((prefix, component)) = tag.split_once(marker) else {
+        return false;
+    };
+    !prefix.is_empty()
+        && !prefix.starts_with('-')
+        && !prefix.ends_with('-')
+        && !prefix.contains("--")
+        && !component.is_empty()
+        && !component.starts_with('-')
 }
 
 fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
@@ -123,10 +137,6 @@ fn generator(backend: Backend) -> Result<Generator, BuildError> {
         Backend::Maud => Some(library::<sofi_codegen::TypedMaud>),
         #[cfg(not(feature = "maud"))]
         Backend::Maud => None,
-        #[cfg(feature = "askama")]
-        Backend::Askama => Some(library::<sofi_codegen::Askama>),
-        #[cfg(not(feature = "askama"))]
-        Backend::Askama => None,
         #[cfg(feature = "leptos")]
         Backend::Leptos => Some(library::<sofi_codegen::Leptos>),
         #[cfg(not(feature = "leptos"))]
@@ -157,7 +167,7 @@ pub(in crate::build) fn generate(
     cache: Option<&Cache>,
 ) -> Result<Bindings, BuildError> {
     let mut modules = BTreeMap::new();
-    let rows = project
+    let (rows, schemas) = project
         .libs
         .iter()
         .map(|lib| {
@@ -165,11 +175,16 @@ pub(in crate::build) fn generate(
             let (rows, code) = generate(lib, project, cache)?;
             let package = lib.name.as_str().trim_start_matches('@');
             let name = sofi_core::config::rust_name(&format!("lib_{package}"));
+            let schema = (lib.settings.backend == Backend::Maud).then(|| name.clone());
             add_module(&mut modules, name, code)?;
-            Ok::<_, BuildError>(rows)
+            Ok::<_, BuildError>((rows, schema))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Bindings { modules, components: rows.into_iter().flatten().collect() })
+        .collect::<Result<(Vec<_>, Vec<_>), _>>()?;
+    Ok(Bindings {
+        modules,
+        schemas: schemas.into_iter().flatten().collect(),
+        components: rows.into_iter().flatten().collect(),
+    })
 }
 
 fn add_module(

@@ -23,7 +23,7 @@ fn lines(source: &str, syntax: Syntax) -> Vec<String> {
 mod tests {
     use sofi::{
         html::Elements,
-        lint::{Linter, Syntax},
+        lint::{Linter, MarkupFinding, Syntax},
     };
 
     use crate::{
@@ -32,29 +32,41 @@ mod tests {
     };
 
     #[test]
-    fn html_findings() {
-        assert_eq!(
-            lines(include_str!("fixtures/lint/page.html"), Syntax::Html),
-            [
-                "9: <sl-button> unknown attribute \"varient\" (did you mean \"variant\"?)",
-                "11: <sl-button> variant: value \"huge\" not in \"primary\" | \"danger\" | \"2x\"",
-                "12: <sl-button> unknown slot \"footr\"",
-                "13: unknown element <sl-buton> (did you mean <sl-button>?)",
-            ]
-        );
+    fn html_mentions_keep_complete_names_and_skip_raw_text() {
+        use sofi::used::{SourceFile, SourceKind, UsedMentions};
+
+        let text = "<X-A.b></X-A.b><my-élément></my-élément>\n\
+            <SCRIPT></scripture><x-hidden></ScRiPt><x-after>\n\
+            <style><x-hidden></STYLE ><x-last>";
+        let mentions =
+            UsedMentions::scan(&[SourceFile { kind: SourceKind::Html, text: text.to_owned() }]);
+        let tags = ["x-a.b", "my-élément", "x-after", "x-last"];
+        assert_eq!(mentions.tags(), &tags.map(String::from).into_iter().collect());
     }
 
-    #[test]
-    fn maud_findings() {
-        assert_eq!(
-            lines(include_str!("fixtures/lint/page.rs"), Syntax::Maud),
-            [
-                "11: <sl-button> unknown attribute \"varient\" (did you mean \"variant\"?)",
-                "14: <sl-button> variant: value \"huge\" not in \"primary\" | \"danger\" | \"2x\"",
-                "15: <sl-button> unknown slot \"footr\"",
-                "16: unknown element <sl-buton> (did you mean <sl-button>?)",
-            ]
-        );
+    #[rstest::rstest]
+    #[case::html(
+        include_str!("fixtures/lint/page.html"),
+        Syntax::Html,
+        &[
+            "9: <sl-button> unknown attribute \"varient\" (did you mean \"variant\"?)",
+            "11: <sl-button> variant: value \"huge\" not in \"primary\" | \"danger\" | \"2x\"",
+            "12: <sl-button> unknown slot \"footr\"",
+            "13: unknown element <sl-buton> (did you mean <sl-button>?)",
+        ],
+    )]
+    #[case::maud(
+        include_str!("fixtures/lint/page.rs"),
+        Syntax::Maud,
+        &[
+            "11: <sl-button> unknown attribute \"varient\" (did you mean \"variant\"?)",
+            "14: <sl-button> variant: value \"huge\" not in \"primary\" | \"danger\" | \"2x\"",
+            "15: <sl-button> unknown slot \"footr\"",
+            "16: unknown element <sl-buton> (did you mean <sl-button>?)",
+        ],
+    )]
+    fn fixture_findings(#[case] source: &str, #[case] syntax: Syntax, #[case] expected: &[&str]) {
+        assert_eq!(lines(source, syntax), expected);
     }
 
     #[test]
@@ -63,7 +75,15 @@ mod tests {
             findings(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html),
             []
         );
-        assert_eq!(findings("<sl-button sise></sl-button>", Syntax::Html).len(), 1);
+        assert_eq!(
+            findings("<sl-button sise></sl-button>", Syntax::Html),
+            [MarkupFinding::UnknownAttribute {
+                line: 1,
+                tag: "sl-button".parse().unwrap(),
+                name: "sise".to_owned(),
+                suggestion: Some("size".to_owned()),
+            }]
+        );
     }
 
     #[test]
@@ -71,7 +91,15 @@ mod tests {
         let generated = Elements::new(MANIFEST).rename(parsed(["sl-*=x-*"])).generate().unwrap();
         let findings = Linter::new(&generated)
             .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
-        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings,
+            [MarkupFinding::UnknownAttribute {
+                line: 1,
+                tag: "x-button".parse().unwrap(),
+                name: "varient".to_owned(),
+                suggestion: Some("variant".to_owned()),
+            }]
+        );
     }
 
     #[rstest::rstest]

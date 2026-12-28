@@ -8,6 +8,7 @@ pub(crate) mod generate;
 pub(crate) mod init;
 pub(crate) mod lint;
 pub(crate) mod outdated;
+mod pinned;
 pub(crate) mod pins;
 pub(crate) mod prune;
 pub(crate) mod registry;
@@ -30,12 +31,12 @@ use crate::{
     error,
     fetch::FetchStatus,
     file::{self, File, Paths},
-    npmrc::Registries,
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
         stage,
     },
+    registries::Registries,
     report::{Format, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Requirement, Requirements},
 };
@@ -43,72 +44,65 @@ use crate::{
 /// What a command could not do: the head line, with the error of the
 /// command's own pure steps as its cause. A command with an error of its own
 /// adds one variant here; the variant makes that error an `error::Error` at
-/// every `try_map`, and its help is found through `#[diagnostic_source]`.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+/// every `try_map`, and its help is found through its diagnostic source.
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// `sofi add`.
     #[error("cannot add the library")]
-    Add(
-        #[from]
-        #[diagnostic_source]
-        add::Error,
-    ),
+    Add(#[from] add::Error),
     /// `sofi gen`.
     #[error("cannot generate the code")]
-    Generate(
-        #[from]
-        #[diagnostic_source]
-        generate::libraries::Error,
-    ),
+    Generate(#[from] generate::libraries::Error),
     /// `sofi init`: its errors keep the words of the command's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Init(#[from] init::Error),
     /// `sofi lint`: its errors keep the words of the file's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Lint(#[from] lint::Error),
     /// `sofi diff`: its errors keep the words of the command's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Diff(#[from] diff::Error),
     /// `sofi fetch`: its errors keep the words of the command's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Fetch(#[from] fetch::Error),
     /// `sofi outdated`.
     #[error("cannot say what is outdated")]
-    Outdated(
-        #[from]
-        #[diagnostic_source]
-        outdated::Error,
-    ),
+    Outdated(#[from] outdated::Error),
     /// `sofi remove`.
     #[error("cannot remove the library")]
-    Remove(
-        #[from]
-        #[diagnostic_source]
-        remove::Error,
-    ),
+    Remove(#[from] remove::Error),
     /// `sofi sync`: its errors keep the words of the command's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Sync(#[from] sync::Error),
-    /// `sofi update`: its errors keep the words of the command's own.
+    /// A required or failed `sofi update`.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Update(#[from] update::Error),
     /// `sofi vendor`: its errors keep the words of the command's own.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Vendor(#[from] vendor::Error),
     /// `sofi why`.
     #[error("cannot say why the package is there")]
-    Why(
-        #[from]
-        #[diagnostic_source]
-        why::Error,
-    ),
+    Why(#[from] why::Error),
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Add(inner) => Details::default().caused_by(inner),
+            Self::Generate(inner) => Details::default().caused_by(inner),
+            Self::Init(inner) => inner.details(),
+            Self::Lint(inner) => inner.details(),
+            Self::Diff(inner) => inner.details(),
+            Self::Fetch(inner) => inner.details(),
+            Self::Outdated(inner) => Details::default().caused_by(inner),
+            Self::Remove(inner) => Details::default().caused_by(inner),
+            Self::Sync(inner) => inner.details(),
+            Self::Update(inner) => inner.details(),
+            Self::Vendor(inner) => inner.details(),
+            Self::Why(inner) => Details::default().caused_by(inner),
+        }
+    }
 }
 
 // Not recommended: a type that is no error of sofi is refused in the words
@@ -167,10 +161,6 @@ macro_rules! registry_config_paths {
                 fn config(&self) -> Option<&Path> {
                     Some(&self.config)
                 }
-
-                fn npmrc(&self) -> Option<PathBuf> {
-                    Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
-                }
             }
         )+
     };
@@ -178,18 +168,69 @@ macro_rules! registry_config_paths {
 
 registry_config_paths!(audit::Audit, prune::Prune, remove::Remove, update::Update, why::Why);
 
+/// External `sofi.lock` state for a `Cargo.toml` project without inline pins.
+#[derive(Debug, Clone)]
+pub(in crate::command) struct Lockfile {
+    pub(in crate::command) path: PathBuf,
+    pub(in crate::command) text: String,
+    pub(in crate::command) pins: Pins,
+}
+
+impl Lockfile {
+    pub(in crate::command) fn read(file: Option<File>) -> Result<Option<Self>, error::Error> {
+        file.map(parse_lockfile_entry).transpose()
+    }
+
+    pub(in crate::command) fn read_pins(file: Option<File>) -> Result<Option<Pins>, error::Error> {
+        file.filter(|candidate| matches!(candidate, File::Found { .. }))
+            .map(parse_found_lock_pins)
+            .transpose()
+    }
+
+    pub(in crate::command) fn edit(
+        self,
+        pins: &Pins,
+    ) -> Result<Option<(PathBuf, String)>, config::Error> {
+        let formatted = config::format_lockfile(&self.text, pins)?;
+        Ok((formatted != self.text).then_some((self.path, formatted)))
+    }
+}
+
+fn parse_lockfile_entry(file: File) -> Result<Lockfile, error::Error> {
+    let missing = matches!(file, File::Missing { .. });
+    let (path, text) = file.into_text_or_empty()?;
+    let pins = if missing { Pins::default() } else { config::read_lockfile(&path, &text)? };
+    Ok(Lockfile { path, text, pins })
+}
+
+fn parse_found_lock_pins(file: File) -> Result<Pins, error::Error> {
+    let (path, text) = file.into_text()?;
+    Ok(config::read_lockfile(&path, &text)?)
+}
+
 /// Commands that require an existing document, including its validated pins.
+fn config_with_external_pins(
+    dir: PathBuf,
+    mut file: config::ConfigEntries,
+    registries: Registries,
+    external_pins: Option<&Pins>,
+) -> Config {
+    file.pins = external_pins.cloned().unwrap_or(file.pins);
+    Config::from_entries(dir, file, registries)
+}
+
 fn read_document<C: Paths>(
     read: Read<C>,
-) -> Result<(C, String, ConfigDocument, Registries), error::Error> {
-    let (command, file, _, registries) = read.into_config_parts();
+) -> Result<(C, String, ConfigDocument, Option<Lockfile>, Registries), error::Error> {
+    let (command, file, lockfile, _, registries) = read.into_config_and_lock_parts();
     let (path, text) = file
         .ok_or_else(|| file::Error::Missing {
             path: command.config().map(Path::to_owned).unwrap_or_default(),
         })?
         .into_text()?;
     let doc = ConfigDocument::parse(&path, &text)?;
-    Ok((command, text, doc, registries))
+    let lockfile = Lockfile::read(lockfile)?;
+    Ok((command, text, doc, lockfile, registries))
 }
 
 /// The keys and directories of the path libraries whose package.json files are needed.
@@ -223,6 +264,7 @@ impl PathLibraries {
         doc: &ConfigDocument,
         registries: Registries,
         replacing: Option<&str>,
+        external_pins: Option<&Pins>,
     ) -> Result<(Self, Config), error::Error> {
         let removed = replacing
             .filter(|key| doc.contains_dependency(key))
@@ -235,7 +277,7 @@ impl PathLibraries {
             None => doc.entries_for_resolution(None),
         };
         let config = match entries {
-            Ok((dir, file)) => Config::from_entries(dir, file, registries),
+            Ok((dir, file)) => config_with_external_pins(dir, file, registries, external_pins),
             Err(problems) => match problems.as_slice() {
                 [Problem::File(NoDependencies { .. })] => doc.empty_config(registries),
                 _ => return Err(problems.into()),
@@ -291,17 +333,6 @@ struct ProjectRoots<Policy, Libraries = LibraryRequirements> {
 }
 
 impl<Policy> ProjectRoots<Policy, PathLibraries> {
-    /// Audit and prune require a complete config before collecting path libraries.
-    fn from_config<C: Paths>(
-        read: Read<C>,
-        policy: impl FnOnce(ConfigDocument) -> Policy,
-    ) -> Result<Self, error::Error> {
-        let (_, text, doc, registries) = read_document(read)?;
-        let (dir, entries) = doc.entries_for_resolution(Some(&text))?;
-        let config = Config::from_entries(dir, entries, registries);
-        Ok(Self::new(config, PathLibraries::from_config(&doc)?, policy(doc)))
-    }
-
     /// `config`, whose path libraries are `libraries`, with `policy`.
     const fn new(config: Config, libraries: PathLibraries, policy: Policy) -> Self {
         Self { config, libraries, policy }
@@ -337,6 +368,7 @@ trait ResolutionPolicy {
     fn preferred_versions_for_tree(
         &self,
         config: &Config,
+        _libraries: &LibraryRequirements,
         _packuments: &Packuments,
     ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
         ControlFlow::Break(Ok(self.preferred_versions(config)))
@@ -373,7 +405,7 @@ impl<Policy: ResolutionPolicy> Resolvable for ProjectRoots<Policy> {
         &self,
         packuments: &Packuments,
     ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
-        self.policy.preferred_versions_for_tree(&self.config, packuments)
+        self.policy.preferred_versions_for_tree(&self.config, &self.libraries, packuments)
     }
 
     fn registries(&self) -> &Registries {

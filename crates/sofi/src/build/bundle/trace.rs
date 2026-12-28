@@ -18,7 +18,10 @@ use sofi_types::package_name::PackageName;
 use crate::{
     build::bundle::{
         error::BundleError,
-        registry::{BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver},
+        registry::{
+            BrowserResolver, PackageRegistry, canonicalize_or_keep, check_copy_import,
+            registry_resolver, resolve_import,
+        },
     },
     packages::exports::{is_relative_or_internal, split_bare},
 };
@@ -32,7 +35,7 @@ pub fn reachable_package_files(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, BundleError> {
-    let mut tracer = Tracer::new(registry, None);
+    let mut tracer = Tracer::new(registry, TraceMode::ReachableFiles);
     tracer.trace_entries(entry_specifiers.iter().map(String::as_str))?;
     let mut files: Vec<_> = tracer
         .ids
@@ -66,33 +69,32 @@ pub(in crate::build::bundle) fn trace_graph<'a, 's>(
     registry: &PackageRegistry,
     entry_specifiers: impl Iterator<Item = &'s str>,
 ) -> Result<ModuleGraph<'a>, BundleError> {
-    let mut tracer = Tracer::new(registry, Some(arena));
+    let mut tracer = Tracer::new(registry, TraceMode::Bundle { arena, modules: BTreeMap::new() });
     let ids = tracer.trace_entries(entry_specifiers)?;
-    let mut seen = vec![false; tracer.modules.len()];
-    let entries = ids
-        .into_iter()
-        .filter(|id| seen.get_mut(*id).is_some_and(|visited| !std::mem::replace(visited, true)))
-        .collect();
-    Ok(ModuleGraph { modules: tracer.modules.into_values().collect(), entries })
+    let modules = match tracer.mode {
+        TraceMode::Bundle { modules, .. } => modules,
+        TraceMode::ReachableFiles => BTreeMap::new(),
+    };
+    let mut seen = crate::Seen::default();
+    let entries = ids.into_iter().filter(|id| crate::record(&mut seen, *id)).collect();
+    Ok(ModuleGraph { modules: modules.into_values().collect(), entries })
+}
+
+enum TraceMode<'a> {
+    ReachableFiles,
+    Bundle { arena: &'a Allocator, modules: BTreeMap<usize, ParsedModule<'a>> },
 }
 
 struct Tracer<'a, 'r> {
-    bundle_arena: Option<&'a Allocator>,
+    mode: TraceMode<'a>,
     registry: &'r PackageRegistry,
     resolver: BrowserResolver,
     ids: BTreeMap<(Option<&'r PackageName>, PathBuf), usize>,
-    modules: BTreeMap<usize, ParsedModule<'a>>,
 }
 
 impl<'a, 'r> Tracer<'a, 'r> {
-    fn new(registry: &'r PackageRegistry, bundle_arena: Option<&'a Allocator>) -> Self {
-        Self {
-            bundle_arena,
-            registry,
-            resolver: registry_resolver(registry),
-            ids: BTreeMap::new(),
-            modules: BTreeMap::new(),
-        }
+    fn new(registry: &'r PackageRegistry, mode: TraceMode<'a>) -> Self {
+        Self { mode, registry, resolver: registry_resolver(registry), ids: BTreeMap::new() }
     }
 
     fn trace_entries<'s>(
@@ -105,17 +107,17 @@ impl<'a, 'r> Tracer<'a, 'r> {
 }
 
 fn oversized_error(path: &Path) -> Result<Vec<usize>, BundleError> {
-    Err(BundleError::Io { path: path.into(), source: sofi_fs::text_file_too_large() })
+    Err(BundleError::Io { path: path.into(), source: crate::files::bounded::text_file_too_large() })
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, BundleError> {
     if let Some(path) = tracer.registry.locked_entries.as_ref().and_then(|files| files.get(spec)) {
-        return visit_module_path(tracer, path, spec, None).map(Some);
+        return visit_module_path(tracer, canonicalize_or_keep(path), spec).map(Some);
     }
     let Some(path) = tracer.registry.resolve_bare(&tracer.resolver, spec)? else {
         return missing_entry(tracer.registry, spec);
     };
-    visit_module_path(tracer, &path, spec, None).map(Some)
+    visit_module_path(tracer, path, spec).map(Some)
 }
 
 fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>, BundleError> {
@@ -127,73 +129,223 @@ fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>
     Ok(None)
 }
 
-fn visit_module_path<'r>(
-    tracer: &mut Tracer<'_, 'r>,
-    path: &Path,
+enum FramePayload<'a> {
+    ReachableOnly,
+    Bundle { source: &'a str, analysis: ModuleAnalysis<'a>, deps: BTreeMap<String, usize> },
+}
+
+struct TraceFrame<'a, 'r> {
+    id: usize,
+    via_spec: Option<String>,
+    route: Option<&'r PackageName>,
+    canonical: PathBuf,
+    payload: FramePayload<'a>,
+    specs: std::collections::btree_set::IntoIter<String>,
+}
+
+enum ViaSpec<'s> {
+    Entry(&'s str),
+    Dependency(String),
+}
+
+impl ViaSpec<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Entry(spec) => spec,
+            Self::Dependency(spec) => spec,
+        }
+    }
+
+    fn into_dep(self) -> Option<String> {
+        match self {
+            Self::Entry(_) => None,
+            Self::Dependency(spec) => Some(spec),
+        }
+    }
+}
+
+struct ModuleInput<'s, 'r> {
+    canonical: PathBuf,
+    via: ViaSpec<'s>,
+    parent_route: Option<&'r PackageName>,
+}
+
+enum EnterOutcome {
+    Cached(usize, Option<String>),
+    Pushed(usize),
+}
+
+fn visit_module_path(
+    tracer: &mut Tracer<'_, '_>,
+    canonical: PathBuf,
     via: &str,
-    parent: Option<&'r PackageName>,
 ) -> Result<usize, BundleError> {
-    let canonical = canonicalize_or_keep(path);
+    let mut stack = Vec::new();
+    let input = ModuleInput { canonical, via: ViaSpec::Entry(via), parent_route: None };
+    let root_id = match enter_module(tracer, &mut stack, input)? {
+        EnterOutcome::Cached(id, _) => return Ok(id),
+        EnterOutcome::Pushed(id) => id,
+    };
+    while !stack.is_empty() {
+        step_stack(tracer, &mut stack)?;
+    }
+    Ok(root_id)
+}
+
+fn module_route<'r>(
+    tracer: &Tracer<'_, 'r>,
+    via: &str,
+    parent_route: Option<&'r PackageName>,
+) -> Option<&'r PackageName> {
     // A bundle needs one copy per physical module. Unbundled relative imports
     // must keep the importer's URL even when they enter a nested package.
-    let route = if tracer.bundle_arena.is_some() {
-        None
-    } else if via.starts_with('/') || is_relative_or_internal(via) {
-        parent
-    } else {
-        tracer.registry.by_name.get_key_value(split_bare(via).0).map(|(name, _)| name)
-    };
+    if matches!(tracer.mode, TraceMode::Bundle { .. }) {
+        return None;
+    }
+    if via.starts_with('/') || is_relative_or_internal(via) {
+        return parent_route;
+    }
+    tracer.registry.by_name.get_key_value(split_bare(via).0).map(|(name, _)| name)
+}
+
+fn enter_module<'a, 'r>(
+    tracer: &mut Tracer<'a, 'r>,
+    stack: &mut Vec<TraceFrame<'a, 'r>>,
+    input: ModuleInput<'_, 'r>,
+) -> Result<EnterOutcome, BundleError> {
+    let route = module_route(tracer, input.via.as_str(), input.parent_route);
     // Reserve the traversal ID before following imports so cycles reuse it.
     let id = tracer.ids.len();
-    match tracer.ids.entry((route, canonical.clone())) {
-        std::collections::btree_map::Entry::Occupied(slot) => return Ok(*slot.get()),
+    match tracer.ids.entry((route, input.canonical.clone())) {
+        std::collections::btree_map::Entry::Occupied(slot) => {
+            return Ok(EnterOutcome::Cached(*slot.get(), input.via.into_dep()));
+        }
         std::collections::btree_map::Entry::Vacant(slot) => {
             slot.insert(id);
         }
     }
-    let source = crate::files::read::text(&canonical)
-        .map_err(|source| BundleError::Io { path: canonical.clone(), source })?;
-    let Some(arena) = tracer.bundle_arena else {
-        // Only owned specifiers outlive this module's source and parser arena.
-        let specs = module_dependencies(&Allocator::default(), &canonical, &source).0;
-        drop(source);
-        specs
-            .into_iter()
-            .try_for_each(|spec| trace_dependency(tracer, &canonical, &spec, route).map(|_| ()))?;
-        return Ok(id);
+    let source = crate::files::read::text(&input.canonical)
+        .map_err(|source| BundleError::Io { path: input.canonical.clone(), source })?;
+    let frame =
+        build_frame(&tracer.mode, (id, route, input.canonical, input.via.into_dep()), source);
+    *stack = core::mem::take(stack).into_iter().chain(core::iter::once(frame)).collect();
+    Ok(EnterOutcome::Pushed(id))
+}
+
+fn build_frame<'a, 'r>(
+    mode: &TraceMode<'a>,
+    (id, route, canonical, via_spec): (usize, Option<&'r PackageName>, PathBuf, Option<String>),
+    source: String,
+) -> TraceFrame<'a, 'r> {
+    let (specs, payload) = match mode {
+        TraceMode::ReachableFiles => {
+            // Only owned specifiers outlive this module's source and parser arena.
+            let specs = module_dependencies(&Allocator::default(), &canonical, &source).0;
+            drop(source);
+            (specs, FramePayload::ReachableOnly)
+        }
+        TraceMode::Bundle { arena, .. } => {
+            let text = arena.alloc_str(&source);
+            drop(source);
+            let (specs, analysis) = module_dependencies(arena, &canonical, text);
+            (specs, FramePayload::Bundle { source: text, analysis, deps: BTreeMap::new() })
+        }
     };
-    let text = arena.alloc_str(&source);
-    drop(source);
-    let (specs, analysis) = module_dependencies(arena, &canonical, text);
-    let deps = specs
-        .into_iter()
-        .filter_map(|spec| {
-            trace_dependency(tracer, &canonical, &spec, route)
-                .transpose()
-                .map(|result| result.map(|target| (spec, target)))
-        })
-        .collect::<Result<_, _>>()?;
-    tracer.modules.entry(id).or_insert(ParsedModule {
-        path: canonical,
-        source: text,
-        analysis,
-        deps,
-    });
-    Ok(id)
+    TraceFrame { id, via_spec, route, canonical, payload, specs: specs.into_iter() }
+}
+
+fn step_stack<'a, 'r>(
+    tracer: &mut Tracer<'a, 'r>,
+    stack: &mut Vec<TraceFrame<'a, 'r>>,
+) -> Result<(), BundleError> {
+    let Some(frame) = stack.last_mut() else {
+        return Ok(());
+    };
+    let Some(input) = next_resolved_dep(tracer, frame)? else {
+        pop_finished_frame(tracer, stack);
+        return Ok(());
+    };
+    if let EnterOutcome::Cached(target_id, Some(dep_spec)) = enter_module(tracer, stack, input)?
+        && let Some(top) = stack.last_mut()
+        && let FramePayload::Bundle { deps, .. } = &mut top.payload
+    {
+        deps.entry(dep_spec).or_insert(target_id);
+    }
+    Ok(())
+}
+
+fn next_resolved_dep<'r>(
+    tracer: &Tracer<'_, 'r>,
+    frame: &mut TraceFrame<'_, 'r>,
+) -> Result<Option<ModuleInput<'static, 'r>>, BundleError> {
+    let importer = tracer.registry.importer(&frame.canonical);
+    let route = frame.route;
+    frame
+        .specs
+        .find_map(|spec| resolve_frame_spec(tracer, &importer, spec, route).transpose())
+        .transpose()
+}
+
+fn resolve_frame_spec<'r>(
+    tracer: &Tracer<'_, 'r>,
+    importer: &crate::build::bundle::registry::Importer<'_, '_>,
+    spec: String,
+    parent_route: Option<&'r PackageName>,
+) -> Result<Option<ModuleInput<'static, 'r>>, BundleError> {
+    let Some(canonical) = resolve_import(importer, &tracer.resolver, &spec)? else {
+        return Ok(None);
+    };
+    if matches!(tracer.mode, TraceMode::ReachableFiles) {
+        check_copy_import(importer, &spec, &canonical)?;
+    }
+    Ok(Some(ModuleInput { canonical, via: ViaSpec::Dependency(spec), parent_route }))
+}
+
+fn pop_finished_frame<'a>(tracer: &mut Tracer<'a, '_>, stack: &mut Vec<TraceFrame<'a, '_>>) {
+    let Some(finished) = stack.pop() else { return };
+    let FramePayload::Bundle { source, analysis, deps } = finished.payload else {
+        return;
+    };
+    if let TraceMode::Bundle { modules, .. } = &mut tracer.mode {
+        modules.entry(finished.id).or_insert(ParsedModule {
+            path: finished.canonical,
+            source,
+            analysis,
+            deps,
+        });
+    }
+    if let (Some(spec), Some(parent)) = (finished.via_spec, stack.last_mut())
+        && let FramePayload::Bundle { deps: parent_deps, .. } = &mut parent.payload
+    {
+        parent_deps.entry(spec).or_insert(finished.id);
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::build::bundle) enum ModuleWrapping {
+    #[default]
+    Direct,
+    CommonJs,
+}
+
+#[derive(Clone, Copy)]
+enum ModuleSyntax {
+    Module,
+    Script,
 }
 
 #[derive(Default)]
 pub(in crate::build::bundle) struct ModuleAnalysis<'a> {
     pub(in crate::build::bundle) syntax: Option<&'a Program<'a>>,
     pub(in crate::build::bundle) parse_error: Option<String>,
-    pub(in crate::build::bundle) wrapper: bool,
+    pub(in crate::build::bundle) wrapping: ModuleWrapping,
     pub(in crate::build::bundle) requires: Vec<(Span, String)>,
     pub(in crate::build::bundle) imports: Vec<(Option<Span>, String)>,
 }
 
 fn analyze_module<'a>(
     program: &'a Program<'a>,
-    has_module_syntax: bool,
+    module_syntax: ModuleSyntax,
     file: &Path,
     dynamic_count: usize,
 ) -> ModuleAnalysis<'a> {
@@ -208,9 +360,10 @@ fn analyze_module<'a>(
             static_require(semantic.nodes().parent_kind(scoping.get_reference(*id).node_id()))
         })
         .collect();
-    let wrapper = file.extension().is_some_and(|ext| ext == "cjs")
-        || (!has_module_syntax
+    let is_cjs = file.extension().is_some_and(|ext| ext == "cjs")
+        || (matches!(module_syntax, ModuleSyntax::Script)
             && ["module", "exports", "require"].iter().any(|name| globals.contains_key(*name)));
+    let wrapping = if is_cjs { ModuleWrapping::CommonJs } else { ModuleWrapping::Direct };
     let imports = semantic
         .nodes()
         .iter()
@@ -219,9 +372,9 @@ fn analyze_module<'a>(
         .filter_map(literal_import)
         .collect();
     ModuleAnalysis {
-        syntax: has_module_syntax.then_some(program),
+        syntax: matches!(module_syntax, ModuleSyntax::Module).then_some(program),
         parse_error: None,
-        wrapper,
+        wrapping,
         requires,
         imports,
     }
@@ -243,19 +396,6 @@ fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
     Some((call.span, spec.value.to_string()))
 }
 
-fn trace_dependency<'r>(
-    tracer: &mut Tracer<'_, 'r>,
-    file: &Path,
-    spec: &str,
-    route: Option<&'r PackageName>,
-) -> Result<Option<usize>, BundleError> {
-    tracer
-        .registry
-        .resolve_from_file(&tracer.resolver, file, spec)?
-        .map(|target| visit_module_path(tracer, &target, spec, route))
-        .transpose()
-}
-
 fn module_dependencies<'a>(
     allocator: &'a Allocator,
     file: &Path,
@@ -271,12 +411,26 @@ fn module_dependencies<'a>(
         .iter()
         .filter(|(_, reqs)| reqs.iter().any(|req| !req.is_type))
         .map(|(spec, _)| spec.as_str().to_owned());
-    let mut analysis = analyze_module(
-        allocator.alloc(ret.program),
-        ret.module_record.has_module_syntax,
-        file,
-        ret.module_record.dynamic_imports.len(),
-    );
+    let program = allocator.alloc(ret.program);
+    let module_syntax = if ret.module_record.has_module_syntax {
+        ModuleSyntax::Module
+    } else {
+        ModuleSyntax::Script
+    };
+    let dynamic_count = ret.module_record.dynamic_imports.len();
+    // Static ESM requests are already in the parser's module record. Any escape
+    // could spell an identifier such as `require`; let Oxc resolve those scopes.
+    let mut analysis = if matches!(module_syntax, ModuleSyntax::Module)
+        && dynamic_count == 0
+        && ret.diagnostics.is_empty()
+        && file.extension().is_none_or(|ext| ext != "cjs")
+        && !source.contains('\\')
+        && !source.contains("require")
+    {
+        ModuleAnalysis { syntax: Some(program), ..ModuleAnalysis::default() }
+    } else {
+        analyze_module(program, module_syntax, file, dynamic_count)
+    };
     // Vendoring tolerates parser recovery; only bundling rejects invalid JS.
     analysis.parse_error = ret.diagnostics.first().map(ToString::to_string);
     let specifiers: BTreeSet<String> = static_specs
@@ -284,4 +438,81 @@ fn module_dependencies<'a>(
         .chain(analysis.requires.iter().map(|(_, spec)| spec.clone()))
         .collect();
     (specifiers, analysis)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use oxc_allocator::Allocator;
+    use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
+    use oxc_span::SourceType;
+    use sofi_test_common::fixture;
+
+    use crate::build::bundle::{PackageRegistry, bundle_esm, reachable_package_files};
+
+    #[rstest::rstest]
+    #[case::global("export const dep = require('./dep.js');", true)]
+    #[case::escaped(r"export const dep = requ\u0069re('./dep.js');", true)]
+    #[case::shadowed(r"export function f(requ\u{69}re) { return require('./dep.js'); }", false)]
+    fn esm_follows_only_unbound_require_calls(#[case] source: &str, #[case] follows: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fixture::write(root.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(root.join("index.js"), source).unwrap();
+        fixture::write(root.join("dep.js"), "globalThis.dependencyMarker();").unwrap();
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
+        let entries = ["kit/index.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert_eq!(files[&root].contains(Path::new("dep.js")), follows);
+        let code = bundle_esm(&registry, &entries).unwrap().code;
+        assert_eq!(code.contains("dependencyMarker"), follows, "{code}");
+    }
+
+    #[test]
+    fn esm_traces_and_bundles_a_plain_literal_dynamic_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fixture::write(root.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(root.join("index.js"), "export const load = () => import('./lazy.js');")
+            .unwrap();
+        fixture::write(root.join("lazy.js"), "globalThis.lazyMarker();").unwrap();
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
+        let entries = ["kit/index.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert!(files[&root].contains(Path::new("lazy.js")));
+        let code = bundle_esm(&registry, &entries).unwrap().code;
+        let arena = Allocator::default();
+        let parsed = Parser::new(&arena, &code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{code}");
+        assert!(parsed.module_record.dynamic_imports.is_empty(), "{code}");
+        assert!(code.contains("lazyMarker"), "{code}");
+    }
+
+    #[test]
+    fn cjs_with_module_syntax_keeps_module_and_exports_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fixture::write(root.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(
+            root.join("index.js"),
+            "import widget from './widget.cjs'; receive(widget);",
+        )
+        .unwrap();
+        fixture::write(
+            root.join("widget.cjs"),
+            "export {}; exports.widget = makeWidget(); module.exports.ready = true;",
+        )
+        .unwrap();
+        let registry = PackageRegistry::new(&[], &[root]).unwrap();
+        let code = bundle_esm(&registry, &["kit/index.js".to_owned()]).unwrap().code;
+        let arena = Allocator::default();
+        let parsed = Parser::new(&arena, &code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{code}");
+        let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+        let globals = semantic.scoping().root_unresolved_references();
+        assert!(globals.contains_key("makeWidget") && globals.contains_key("receive"), "{code}");
+        assert!(!globals.contains_key("module") && !globals.contains_key("exports"), "{code}");
+    }
 }

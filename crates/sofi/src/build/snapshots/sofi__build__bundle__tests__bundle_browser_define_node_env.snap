@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: js
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){t(r)}function r(e){globalThis.mode=`production`,globalThis.modeOf=e=>e.env.NODE_ENV,globalThis.other=()=>process.env.OTHER,globalThis.literal=`process.env.NODE_ENV`}t(n);

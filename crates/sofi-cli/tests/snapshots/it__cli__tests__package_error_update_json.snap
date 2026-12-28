@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: stderr(&output)
+---
+{"message":"https://example.com/ is not in [dependencies] or [pins] of sofi.toml","code":"SOFI0911","severity":"error","causes":[],"help":"Pass a package name from dependencies or pins, without a version range.","labels":[],"related":[],"kind":"error"}

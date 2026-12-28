@@ -1,24 +1,23 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{Ident, TokenStream};
-use quote::{format_ident, quote};
+use quote::quote;
 use syn::parse::Parse;
 
 use crate::{
     backend::{
         BackendOutput, Children, ComponentModule, ComponentOutput, ComponentSupport, ElementCode,
         Generator, Interop, ModuleCode, RenderedComponents, Scripts, Setters, ValueBinding,
-        WriterHelper, accepts_tag, changed_binding, encode_binding, value_binding,
-        value_binding_helpers,
+        WriterHelper, accepts_tag, allocate_named_slots, attribute_value, changed_binding,
+        encode_binding, value_binding, value_binding_helpers,
     },
     engine::{
         docs,
         ident::{self, Names},
-        json,
         pretty::{self, Bodies},
         property_type,
     },
-    ir::{Access, Attribute, AttributeFormat, Element, Property},
+    ir::{Access, Element, Property},
 };
 
 /// The crates the generated file needs, for its header.
@@ -212,7 +211,7 @@ fn property_props(properties: &[(Ident, &Property)]) -> (Vec<TokenStream>, Vec<T
     properties
         .iter()
         .map(|(prop, property)| {
-            let (ty, _) = property_type(&property.ty);
+            let ty = property_type(&property.ty).tokens();
             let note = format!(" Sets the JS property `{}`.", docs::code(&property.name));
             let decl = quote! { #[doc = #note] #prop: Option<#ty>, };
             let key = &property.name;
@@ -237,8 +236,8 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         element.properties.iter().filter(|property| property.access == Access::ReadWrite),
         |taken, property| (taken.fresh_field(&ident::snake(&property.name)), property),
     );
-    let (taken, slots) = slots(element, taken);
-    let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
+    let (taken, slot_props, slot_renders) =
+        allocate_named_slots(element, taken, (&quote!(Element), None), render_slot);
     let (taken, events) = taken.allocate(element.events.iter(), |taken, event| {
         (taken.fresh_field(&format!("on_{}", ident::snake(&event.name))), event)
     });
@@ -395,37 +394,12 @@ fn binding_entries(
     (declaration, setup, mount)
 }
 
-/// A span assigns a slot to opaque component output, fragments and text alike.
-fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>) {
-    let render = |field: &Ident, literal: &str| {
-        format!(
-            "if let Some(content) = {field} {{\n    span {{\n        slot: {literal:?},\n        \
-             style: \"display:contents\",\n        {{content}},\n    }}\n}}"
-        )
-    };
-    taken.allocate(element.named_slots(), |taken, (slot, description)| {
-        let prop = ident::slot_name(taken, slot);
-        let markup = taken.fresh_field(&format!("{prop}_markup"));
-        let prop = ident::field(&prop);
-        let slot_doc = docs::description(description);
-        // Every string in `rsx!` is a format string: braces are doubled.
-        let literal = rsx_literal(slot);
-        let note = format!(
-            " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
-            docs::code(slot)
-        );
-        (
-            quote! {
-                #slot_doc
-                #[doc = #note]
-                #prop: Option<Element>,
-                #slot_doc
-                #[doc = #note]
-                #markup: Option<Element>,
-            },
-            [render(&prop, &literal), render(&markup, &literal)].join("\n"),
-        )
-    })
+fn render_slot(field: &Ident, slot: &str) -> String {
+    let literal = rsx_literal(slot);
+    format!(
+        "if let Some(content) = {field} {{\n    span {{\n        slot: {literal:?},\n        \
+         style: \"display:contents\",\n        {{content}},\n    }}\n}}"
+    )
 }
 
 /// Escapes braces in a string literal embedded inside `rsx!`.
@@ -502,7 +476,7 @@ fn attributes(
         .iter()
         .map(|field| {
             let key = &field.attribute.name;
-            let (value, called) = attribute_value(field.attribute, field.ident);
+            let (value, called) = attribute_value(&field.attribute.ty.kind, Some(field.ident));
             ((quote! { #key }.to_string(), value), called)
         })
         .collect();
@@ -514,29 +488,6 @@ fn attributes(
         .chain(slot)
         .collect();
     (attributes, helpers)
-}
-
-/// The `rsx!` attribute value for the prop `field` and the helpers it calls:
-/// `None` leaves the attribute out.
-fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<WriterHelper>) {
-    match attribute.ty.kind.markup_format() {
-        AttributeFormat::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
-        AttributeFormat::Text => (quote! { #field }, BTreeSet::new()),
-        AttributeFormat::Number => {
-            (quote! { #field.map(self::js_number) }, BTreeSet::from([WriterHelper::JsNumber]))
-        }
-        AttributeFormat::Json(shape) => {
-            let BackendOutput { tokens: json, helpers, .. } =
-                json::expression(shape, &format_ident!("value"));
-            (quote! { #field.as_ref().map(|value| #json) }, helpers)
-        }
-        AttributeFormat::Open => {
-            (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new())
-        }
-        AttributeFormat::Literals => {
-            (quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }, BTreeSet::new())
-        }
-    }
 }
 
 #[cfg(test)]

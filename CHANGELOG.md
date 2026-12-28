@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+## [0.8.0] - 2026-12-28
+
+### Breaking
+
+- Drop the `askama` backend
+- Remove `.npmrc` support; route registries via `[registries]` in the Sofi config and authenticate with `SOFI_REGISTRY_TOKEN`, `SOFI_REGISTRY_AUTH`, and `SOFI_REGISTRIES_<NAME>_*`
+- Fold `sofi-fs` into `sofi` and remove `sofi::assets` and `sync_used_bundle_to_out_dir*`
+- `#[component]` and `#[derive(Props)]` default to `::sofi`; use `crate = <path>` when the crate is renamed
+
+### Features
+
+- Add `[package.metadata.sofi]` with `sofi.lock` pins, build-time `.gz` assets, `ui::scripts_markup()`, `sofi::build::sync_used_bundle_axum`, and auto-fetch of pinned packages
+- Add `sofi::ui!(pub htmx)` for workspace UI crates and `local = "<prefix>" [=> <path>]` for local components without `mod kit`
+- Add `sofi::render_fn`, `SlotText`, `sofi::sse::event`, and `DOCTYPE` and `PreEscaped` in `prelude`
+- Add `Secret<T>` for registry credentials and `proptest` invariants for CSS minification, CEM lowering, and pins
+- Add guides for Axum + Maud + HTMX and for React developers
+
+### Performance
+
+- Drop `proc-macro-crate`, `thiserror`, `strsim`, and `wildmatch` from the default build
+- Prune unused ESM exports and minify Lit `css` templates when bundling
+
+### Fixes
+
+- Close external CEM superclass and mixin chains, preserve default slots, support `Cow<'_, str>` props, and reject symlinks at vendor roots
 
 ## [0.7.0] - 2026-12-22
 
@@ -113,6 +139,9 @@
 - **cli:** Add `init`, `add`, `update`, `remove`, `prune`, `pins`, `why`, `fetch`, and `vendor` with SHA-512 pins and `.npmrc` tokens
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/easymikey/sofi/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/easymikey/sofi/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/easymikey/sofi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/easymikey/sofi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0

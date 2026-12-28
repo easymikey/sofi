@@ -19,8 +19,10 @@ const CONFIG: &str = "[dependencies]
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.
 fn project(registry: &MiniRegistry, config: &str) -> TestResult<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url))?;
-    std::fs::write(dir.path().join("sofi.toml"), config)?;
+    std::fs::write(
+        dir.path().join("sofi.toml"),
+        format!("registry = {:?}\n{config}", registry.url),
+    )?;
     Ok(dir)
 }
 
@@ -47,15 +49,12 @@ mod tests {
 
     #[test]
     fn each_entry_is_told_against_the_newest_version_and_the_file_is_untouched() {
-        // given the icons pinned behind their newest version
         let registry = MiniRegistry::start(None).unwrap();
         let dir = project(&registry, CONFIG).unwrap();
 
-        // when outdated runs, in text and in JSON
         let text = outdated(dir.path(), &[]).unwrap();
         let json = outdated(dir.path(), &["--format", "json"]).unwrap();
 
-        // then the icons are behind, the kit is current, and nothing is written
         assert!(text.status.success(), "{:?}", std::str::from_utf8(&text.stderr));
         assert_eq!(
             lines(&text.stdout).unwrap(),
@@ -68,21 +67,21 @@ mod tests {
                 r#"{"kind":"current","name":"@acme/ui-kit","pinned":"1.1.0","newest":"1.1.0"}"#,
             ]
         );
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), CONFIG);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(),
+            format!("registry = {:?}\n{CONFIG}", registry.url)
+        );
     }
 
     #[test]
     fn a_config_without_registry_entries_fails_and_says_how_to_add_one() {
-        // given a config whose only entry is a folder
         let registry = MiniRegistry::start(None).unwrap();
         let dir =
             project(&registry, "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n")
                 .unwrap();
 
-        // when outdated runs
         let output = outdated(dir.path(), &[]).unwrap();
 
-        // then it fails with the cause and the help
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         let missing = [

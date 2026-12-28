@@ -25,8 +25,7 @@ use crate::{elements, file::CopyPair};
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
-#[diagnostic(severity(Warning))]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Warning {
     /// The elements of a dependency were not compared; the pins are updated anyway.
     #[error("cannot compare the elements of {name}")]
@@ -35,9 +34,17 @@ pub enum Warning {
         name: PackageName,
         /// Why its elements are not known.
         #[source]
-        #[diagnostic_source]
         why: elements::Error,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Warning {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::NotCompared { why, .. } => Details::default().warning().caused_by(why),
+        }
+    }
 }
 
 /// How a run ended: the worst of its parts.
@@ -112,7 +119,7 @@ pub enum WritePolicy {
         /// Previous generated text, or `None` when the name must still be free.
         original: Option<String>,
     },
-    /// A project-owned file (`sofi.toml`, `.npmrc`, `build.rs`) rechecked against its original read.
+    /// A project-owned file (`sofi.toml`, `Cargo.toml`, `build.rs`) rechecked against its original read.
     GuardedProject {
         /// Precondition checked against the original read before committing.
         expected: Expected,
@@ -181,12 +188,18 @@ fn conflicting_path(
 }
 
 /// Two [`FileChanges`] plans scheduled differing operations for the same path.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("conflicting file change at {}", path.display())]
-#[diagnostic(code(SOFI0520))]
 pub struct FileChangeConflict {
     /// The path with colliding operations.
     pub path: PathBuf,
+}
+
+impl crate::diagnostics::Diagnostic for FileChangeConflict {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        Details::coded("SOFI0520")
+    }
 }
 
 /// The ordered map of filesystem operations planned by a command.
@@ -497,7 +510,7 @@ pub enum Write {
     Preview,
 }
 
-/// The flag `--dry-run`, as clap sets it.
+/// The flag `--dry-run`.
 impl From<bool> for Write {
     fn from(dry: bool) -> Self {
         write_mode(dry)
@@ -509,7 +522,7 @@ const fn write_mode(dry: bool) -> Write {
 }
 
 /// How lines for a program or a person are laid out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Format {
     /// Human-readable lines.
     Text,

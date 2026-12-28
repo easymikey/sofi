@@ -5,85 +5,74 @@ use std::path::{Path, PathBuf};
 use sofi_types::{codegen::Backend, package_name::PackageName, registry_url::RegistryUrl};
 
 use crate::{
-    cli::RegistryValueParser,
     command::{
         Command,
-        add::{self, Add, GenerationMode, InitInstructions, Spec, parse_spec},
+        add::{self, Add, InitInstructions, Spec},
         scaffold,
     },
-    config::{default_output, rust_name},
+    config::{ConfigEntries, default_output, rust_name},
     error,
     file::{self, File, Paths},
-    plan::{
-        Plan, Project,
-        answer::Read,
-        stage::{Settled, Stage},
-    },
+    plan::{Plan, Project, answer::Read, stage::Loaded},
     report::{Format, Report},
 };
 
 /// Adds what the arguments name with the flags' choices, or their defaults.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Init {
     /// `name`, `name@range` or a library folder
-    #[arg(value_parser = parse_spec)]
     pub spec: Spec,
-    /// What the generated code plugs into [default: html]
-    #[arg(long, value_enum)]
+    /// What the generated code plugs into [default for new configs: maud]
     pub backend: Option<Backend>,
     /// Where the generated code is written.
-    #[arg(
-        long,
-        value_name = "PATH",
-        value_hint = clap::ValueHint::AnyPath,
-        conflicts_with = "build_rs",
-        help = "A `.rs` file, or a directory [default: src/<package name>.rs]"
-    )]
     pub output: Option<PathBuf>,
-    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
-    #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; writes a scope route under `[registries]` in the config file
     pub registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code.
-    #[arg(long, help = "Let build.rs regenerate the code [default: commit the generated file]")]
     pub build_rs: bool,
     /// Configure `[vendor]` directory in `sofi.toml`
-    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     pub vendor: Option<PathBuf>,
     /// The config file to write; created when missing
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// The cache to fill; for tests.
-    #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
 }
 
 /// Why `sofi init` cannot go on.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The existing Cargo manifest is not TOML.
     #[error("cannot scaffold build.rs: invalid TOML in Cargo.toml")]
-    #[diagnostic(code(SOFI0913))]
     Manifest(#[source] Box<toml_edit::TomlError>),
     /// A scalar or array blocks the build dependencies table.
     #[error("cannot scaffold build.rs: build-dependencies is not a table")]
-    #[diagnostic(code(SOFI0914))]
     BuildDependencies,
     /// The build dependency is neither a string nor a table.
     #[error("cannot scaffold build.rs: build-dependencies.sofi is not a dependency")]
-    #[diagnostic(code(SOFI0915))]
     Dependency,
     /// Another package uses the name required by the generated build script.
     #[error("cannot scaffold build.rs: build-dependencies.sofi names another package")]
-    #[diagnostic(code(SOFI0916))]
     Alias,
     /// The build feature cannot be appended to the existing settings.
     #[error("cannot scaffold build.rs: dependency features is not an array")]
-    #[diagnostic(code(SOFI0917))]
     Features,
     /// The generated build script would not discover this configuration.
     #[error("cannot scaffold build.rs: use Cargo.toml or sofi.toml beside build.rs")]
-    #[diagnostic(code(SOFI0918))]
     ConfigName,
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Manifest(_) => Details::coded("SOFI0913"),
+            Self::BuildDependencies => Details::coded("SOFI0914"),
+            Self::Dependency => Details::coded("SOFI0915"),
+            Self::Alias => Details::coded("SOFI0916"),
+            Self::Features => Details::coded("SOFI0917"),
+            Self::ConfigName => Details::coded("SOFI0918"),
+        }
+    }
 }
 
 /// What `sofi init` says last: the command that follows.
@@ -120,15 +109,19 @@ impl Paths for LibraryLookup {
     }
 }
 
-fn plan_generation<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
-where
-    S: Settled + Stage<Settled = S>,
-{
-    if setup.flags.build_rs {
-        plan_build_script(setup, plan)
-    } else {
-        plan.map(|()| setup.for_committed_module()).then::<Add>()
+fn plan_generation(setup: GenerationSetup, plan: Plan<'_, (), Loaded>) -> Plan<'_, Report> {
+    if !setup.flags.build_rs {
+        return plan.map(|()| setup.for_committed_module()).then::<Add>();
     }
+    plan.sofi_version()
+        .and_then(|version, rest| {
+            rest.map(|()| setup)
+                .read()
+                .try_map(ScriptLookup::from_manifest)
+                .read()
+                .try_map(|read| ScriptLookup::for_build_script(read, version))
+        })
+        .then::<Add>()
 }
 
 /// The name of what `spec` adds; `file` is the package.json
@@ -136,7 +129,7 @@ where
 fn library_name(spec: &Spec, file: Option<File>) -> Result<PackageName, error::Error> {
     match (spec, file) {
         (Spec::Path(dir), file) => local_library_name(dir, file),
-        (Spec::Registry(name, None), Some(file)) if matches!(file, File::Found { .. }) => {
+        (Spec::Registry(name, None), Some(file @ File::Found { .. })) => {
             local_library_name(name.as_str(), Some(file))
         }
         (Spec::Registry(name, _), _) => Ok(name.clone()),
@@ -153,20 +146,18 @@ fn local_library_name(dir: &str, file: Option<File>) -> Result<PackageName, erro
     Ok(name)
 }
 
-/// The library and the backend it generates for.
+/// The library to configure.
 #[derive(Debug)]
 struct GenerationSetup {
     flags: Init,
     name: PackageName,
-    backend: Backend,
 }
 
 impl GenerationSetup {
     fn from_package(read: Read<LibraryLookup>) -> Result<Self, error::Error> {
         let (LibraryLookup(flags), files) = read.into_parts();
         let name = library_name(&flags.spec, files.into_iter().next())?;
-        let backend = flags.backend.unwrap_or_default();
-        Ok(Self { flags, name, backend })
+        Ok(Self { flags, name })
     }
 
     /// `sofi add` with the flags as given, which decides the defaults, and what
@@ -190,17 +181,26 @@ impl GenerationSetup {
     /// `sofi add` for a committed file: the lines say what runs next.
     fn for_committed_module(self) -> Add {
         let output = self.flags.output.clone().unwrap_or_else(|| default_output(&self.name));
-        let instructions =
-            committed_module_instructions(&output, self.backend, self.flags.vendor.is_some());
+        let vendor = match self.flags.vendor {
+            Some(_) => VendorSetup::Configured,
+            None => VendorSetup::Missing,
+        };
+        let instructions = committed_module_instructions(output, vendor);
         self.add(instructions)
     }
+}
 
-    /// `sofi add` for build.rs: written when the project has none, else
-    /// the lines to add to it; `read` holds the build.rs of the project.
-    fn for_build_script(read: Read<Self>, sofi_version: &'static str) -> Result<Add, error::Error> {
+/// Cargo may point outside the project. Only auto-create the conventional script.
+#[derive(Debug)]
+struct ScriptLookup {
+    setup: GenerationSetup,
+    cargo: Option<(PathBuf, String)>,
+    action: BuildScriptAction,
+}
+
+impl ScriptLookup {
+    fn from_manifest(read: Read<GenerationSetup>) -> Result<Self, error::Error> {
         let (setup, files) = read.into_parts();
-        let mut files = files.into_iter();
-        let build_rs = files.next().ok_or_else(|| setup.build_rs_missing())?;
         let init = &setup.flags;
         matches!(
             init.config.file_name().and_then(|n| n.to_str()),
@@ -208,101 +208,174 @@ impl GenerationSetup {
         )
         .then_some(())
         .ok_or(Error::ConfigName)?;
-        let cargo = match files.next() {
+        let cargo = match files.into_iter().next() {
             Some(file @ File::Found { .. }) => Some(file.into_text()?),
             Some(File::Missing { .. }) | None => None,
         };
-        let snippet = include_str!("init/build.rs");
-        let (steps, build_script) = match build_rs {
-            File::Found { path, .. } => (build_script_instructions(&path, snippet), None),
-            File::Missing { path } => new_build_script(path, snippet.to_owned()),
-        };
-        Ok(setup.add(InitInstructions {
-            library: steps,
-            script: Vec::new(),
-            build_script,
-            cargo,
-            generation: GenerationMode::BuildScript(sofi_version),
-        }))
+        let action = script_action(init.dir(), cargo.as_ref().map(|(_, text)| text.as_str()))?;
+        Ok(Self { setup, cargo, action })
     }
 
-    fn build_rs_missing(&self) -> file::Error {
-        file::Error::Missing { path: self.flags.dir().join("build.rs") }
+    fn for_build_script(read: Read<Self>, version: &'static str) -> Result<Add, error::Error> {
+        let (Self { setup, cargo, action }, files) = read.into_parts();
+        let build_rs = match (action, files.into_iter().next()) {
+            (BuildScriptAction::Create(path), None) => Err(file::Error::Missing { path }),
+            (_, Some(File::Found { path, .. })) => Ok(BuildScriptAction::Suggest(path)),
+            (action, _) => Ok(action),
+        }?;
+        Ok(setup.add(InitInstructions::BuildScript { version, build_rs, cargo }))
     }
+}
+
+impl Paths for ScriptLookup {
+    fn paths(&self) -> Vec<PathBuf> {
+        match &self.action {
+            BuildScriptAction::Create(path) => vec![path.clone()],
+            BuildScriptAction::Suggest(_) | BuildScriptAction::Disabled(_) => Vec::new(),
+        }
+    }
+}
+
+fn script_action(dir: &Path, manifest: Option<&str>) -> Result<BuildScriptAction, Error> {
+    let doc = manifest
+        .unwrap_or_default()
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|source| Error::Manifest(Box::new(source)))?;
+    let build = doc.get("package").and_then(|package| package.get("build"));
+    let default = dir.join("build.rs");
+    if build.and_then(toml_edit::Item::as_bool) == Some(false) {
+        return Ok(BuildScriptAction::Disabled(default));
+    }
+    if let Some(path) = build.and_then(toml_edit::Item::as_str)
+        && !matches!(path, "build.rs" | "./build.rs")
+    {
+        return Ok(BuildScriptAction::Suggest(dir.join(path)));
+    }
+    Ok(BuildScriptAction::Create(default))
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::command) enum BuildScriptAction {
+    Create(PathBuf),
+    Suggest(PathBuf),
+    Disabled(PathBuf),
 }
 
 pub(in crate::command) fn build_script_hints(
-    steps: Vec<String>,
-    name: &str,
-    backend: Backend,
+    build_rs: BuildScriptAction,
+    name: &PackageName,
+    entries: &ConfigEntries,
     suggested_version: Option<&str>,
-) -> Vec<String> {
-    let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
-    let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
-    let binding = (backend == Backend::Maud).then(|| typed_binding_hint(name));
-    steps
+) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
+    let snippet = include_str!("init/build.rs");
+    let (steps, script) = match build_rs {
+        BuildScriptAction::Disabled(path) => {
+            let notice = "Cargo build scripts are disabled. Remove `build = false` from [package] in Cargo.toml before using this script.";
+            let steps = core::iter::once(notice.to_owned())
+                .chain(build_script_instructions(&path, snippet))
+                .collect();
+            (steps, None)
+        }
+        BuildScriptAction::Suggest(path) => (build_script_instructions(&path, snippet), None),
+        BuildScriptAction::Create(path) => (Vec::new(), Some((path, snippet.as_bytes().to_vec()))),
+    };
+    let build = &entries.build;
+    let fallback = build.backend.unwrap_or_default();
+    let backend = entries
+        .dependencies
+        .get(name)
+        .map(|entry| scaffold::library_backend(entry, fallback))
+        .unwrap_or(fallback);
+    let module = build.module.as_deref().unwrap_or("ui.rs");
+    let binding_mode = if backend == Backend::Maud
+        && module == "ui.rs"
+        && entries.dependencies.iter().all(|(other, entry)| {
+            other == name || scaffold::library_backend(entry, fallback) != Backend::Maud
+        }) {
+        BindingMode::Automatic
+    } else {
+        BindingMode::Manual
+    };
+    let include = match binding_mode {
+        BindingMode::Automatic => {
+            "Put `sofi::ui!();` and `use ui::prelude::*;` at the crate root.".to_owned()
+        }
+        BindingMode::Manual => {
+            let file = module.escape_default();
+            format!(r#"Put `include!(concat!(env!("OUT_DIR"), "/{file}"));` in mod ui."#)
+        }
+    };
+    let serve = "Place `ui::bundle_head_markup()` in the head. Serve ui::ASSETS_DIR or call sofi::build::sync_used_bundle_axum() in build.rs and merge ui::assets_router(). Daily builds need only Cargo.";
+    let binding = (backend == Backend::Maud).then(|| typed_binding_hint(name, binding_mode));
+    let hints = steps
         .into_iter()
-        .chain(suggested_version.map(|version| missing_manifest_hint(backend, version)))
-        .chain([include.to_owned()])
+        .chain(suggested_version.map(|version| missing_manifest_hint(entries, version)))
+        .chain([include])
         .chain(binding)
         .chain([serve.to_owned()])
-        .collect()
+        .collect();
+    (hints, script)
 }
 
-fn typed_binding_hint(name: &str) -> String {
-    let name = name.trim_start_matches('@');
-    let module = rust_name(&format!("lib_{name}"));
+#[derive(Clone, Copy)]
+enum BindingMode {
+    Automatic,
+    Manual,
+}
+
+fn typed_binding_hint(name: &str, binding_mode: BindingMode) -> String {
+    let usage = match binding_mode {
+        BindingMode::Automatic => "Render with `html!`.".to_owned(),
+        BindingMode::Manual => {
+            let name = name.trim_start_matches('@');
+            let module = rust_name(&format!("lib_{name}"));
+            format!(
+                "Inside mod ui add `sofi::bind_maud!(crate::ui::{module});`, then render with `ui::html!`."
+            )
+        }
+    };
     format!(
         "For typed Maud templates, enable `maud` on `sofi` in [build-dependencies]. \
-         In [dependencies], use `sofi` from the same source with `default-features = false, features = [\"maud-macro\"]` \
-         and add `maud = \"0.27\"`. Inside mod ui add \
-         `sofi::bind_maud!(crate::ui::{module});`, then render with `ui::html!`."
+         In [dependencies], use `sofi` from the same source with its default features \
+         and add `maud = \"0.27\"`. {usage}"
     )
 }
 
-fn missing_manifest_hint(backend: Backend, version: &str) -> String {
-    let features = scaffold::build_features(backend).collect::<toml_edit::Array>();
+fn missing_manifest_hint(entries: &ConfigEntries, version: &str) -> String {
+    let features = scaffold::build_features(entries).collect::<toml_edit::Array>();
     format!(
-        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{version}\", features = {features} }}"
+        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"={version}\", default-features = false, features = {features} }}"
     )
 }
 
-/// Read both scaffold targets so existing project settings can be preserved.
+/// Inspect Cargo before requesting a script read.
 impl Paths for GenerationSetup {
     fn paths(&self) -> Vec<PathBuf> {
-        ["build.rs", "Cargo.toml"].map(|p| self.flags.dir().join(p)).to_vec()
+        vec![self.flags.dir().join("Cargo.toml")]
     }
 }
 
+#[derive(Clone, Copy)]
+enum VendorSetup {
+    Configured,
+    Missing,
+}
+
 /// Instructions for `sofi add` / `sofi init` when generating a committed module.
-fn committed_module_instructions(
-    output: &Path,
-    backend: Backend,
-    has_vendor: bool,
-) -> InitInstructions {
-    let tail = if has_vendor { SYNC_HINT } else { VENDOR };
-    let library = (!has_vendor)
-        .then(|| format!("Run `sofi gen` to write {}.", output.display()))
-        .into_iter()
-        .chain([import_map_instruction(backend), tail.to_owned()])
-        .collect();
-    InitInstructions {
-        library,
-        script: vec![tail.to_owned()],
-        build_script: None,
-        cargo: None,
-        generation: GenerationMode::CommittedModule,
+fn committed_module_instructions(output: PathBuf, vendor: VendorSetup) -> InitInstructions {
+    match vendor {
+        VendorSetup::Configured => {
+            InitInstructions::CommittedModule { generate: None, next: SYNC_HINT }
+        }
+        VendorSetup::Missing => {
+            InitInstructions::CommittedModule { generate: Some(output), next: VENDOR }
+        }
     }
 }
 
 /// `path` as the lines of `sofi init` show it.
 fn display_path(path: &Path) -> String {
     path.display().to_string().trim_start_matches("./").to_owned()
-}
-
-/// No line, and the file: the shell tells each file it writes.
-fn new_build_script(path: PathBuf, snippet: String) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
-    (Vec::new(), Some((path, snippet.into_bytes())))
 }
 
 /// The lines that put `snippet` into the build.rs at `path`.
@@ -313,26 +386,12 @@ fn build_script_instructions(path: &Path, snippet: &str) -> Vec<String> {
 }
 
 /// The line about the import map of the backend.
-fn import_map_instruction(backend: Backend) -> String {
+pub(in crate::command) fn import_map_instruction(backend: Backend) -> String {
     let call = match backend {
-        Backend::Maud | Backend::Askama => "import_map_markup()",
+        Backend::Maud => "import_map_markup()",
         Backend::Html | Backend::Dioxus | Backend::Leptos => "import_map()",
     };
     format!("Put `{call}` in the page head, before the module scripts.")
-}
-
-/// The library goes into the config for build.rs, which is written or told.
-fn plan_build_script<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
-where
-    S: Settled + Stage<Settled = S>,
-{
-    plan.sofi_version()
-        .and_then(|version, rest| {
-            rest.map(|()| setup)
-                .read()
-                .try_map(|read| GenerationSetup::for_build_script(read, version))
-        })
-        .then::<Add>()
 }
 
 #[cfg(test)]
@@ -350,28 +409,24 @@ mod tests {
     use crate::{
         TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
-        command::{
-            add::parse_spec,
-            init::{Init, VENDOR, typed_binding_hint},
-        },
+        command::init::{BindingMode, Init, VENDOR, typed_binding_hint},
         event::Verbosity,
         exchange::{Request, Responses},
         fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
         file::{self, File},
-        npmrc::{Registry, Tokens},
-        secret::Text,
+        registries::{Registry, Tokens},
     };
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
     #[test]
     fn build_script_hint_keeps_an_already_prefixed_module_valid() {
-        assert!(typed_binding_hint("type").contains("crate::ui::lib_type"));
+        assert!(typed_binding_hint("type", BindingMode::Manual).contains("crate::ui::lib_type"));
     }
 
     fn init(spec: &str) -> Result<Init, ParseError> {
         Ok(Init {
-            spec: parse_spec(spec)?,
+            spec: spec.parse()?,
             backend: None,
             output: None,
             registry: None,
@@ -402,7 +457,6 @@ mod tests {
         let found = files.iter().map(|(path, text)| found(path, text));
         Ok(Responses {
             read: sofi_toml_only([missing].into_iter().chain(found)),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
@@ -419,12 +473,12 @@ mod tests {
             VENDOR
         ]
     )]
-    #[case::without_a_flag_the_defaults_are_html_and_a_committed_file(
+    #[case::without_a_flag_the_defaults_are_maud_and_a_committed_file(
         None,
         None,
         [
             "Run `sofi gen` to write src/lit.rs.",
-            "Put `import_map()` in the page head, before the module scripts.",
+            "Put `import_map_markup()` in the page head, before the module scripts.",
             VENDOR
         ]
     )]
@@ -461,6 +515,7 @@ mod tests {
         );
 
         let report = round_report(round).ok_or("asked or failed")?;
+        assert!(report.lines.contains(&"Run `sofi gen` to write src/ui.rs.".to_owned()));
         let new_build_script =
             report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no config written")?;
         assert!(
@@ -482,6 +537,89 @@ mod tests {
         Ok(())
     }
 
+    #[rstest]
+    #[case::custom("'tools/generate.rs'", "Add to tools/generate.rs:")]
+    #[case::disabled("false", "Remove `build = false`")]
+    fn cargo_script_overrides_are_preserved_and_explained(
+        #[case] setting: &str,
+        #[case] advice: &str,
+    ) -> TestResult {
+        let flags = Init { build_rs: true, backend: Some(Backend::Maud), ..init("lit@^3")? };
+        let manifest = format!(
+            "[package]\nbuild = {setting}\n[package.metadata.sofi.build]\nmodule = 'widgets.rs'\n"
+        );
+        let answers = Responses {
+            sofi_version: Some("7.8.9"),
+            ..responses(PackageKind::Library, &[("Cargo.toml", &manifest), ("sofi.lock", "")])?
+        };
+        let report =
+            round_report(run(flags, &answers, Verbosity::Normal)).ok_or("asked or failed")?;
+        let bytes = report.changes.written_bytes(Path::new("Cargo.toml")).ok_or("no manifest")?;
+        assert!(core::str::from_utf8(bytes)?.contains(&format!("build = {setting}")));
+        assert!(report.changes.written_bytes(Path::new("build.rs")).is_none());
+        assert!(report.changes.written_bytes(Path::new("tools/generate.rs")).is_none());
+        assert!(report.lines.iter().any(|line| line.contains(advice)));
+        assert!(report.lines.iter().any(|line| line.contains(r#"env!("OUT_DIR"), "/widgets.rs""#)));
+        assert!(
+            report.lines.iter().any(|line| line.contains("sofi::bind_maud!(crate::ui::lib_lit)"))
+        );
+        assert!(report.lines.iter().all(|line| !line.contains("/ui.rs")));
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::inferred("", "", Backend::Maud)]
+    #[case::html_helper("[build]\nbackend = 'html'\n", "", Backend::Maud)]
+    #[case::maud_helper("[build]\nbackend = 'maud'\n", "", Backend::Html)]
+    #[case::two_schemas(
+        "[build]\nbackend = 'maud'\n",
+        "ui = { path = 'ui', backend = 'maud' }",
+        Backend::Maud
+    )]
+    #[case::other_library(
+        "[build]\nbackend = 'html'\n",
+        "ui = { path = 'ui', backend = 'maud' }",
+        Backend::Html
+    )]
+    fn repeat_init_keeps_maud_build_support(
+        #[case] build: &str,
+        #[case] other: &str,
+        #[case] backend: Backend,
+    ) -> TestResult {
+        let config = format!(
+            "{build}[dependencies]\nlit = {{ version = '^3', output = 'lit.rs' }}\n{other}\n"
+        );
+        let flags = Init { build_rs: true, backend: Some(backend), ..init("lit@^3")? };
+        let answers = Responses {
+            sofi_version: Some("7.8.9"),
+            ..responses(
+                PackageKind::Library,
+                &[
+                    ("sofi.toml", &config),
+                    ("build.rs", ""),
+                    ("Cargo.toml", ""),
+                    ("ui/package.json", r#"{"name":"ui","customElements":"elements.json"}"#),
+                ],
+            )?
+        };
+        let report =
+            round_report(run(flags, &answers, Verbosity::Normal)).ok_or("asked or failed")?;
+        let bytes = report.changes.written_bytes(Path::new("Cargo.toml")).ok_or("no manifest")?;
+        let doc = core::str::from_utf8(bytes)?.parse::<toml_edit::DocumentMut>()?;
+        let features =
+            doc["build-dependencies"]["sofi"]["features"].as_array().ok_or("no features")?;
+        assert!(features.iter().any(|feature| feature.as_str() == Some("maud")));
+        assert_eq!(
+            report.lines.iter().any(|line| line.contains("sofi::ui!();")),
+            backend == Backend::Maud && other.is_empty()
+        );
+        assert_eq!(
+            report.lines.iter().any(|line| line.contains("bind_maud!")),
+            backend == Backend::Maud && !other.is_empty()
+        );
+        Ok(())
+    }
+
     #[test]
     fn build_script_uses_the_facade_version_supplied_by_the_shell() {
         let flags = Init { build_rs: true, ..init("lit@^3").unwrap() };
@@ -495,7 +633,7 @@ mod tests {
         let report = round_report(run(flags, &answers, Verbosity::Normal)).unwrap();
         let bytes = report.changes.written_bytes(Path::new("Cargo.toml")).unwrap();
         let doc = core::str::from_utf8(bytes).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
-        assert_eq!(doc["build-dependencies"]["sofi"]["version"].as_str(), Some("7.8.9"));
+        assert_eq!(doc["build-dependencies"]["sofi"]["version"].as_str(), Some("=7.8.9"));
     }
 
     #[test]
@@ -506,7 +644,7 @@ mod tests {
             ..responses(PackageKind::Library, &[("build.rs", "")])?
         };
         let error = round_error(run(flags, &answers, Verbosity::Normal)).ok_or("did not fail")?;
-        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0918");
+        assert_eq!(crate::diagnostics::Diagnostic::code(&error).ok_or("missing code")?, "SOFI0918");
         Ok(())
     }
 

@@ -7,7 +7,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         help: "drop --registry to add a library folder",
         explanation: "A folder supplies its own package.json. The registry flag sets a route for \
             a scoped registry package, not for the dependencies of a local folder. Configure \
-            those routes in .npmrc instead.",
+            those routes under [registries] in sofi.toml or Cargo.toml instead.",
         incorrect: "sofi add ./ui --registry https://npm.example.org/",
         correct: "sofi add ./ui",
         related: &["SOFI0901"],
@@ -16,7 +16,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         code: "SOFI0901",
         title: "Registry override for an unscoped package",
         help: "give a scoped name such as @scope/name",
-        explanation: "The registry flag writes a scope route to .npmrc. Use the full published \
+        explanation: "The registry flag writes a scope route under [registries] in the Sofi config. Use the full published \
             package name including its scope. If the package really is unscoped, omit the \
             flag and use the default registry.",
         incorrect: "sofi add ui --registry https://npm.example.org/",
@@ -137,10 +137,10 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         code: "SOFI0912",
         title: "Remaining dependencies need an unpinned release",
         help: "run sofi update",
-        explanation: "Remove deleted the requested dependency but kept the pins. The remaining \
-            tree requires a release that is missing or differs from its stored version. \
-            For example, changing a range from ^2 to ^3 can leave a pin at 2.0.0. \
-            Resolve the changed requirements before relying on the pins.",
+        explanation: "A dependency has no pin or resolves to a different version. For example, \
+            changing a range from ^2 to ^3 can leave a pin at 2.0.0. In this case, audit \
+            stops before requesting advisories and prune leaves the pins unchanged. \
+            Remove still deletes the requested dependency but keeps every pin and warns.",
         incorrect: "sofi remove kit\nsofi fetch",
         correct: "sofi remove kit\nsofi update",
         related: &["SOFI0911"],

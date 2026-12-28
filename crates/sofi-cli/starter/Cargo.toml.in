@@ -7,13 +7,13 @@ publish = false
 [workspace]
 
 [dependencies]
-sofi = { version = "SOFI_VERSION", default-features = false, features = ["maud-macro"] }
+sofi = { version = "=SOFI_VERSION", features = ["htmx"] }
 axum = "0.8"
 maud = { version = "0.27", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 
 [build-dependencies]
-sofi = { version = "SOFI_VERSION", default-features = false, features = ["axum", "maud"] }
+sofi = { version = "=SOFI_VERSION", default-features = false, features = ["axum", "maud"] }
 
 [package.metadata.sofi.build]
 backend = "maud"

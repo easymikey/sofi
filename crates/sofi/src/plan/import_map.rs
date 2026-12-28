@@ -256,7 +256,7 @@ mod tests {
         path::{Path, PathBuf},
     };
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use serde_json::{Value, json};
     use sofi_types::{
         import_base::{ImportBase, ImportBaseProblem},
@@ -334,11 +334,8 @@ mod tests {
         assert_eq!(map.resolve_url(specifier).as_deref(), expected);
     }
 
-    #[rstest]
-    #[case::tiny(0)]
-    #[case::many_exports(1024)]
-    fn resolution_matches_a_full_scan(#[case] extra: usize) {
-        let dependencies = Entries(
+    fn scan_dependencies(extra: usize) -> Entries {
+        Entries(
             (0..extra)
                 .map(|n| (format!("kit/export{n}"), format!("/export{n}")))
                 .chain([
@@ -347,39 +344,48 @@ mod tests {
                     ("kit//雪/main".into(), "/main".into()),
                 ])
                 .collect(),
-        );
-        let map = ImportMap {
-            dependencies: Some(&dependencies),
+        )
+    }
+
+    fn scan_map(dependencies: &Entries) -> ImportMap<'_> {
+        ImportMap {
+            dependencies: Some(dependencies),
             library: BTreeMap::from([
                 ("kit/".into(), "/lib/".into()),
                 ("kit///".into(), "/three/".into()),
                 ("/".into(), "/root/".into()),
             ]),
-        };
-        let deep = "/".repeat(16_384);
-        for specifier in [
-            "",
-            "kit",
-            "kit/",
-            "kit//",
-            "kit////",
-            "kit//雪/",
-            "kit//雪/main",
-            "kit//雪/🌨?path=a/b#雪",
-            "/x",
-            "missing/path",
-            &format!("kit{deep}end"),
-            &format!("kit/sub{deep}"),
-            &format!("missing{deep}"),
-        ] {
-            let expected = map
-                .mappings()
-                .filter(|(key, _)| *key == specifier || key.ends_with('/'))
-                .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
-                .max_by_key(|(len, ..)| *len)
-                .map(|(_, base, rest)| format!("{base}{rest}"));
-            assert_eq!(map.resolve_url(specifier), expected, "{specifier}");
         }
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::root("kit")]
+    #[case::slash("kit/")]
+    #[case::double_slash("kit//")]
+    #[case::quad_slash("kit////")]
+    #[case::snow_dir("kit//雪/")]
+    #[case::snow_main("kit//雪/main")]
+    #[case::snow_query_fragment("kit//雪/🌨?path=a/b#雪")]
+    #[case::absolute("/x")]
+    #[case::missing_path("missing/path")]
+    #[case::deep_end("kit{deep}end")]
+    #[case::deep_sub("kit/sub{deep}")]
+    #[case::deep_missing("missing{deep}")]
+    fn resolution_matches_a_full_scan(
+        #[values(0, 1024)] extra: usize,
+        #[case] specifier_template: &str,
+    ) {
+        let dependencies = scan_dependencies(extra);
+        let map = scan_map(&dependencies);
+        let specifier = specifier_template.replace("{deep}", &"/".repeat(16_384));
+        let expected = map
+            .mappings()
+            .filter(|(key, _)| *key == specifier || key.ends_with('/'))
+            .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
+            .max_by_key(|(len, ..)| *len)
+            .map(|(_, base, rest)| format!("{base}{rest}"));
+        assert_eq!(map.resolve_url(&specifier), expected, "{specifier}");
     }
 
     /// The pins of the packages at the `versions` given as `name@version`.
@@ -393,8 +399,16 @@ mod tests {
         (name.parse().unwrap(), pin)
     }
 
+    #[fixture]
     fn fixture_pins() -> Pins {
         pins(&[("lit", "3.3.1"), ("@lit/shim", "1.0.0"), ("missing", "2.0.0")])
+    }
+
+    #[fixture]
+    fn cached_imports(fixture_pins: Pins) -> DependencyImports {
+        let imports = imports_from_cache(&fixture_pins);
+        drop(fixture_pins);
+        imports
     }
 
     fn library() -> Value {
@@ -421,20 +435,11 @@ mod tests {
         map.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 
-    #[test]
-    fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = imports_from_cache(&fixture_pins());
-        assert_eq!(
-            pairs(&map(&imports, &[])),
-            [
-                ("@lit/shim", "/vendor/@lit/shim@1.0.0/shim.js"),
-                ("@lit/shim/", "/vendor/@lit/shim@1.0.0/"),
-                ("@ui/kit", "/vendor/@ui/kit@0.0.0/dist/index.js"),
-                ("lit", "/vendor/lit@3.3.1/index.js"),
-                ("lit/", "/vendor/lit@3.3.1/"),
-                ("missing/", "/vendor/missing@2.0.0/"),
-            ]
-        );
+    #[rstest]
+    fn a_self_hosted_map_points_each_package_at_its_entry_file(cached_imports: DependencyImports) {
+        let json = cached_imports.with_library(&library(), [].into_iter()).json();
+        drop(cached_imports);
+        insta::assert_snapshot!("import_map_self_hosted", json);
     }
 
     #[test]
@@ -473,19 +478,10 @@ mod tests {
             |_: &PackageName, _: &Pin| Ok(Some(cached_package((name, json.clone(), &files))));
 
         let imports = DependencyImports::from_pins(&pins, read, ImportBase::default()).unwrap();
-
-        assert_eq!(
-            pairs(&imports.dependencies.0),
-            [
-                ("@floating-ui/utils", "/vendor/@floating-ui/utils@0.2.12/dist/index.mjs"),
-                ("@floating-ui/utils/", "/vendor/@floating-ui/utils@0.2.12/"),
-                ("@floating-ui/utils/dom", "/vendor/@floating-ui/utils@0.2.12/dist/dom.mjs"),
-                (
-                    "@floating-ui/utils/platform/client",
-                    "/vendor/@floating-ui/utils@0.2.12/dist/client.js"
-                ),
-            ]
-        );
+        let output =
+            ImportMap { dependencies: Some(&imports.dependencies), library: BTreeMap::new() }
+                .json();
+        insta::assert_snapshot!("import_map_exact_browser_exports", output);
     }
 
     #[test]
@@ -516,48 +512,28 @@ mod tests {
             &"1.0.0".parse().unwrap(),
         );
         let mapped: BTreeMap<_, _> = entries.into_iter().collect();
-        assert_eq!(mapped.get("kit").map(String::as_str), Some("/vendor/kit@1.0.0/entry"));
-        assert_eq!(mapped.get("kit/button"), mapped.get("kit/alias/button"));
-        assert_eq!(
-            mapped.get("kit/button").map(String::as_str),
-            Some("/vendor/kit@1.0.0/dist/button.js")
-        );
-        assert_eq!(
-            mapped.get("kit/pair/card").map(String::as_str),
-            Some("/vendor/kit@1.0.0/paired/card/index-card.js")
-        );
-        assert!(!mapped.contains_key("kit/hidden"));
-        assert!(!mapped.contains_key("kit/alt"));
+        insta::assert_debug_snapshot!("import_map_wildcard_exports", mapped);
     }
 
-    #[test]
-    fn a_package_without_javascript_gets_no_entry() {
-        let pins = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
-        let imports = imports_from_cache(&pins);
-        assert_eq!(
-            pairs(&imports.dependencies.0),
-            [
-                ("@lit/shim", "/vendor/@lit/shim@1.0.0/shim.js"),
-                ("@lit/shim/", "/vendor/@lit/shim@1.0.0/")
-            ]
-        );
-    }
-
-    #[test]
-    fn a_package_without_an_entry_point_gets_its_prefix_only() {
-        let pins = pins(&[("@material/web", "2.5.0")]);
-        let imports = imports_from_cache(&pins);
-        assert_eq!(
-            pairs(&imports.dependencies.0),
-            [("@material/web/", "/vendor/@material/web@2.5.0/")]
-        );
-    }
-
-    #[test]
-    fn an_entry_that_is_not_a_file_of_the_package_is_not_listed() {
-        let pins = pins(&[("gone", "1.0.0")]);
-        let imports = imports_from_cache(&pins);
-        assert_eq!(pairs(&imports.dependencies.0), [("gone/", "/vendor/gone@1.0.0/")]);
+    #[rstest]
+    #[case::no_javascript(
+        &[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")],
+        &[("@lit/shim", "/vendor/@lit/shim@1.0.0/shim.js"), ("@lit/shim/", "/vendor/@lit/shim@1.0.0/")]
+    )]
+    #[case::no_entry_point(
+        &[("@material/web", "2.5.0")],
+        &[("@material/web/", "/vendor/@material/web@2.5.0/")]
+    )]
+    #[case::missing_entry_file(
+        &[("gone", "1.0.0")],
+        &[("gone/", "/vendor/gone@1.0.0/")]
+    )]
+    fn dependency_import_entries_filter_non_js_and_missing_files(
+        #[case] specs: &[(&str, &str)],
+        #[case] expected: &[(&str, &str)],
+    ) {
+        let imports = imports_from_cache(&pins(specs));
+        assert_eq!(pairs(&imports.dependencies.0), expected);
     }
 
     #[test]
@@ -572,11 +548,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_map_names_the_package_json_files_it_read() {
-        let imports = imports_from_cache(&fixture_pins());
+    #[rstest]
+    fn the_map_names_the_package_json_files_it_read(cached_imports: DependencyImports) {
+        let files = cached_imports.read_files;
         assert_eq!(
-            imports.read_files,
+            files,
             [Path::new("/cache/@lit/shim/package.json"), Path::new("/cache/lit/package.json")]
         );
     }
