@@ -405,28 +405,29 @@ macro_rules! hx_swap {
 
 /// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
 /// Use `htmx; crate::kit; markup` with the `htmx` feature for additional
-/// `hx-*` and configured `data-*` checks, and `local = "app";` to resolve
-/// `app-*` tags directly in the current Rust scope. Schema setters apply in all modes.
+/// `hx-*` and configured `data-*` checks, `local = "app";` to resolve `app-*`
+/// tags in the current Rust scope, or `local = "app" => crate::components;` to
+/// resolve them under an explicit module path. Schema setters apply in all modes.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
 macro_rules! maud_html {
-    (htmx; local = $prefix:literal; $($kit:ident)::+; $($markup:tt)*) => {
-        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (htmx; local = $prefix:literal $(=> $path:path)?; $($kit:ident)::+; $($markup:tt)*) => {
+        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
-    (htmx; local = $prefix:ident; $($kit:ident)::+; $($markup:tt)*) => {
-        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (htmx; local = $prefix:ident $(=> $path:path)?; $($kit:ident)::+; $($markup:tt)*) => {
+        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
-    (local = $prefix:literal; htmx; $($kit:ident)::+; $($markup:tt)*) => {
-        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (local = $prefix:literal $(=> $path:path)?; htmx; $($kit:ident)::+; $($markup:tt)*) => {
+        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
-    (local = $prefix:ident; htmx; $($kit:ident)::+; $($markup:tt)*) => {
-        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (local = $prefix:ident $(=> $path:path)?; htmx; $($kit:ident)::+; $($markup:tt)*) => {
+        $crate::__sofi_htmx!(template $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
-    (local = $prefix:literal; $($kit:ident)::+; $($markup:tt)*) => {
-        $($kit)::+::__sofi_schema!($crate, $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (local = $prefix:literal $(=> $path:path)?; $($kit:ident)::+; $($markup:tt)*) => {
+        $($kit)::+::__sofi_schema!($crate, $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
-    (local = $prefix:ident; $($kit:ident)::+; $($markup:tt)*) => {
-        $($kit)::+::__sofi_schema!($crate, $($kit)::+; @__sofi_local_prefix($prefix) $($markup)*)
+    (local = $prefix:ident $(=> $path:path)?; $($kit:ident)::+; $($markup:tt)*) => {
+        $($kit)::+::__sofi_schema!($crate, $($kit)::+; @__sofi_local_prefix($prefix $(=> $path)?) $($markup)*)
     };
     (htmx; $($kit:ident)::+; $($markup:tt)*) => {
         $crate::__sofi_htmx!(template $($kit)::+; $($markup)*)
@@ -475,8 +476,9 @@ macro_rules! local_html {
 /// Installs a crate-visible `html!` wrapper and `prelude` inside a generated kit module.
 ///
 /// Pass a crate-qualified path such as `sofi::bind_maud!(crate::ui)` (append `, htmx`
-/// with the `htmx` feature for strict attribute checks, and/or `, local = "app"` to
-/// resolve `app-*` local components directly in the current Rust scope).
+/// with the `htmx` feature for strict attribute checks, `, local = "app"` to resolve
+/// `app-*` local components in the current Rust scope, or `, local = "app" => crate::components`
+/// to resolve them under an explicit module path).
 ///
 /// # Examples
 ///
@@ -506,28 +508,28 @@ macro_rules! bind_maud {
     (@opts $root:ident, [$($tail:ident)::*], [htmx $(,)?]) => {
         $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(=> $path:path)? $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [], [$prefix $(=> $path)?], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(=> $path:path)? $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [], [$prefix $(=> $path)?], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:literal $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:literal $(=> $path:path)? $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:ident $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:ident $(=> $path:path)? $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal, htmx $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(=> $path:path)?, htmx $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?], $);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident, htmx $(,)?]) => {
-        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix], $);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(=> $path:path)?, htmx $(,)?]) => {
+        $crate::bind_maud!(@wrapper $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?], $);
     };
-    (@wrapper $root:ident, [$($tail:ident)::*], [$($mode:ident)?], [$($prefix:tt)?], $d:tt) => {
-        $( $crate::__checked_local_prefix!($prefix); )?
+    (@wrapper $root:ident, [$($tail:ident)::*], [$($mode:ident)?], [$($prefix:tt $(=> $path:path)?)?], $d:tt) => {
+        $( $crate::__checked_local_prefix!($prefix $(=> $path)?); )?
         macro_rules! __sofi_bound_html {
-            ($d($d markup:tt)*) => { $crate::maud_html!($($mode;)? $(local = $prefix;)? $root $(::$tail)*; $d($d markup)*) };
+            ($d($d markup:tt)*) => { $crate::maud_html!($($mode;)? $(local = $prefix $(=> $path)?;)? $root $(::$tail)*; $d($d markup)*) };
         }
         pub(crate) use __sofi_bound_html as html;
         /// The checked template macro, local component API and kit bindings.
@@ -558,26 +560,26 @@ macro_rules! __sofi_export_maud {
     (@opts $root:ident, [$($tail:ident)::*], [htmx $(,)?]) => {
         $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], []);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(=> $path:path)? $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [], [$prefix $(=> $path)?]);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(=> $path:path)? $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [], [$prefix $(=> $path)?]);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:literal $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:literal $(=> $path:path)? $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?]);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:ident $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [htmx, local = $prefix:ident $(=> $path:path)? $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?]);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal, htmx $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:literal $(=> $path:path)?, htmx $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?]);
     };
-    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident, htmx $(,)?]) => {
-        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix]);
+    (@opts $root:ident, [$($tail:ident)::*], [local = $prefix:ident $(=> $path:path)?, htmx $(,)?]) => {
+        $crate::__sofi_export_maud!(@emit $root, [$($tail)::*], [htmx], [$prefix $(=> $path)?]);
     };
-    (@emit $root:ident, [$($tail:ident)::*], [$($mode:ident)?], [$($prefix:tt)?]) => {
-        $crate::export_ui_html!($crate; $root; [$($tail)::*]; [$($mode)?]; [$($prefix)?]);
+    (@emit $root:ident, [$($tail:ident)::*], [$($mode:ident)?], [$($prefix:tt $(=> $path:path)?)?]) => {
+        $crate::export_ui_html!($crate; $root; [$($tail)::*]; [$($mode)?]; [$($prefix $(=> $path)?)?]);
         /// The checked template macro, local component API and kit bindings.
         pub mod prelude {
             pub use super::html;
@@ -593,8 +595,10 @@ macro_rules! __sofi_export_maud {
 /// Defines `mod ui` (or `pub mod ui` with `pub`) at the crate root and binds `OUT_DIR/ui.rs`.
 ///
 /// Append `htmx` with the `htmx` feature for strict checks (`sofi::ui!(htmx);` or
-/// `sofi::ui!(pub htmx);`), and/or `local = "app"` to resolve `app-*` local components
-/// directly in the current Rust scope (`sofi::ui!(htmx, local = "app");`).
+/// `sofi::ui!(pub htmx);`), `local = "app"` to resolve `app-*` local components in
+/// the current Rust scope (`sofi::ui!(htmx, local = "app");`), or
+/// `local = "app" => crate::components` to resolve them under an explicit module path
+/// (`sofi::ui!(htmx, local = "app" => crate::components);`).
 /// For multiple schemas or custom filenames, use [`include_ui!`].
 ///
 /// # Examples
@@ -648,9 +652,9 @@ macro_rules! ui {
 ///
 /// Defaults to `"/ui.rs"` when no path suffix is given; pass a second string literal
 /// (such as `sofi::include_ui!(crate::ui, "/elements.rs")`) to include another file under `OUT_DIR`.
-/// Append `htmx` for strict checks and/or `local = "app"` for scope-resolved local components,
-/// e.g. `sofi::include_ui!(crate::ui, htmx, local = "app")`
-/// or `sofi::include_ui!(crate::ui, "/elements.rs", htmx, local = "app")`.
+/// Append `htmx` for strict checks and/or `local = "app"` (optionally `=> crate::components`)
+/// for local component resolution, e.g. `sofi::include_ui!(crate::ui, htmx, local = "app")`
+/// or `sofi::include_ui!(crate::ui, "/elements.rs", htmx, local = "app" => crate::components)`.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
 macro_rules! include_ui {

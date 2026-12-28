@@ -90,7 +90,7 @@ fn named_element(markup: &mut Markup<'_>, input: ParseStream<'_>) -> Result<Toke
     let dashed = tag.text.contains('-');
     let unbound = dashed
         && markup.kit.scope == schema::SchemaScope::LocalOnly
-        && !crate::local::is_local_tag(&tag.text, markup.kit.local_prefix.as_deref());
+        && !crate::local::is_local_tag(&tag.text, markup.kit.local_prefix.as_ref());
     // Reserved SVG and MathML names such as `annotation-xml` are not Web Components.
     if unbound && tag.text.parse::<sofi_types::element::TagName>().is_ok() {
         return Err(syn::Error::new_spanned(
@@ -649,6 +649,23 @@ mod tests {
 
         let expected = quote! { ::maud::html! {
             (::maud::Render::render(&Card::new()))
+        } };
+        assert_eq!(lowered.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn resolves_explicit_path_local_prefix_and_wins_over_compound_ui_rule() {
+        let schema = r#"kit; sofi; [{}; "ui-button" Button true [] [] {}] @__sofi_local_prefix("april-ui" => crate::views::kit)"#;
+        let markup =
+            r#"april-ui-search-bar query="x"; other-ui-row; kit-badge; ui-button { "Ok" }"#;
+
+        let lowered = parse_with(schema, markup).unwrap();
+
+        let expected = quote! { ::maud::html! {
+            (::maud::Render::render(&crate::views::kit::SearchBar::new().query("x")))
+            (::maud::Render::render(&other_ui::Row::new()))
+            (::maud::Render::render(&kit::Badge::new()))
+            ({ use kit::__SofiElement as _; kit::Button::new().__sofi_children(::maud::html! { "Ok" }) })
         } };
         assert_eq!(lowered.to_string(), expected.to_string());
     }

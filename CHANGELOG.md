@@ -2,29 +2,31 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### Breaking
+
+- Drop the `askama` backend
+- Remove `.npmrc` support; route registries via `[registries]` in the Sofi config and authenticate with `SOFI_REGISTRY_TOKEN`, `SOFI_REGISTRY_AUTH`, and `SOFI_REGISTRIES_<NAME>_*`
+- Fold `sofi-fs` into `sofi` and remove `sofi::assets` and `sync_used_bundle_to_out_dir*`
+- `#[component]` and `#[derive(Props)]` default to `::sofi`; use `crate = <path>` when the crate is renamed
+
 ### Features
 
-- **config:** Support `[package.metadata.sofi]` in `Cargo.toml` with external `sofi.lock` transitive `sha512` pins and automatic `package.json` CSS/script inference
-- **auth:** Support `SOFI_REGISTRY_TOKEN`, `SOFI_REGISTRY_AUTH`, and `SOFI_REGISTRIES_<NAME>_*` environment registry authentication without `.npmrc`
-- **build:** Auto-fetch missing pinned packages during online `cargo build`, `cargo run`, and `sofi build`
-- **build,axum:** Add `sofi::build::emit_axum_bundle`, `sofi::build::sync_used_bundle_axum`, `ui::scripts_markup()`, build-time `.gz` pre-compression, and `Vary: Accept-Encoding` immutable caching in `ui::assets_router()`
-- **maud:** Add `sofi::ui!`, `sofi::ui!(pub)` / `sofi::ui!(pub htmx)` for cross-crate workspace UI modules, and `*-kit-*` / `*-ui-*` local Rust component tags in `html!`
-- **cli:** Diff resolved custom event `detail` payloads in `sofi diff` and verify vendor output ownership before pruning stale files
-
-### Changed
-
-- **architecture:** Fold internal `sofi-fs` staging, output snapshot, and watch adapters into `sofi/src/files/` (clean 6-crate workspace DAG) behind a narrow `sofi::cli_files` seam with per-module AST filesystem isolation in `tests/architecture.rs`
+- Add `[package.metadata.sofi]` with `sofi.lock` pins, build-time `.gz` assets, `ui::scripts_markup()`, `sofi::build::sync_used_bundle_axum`, and auto-fetch of pinned packages
+- Add `sofi::ui!(pub htmx)` for workspace UI crates and `local = "<prefix>" [=> <path>]` for local components without `mod kit`
+- Add `sofi::render_fn`, `SlotText`, `sofi::sse::event`, and `DOCTYPE` and `PreEscaped` in `prelude`
+- Add `Secret<T>` for registry credentials and `proptest` invariants for CSS minification, CEM lowering, and pins
+- Add guides for Axum + Maud + HTMX and for React developers
 
 ### Performance
 
-- **bundle:** Prune unused ESM exports and annotate pure module initializers (`@__PURE__`) for `oxc_minifier` cascade dead-code elimination
-- **bundle:** Minify Lit ``css`...` `` tagged template literals via `css-tokenize` during JS bundling
+- Drop `proc-macro-crate`, `thiserror`, `strsim`, and `wildmatch` from the default build
+- Prune unused ESM exports and minify Lit `css` templates when bundling
 
 ### Fixes
 
-- **model:** Close external CEM superclass/mixin chains, retain manifest scopes across lazy TypeScript evaluation, and bound union cross-products
-- **maud:** Preserve default slots in mixed schemas, keep callback lifetime binders, support `Cow<'_, str>` lifetimes and owned/borrowed `class` defaults on component props, and tighten `html!` attribute spans
-- **vendor,registry:** Reject symlinks at vendor output roots, incomplete stylesheet cache entries, and null npm metadata identity fields
+- Close external CEM superclass and mixin chains, preserve default slots, support `Cow<'_, str>` props, and reject symlinks at vendor roots
 
 ## [0.7.0] - 2026-12-22
 

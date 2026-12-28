@@ -1,9 +1,16 @@
 //! Rust names used by local components, resolved in the caller's scope.
 use proc_macro2::{Span, TokenStream};
 use quote::quote_spanned;
-use syn::{Error, Ident, LitStr, Result, ext::IdentExt, parse::ParseStream, token};
+use syn::{Error, Ident, LitStr, Path, Result, Token, ext::IdentExt, parse::ParseStream, token};
 
 use crate::attribute;
+
+#[derive(Clone)]
+pub(crate) struct LocalPrefix {
+    pub lit: LitStr,
+    pub name: String,
+    pub path: Option<Path>,
+}
 
 pub(crate) fn builder_name(name: &str, separator: char, span: Span) -> Result<Ident> {
     let pascal: String = name
@@ -22,8 +29,8 @@ fn ident(text: &str, span: Span) -> Result<Ident> {
     Ok(name)
 }
 
-pub(crate) fn parse_prefix(input: ParseStream<'_>) -> Result<LitStr> {
-    let (value, span) = if input.peek(LitStr) {
+pub(crate) fn parse_binding(input: ParseStream<'_>) -> Result<LocalPrefix> {
+    let (name, span) = if input.peek(LitStr) {
         let lit: LitStr = input.parse()?;
         (lit.value(), lit.span())
     } else if input.peek(Ident::peek_any) {
@@ -33,11 +40,18 @@ pub(crate) fn parse_prefix(input: ParseStream<'_>) -> Result<LitStr> {
         return Err(input
             .error("expected a string literal or identifier for `local`, e.g. `local = \"app\"`"));
     };
+    validate_prefix(&name, span)?;
+    let path = input
+        .peek(Token![=>])
+        .then(|| {
+            input.parse::<Token![=>]>()?;
+            input.call(Path::parse_mod_style)
+        })
+        .transpose()?;
     if !input.is_empty() {
         return Err(input.error("unexpected token after local prefix"));
     }
-    validate_prefix(&value, span)?;
-    Ok(LitStr::new(&value, span))
+    Ok(LocalPrefix { lit: LitStr::new(&name, span), name, path })
 }
 
 fn validate_prefix(prefix: &str, span: Span) -> Result<()> {
@@ -63,8 +77,8 @@ fn strip_scope_prefix<'a>(tag: &'a str, prefix: &str) -> Option<&'a str> {
     (!rest.is_empty() && !rest.starts_with('-')).then_some(rest)
 }
 
-pub(crate) fn is_local_tag(tag: &str, local_prefix: Option<&str>) -> bool {
-    local_prefix.and_then(|prefix| strip_scope_prefix(tag, prefix)).is_some()
+pub(crate) fn is_local_tag(tag: &str, local_prefix: Option<&LocalPrefix>) -> bool {
+    local_prefix.and_then(|local| strip_scope_prefix(tag, &local.name)).is_some()
         || tag.strip_prefix("kit-").is_some_and(|rest| !rest.is_empty())
         || split_compound_namespace(tag).is_some()
 }
@@ -90,14 +104,24 @@ fn split_namespace_marker<'a>(
     Some((format!("{}{suffix}", prefix.replace('-', "_")), component))
 }
 
+fn local_constructor(path: Option<&Path>, builder: &Ident, span: Span) -> TokenStream {
+    if let Some(path) = path {
+        quote_spanned! {span=> #path::#builder::new() }
+    } else {
+        quote_spanned! {span=> #builder::new() }
+    }
+}
+
 pub(crate) fn constructor(
     tag: &str,
     span: Span,
-    local_prefix: Option<&str>,
+    local_prefix: Option<&LocalPrefix>,
 ) -> Result<TokenStream> {
-    if let Some(component) = local_prefix.and_then(|prefix| strip_scope_prefix(tag, prefix)) {
+    if let Some((local, component)) = local_prefix
+        .and_then(|local| strip_scope_prefix(tag, &local.name).map(|rest| (local, rest)))
+    {
         let builder = builder_name(component, '-', span)?;
-        return Ok(quote_spanned! {span=> #builder::new() });
+        return Ok(local_constructor(local.path.as_ref(), &builder, span));
     }
     let (module_name, component) = split_compound_namespace(tag)
         .or_else(|| tag.split_once('-').map(|(module, component)| (module.to_owned(), component)))
@@ -145,11 +169,20 @@ pub(crate) fn prop_setter(
 #[cfg(test)]
 mod tests {
     use proc_macro2::Span;
+    use quote::ToTokens;
     use rstest::rstest;
 
     use syn::parse::Parser;
 
-    use crate::local::{builder_name, constructor, is_local_tag, parse_prefix};
+    use crate::local::{LocalPrefix, builder_name, constructor, is_local_tag, parse_binding};
+
+    fn local(prefix: &str, path: Option<&str>) -> LocalPrefix {
+        LocalPrefix {
+            lit: syn::LitStr::new(prefix, Span::call_site()),
+            name: prefix.to_owned(),
+            path: path.map(|p| syn::parse_str(p).unwrap()),
+        }
+    }
 
     #[rstest]
     #[case::kebab("danger-button", '-', "DangerButton")]
@@ -193,7 +226,8 @@ mod tests {
         #[case] local_prefix: Option<&str>,
         #[case] expected: bool,
     ) {
-        assert_eq!(is_local_tag(tag, local_prefix), expected);
+        let local_prefix = local_prefix.map(|prefix| local(prefix, None));
+        assert_eq!(is_local_tag(tag, local_prefix.as_ref()), expected);
     }
 
     #[rstest]
@@ -220,19 +254,83 @@ mod tests {
         #[case] prefix: &str,
         #[case] expected: &str,
     ) {
-        let tokens = constructor(tag, Span::call_site(), Some(prefix)).unwrap();
+        let binding = local(prefix, None);
+        let tokens = constructor(tag, Span::call_site(), Some(&binding)).unwrap();
 
         assert_eq!(tokens.to_string(), expected);
     }
 
     #[rstest]
-    #[case::string_lit(r#""app""#, "app")]
-    #[case::hyphenated_lit(r#""my-app""#, "my-app")]
-    #[case::ident("app", "app")]
-    fn parses_valid_local_prefixes(#[case] input: &str, #[case] expected: &str) {
-        let parsed = parse_prefix.parse_str(input).unwrap();
+    #[case::crate_path(
+        "app-search-bar",
+        "app",
+        "crate::components",
+        "crate :: components :: SearchBar :: new ()"
+    )]
+    #[case::nested_path(
+        "app-badge",
+        "app",
+        "crate::views::kit",
+        "crate :: views :: kit :: Badge :: new ()"
+    )]
+    #[case::self_path(
+        "app-card",
+        "app",
+        "self::components",
+        "self :: components :: Card :: new ()"
+    )]
+    #[case::overrides_ui_rule(
+        "april-ui-card",
+        "april-ui",
+        "crate::components",
+        "crate :: components :: Card :: new ()"
+    )]
+    #[case::other_ui_unchanged(
+        "acme-ui-row",
+        "april-ui",
+        "crate::components",
+        "acme_ui :: Row :: new ()"
+    )]
+    #[case::kit_unchanged("kit-notice", "app", "crate::components", "kit :: Notice :: new ()")]
+    fn resolves_path_local_tag_constructors(
+        #[case] tag: &str,
+        #[case] prefix: &str,
+        #[case] path: &str,
+        #[case] expected: &str,
+    ) {
+        let binding = local(prefix, Some(path));
+        let tokens = constructor(tag, Span::call_site(), Some(&binding)).unwrap();
 
-        assert_eq!(parsed.value(), expected);
+        assert_eq!(tokens.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::string_lit(r#""app""#, "app", None)]
+    #[case::hyphenated_lit(r#""my-app""#, "my-app", None)]
+    #[case::ident("app", "app", None)]
+    #[case::with_crate_path(r#""app" => crate::components"#, "app", Some("crate :: components"))]
+    #[case::ident_with_nested_path(
+        "app => crate::views::kit",
+        "app",
+        Some("crate :: views :: kit")
+    )]
+    #[case::with_self_path(
+        r#""april-ui" => self::components"#,
+        "april-ui",
+        Some("self :: components")
+    )]
+    fn parses_valid_local_prefixes(
+        #[case] input: &str,
+        #[case] expected: &str,
+        #[case] expected_path: Option<&str>,
+    ) {
+        let parsed = parse_binding.parse_str(input).unwrap();
+
+        assert_eq!(parsed.name, expected);
+        assert_eq!(
+            parsed.path.map(|path| path.to_token_stream().to_string()).as_deref(),
+            expected_path
+        );
     }
 
     #[rstest]
@@ -243,7 +341,10 @@ mod tests {
     #[case::colon(r#""app:ui""#)]
     #[case::number("123")]
     #[case::extra_token(r#""app" extra"#)]
+    #[case::missing_path(r#""app" =>"#)]
+    #[case::trailing_colons(r#""app" => crate::components::"#)]
+    #[case::extra_after_path(r#""app" => crate::components extra"#)]
     fn rejects_invalid_local_prefixes(#[case] input: &str) {
-        parse_prefix.parse_str(input).unwrap_err();
+        assert!(parse_binding.parse_str(input).is_err());
     }
 }

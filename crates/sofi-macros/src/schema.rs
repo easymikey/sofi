@@ -115,7 +115,7 @@ pub(crate) struct Kit {
     pub scope: SchemaScope,
     #[cfg(feature = "htmx")]
     pub htmx: HtmxChecking,
-    pub local_prefix: Option<String>,
+    pub local_prefix: Option<crate::local::LocalPrefix>,
     pub path: Path,
     pub runtime: Ident,
     globals: Deferred<Setters>,
@@ -201,7 +201,7 @@ struct Directives {
     #[cfg(feature = "htmx")]
     htmx: Option<HtmxChecking>,
     scope: Option<SchemaScope>,
-    local_prefix: Option<String>,
+    local_prefix: Option<crate::local::LocalPrefix>,
 }
 
 fn parse_directive(input: ParseStream<'_>, directives: &mut Directives) -> Result<bool> {
@@ -226,7 +226,7 @@ fn parse_directive(input: ParseStream<'_>, directives: &mut Directives) -> Resul
         input.parse::<__sofi_local_prefix>()?;
         let inner;
         parenthesized!(inner in input);
-        directives.local_prefix = Some(crate::local::parse_prefix(&inner)?.value());
+        directives.local_prefix = Some(crate::local::parse_binding(&inner)?);
         return Ok(true);
     }
     Ok(false)

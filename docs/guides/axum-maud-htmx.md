@@ -200,6 +200,18 @@ fn app() -> Router {
   - `Cache-Control: public, max-age=31536000, immutable` on hashed JS bundles and fingerprinted CSS.
   - Debug-only SSE live-reload at `/__sofi_reload` (`#[cfg(debug_assertions)]`, compiled out in `--release`).
 
+#### Custom local prefix and module path (`local = "app" => crate::components`)
+
+By default, local components use `kit-*`, `*-kit-*`, or `*-ui-*` prefixes resolved in the caller's scope. Pass `local = "<prefix>" => <path>` to `sofi::ui!` (or `sofi::bind_maud!`) to resolve `<prefix>-*` tags directly under an explicit module path with no per-file component imports and no `kit` module:
+
+```rust
+sofi::ui!(htmx, local = "app" => crate::components);
+// In a shared workspace UI crate:
+// sofi::ui!(pub htmx, local = "app" => crate::views::kit);
+```
+
+With that binding, `app-search-bar query="sofi";` in any template resolves directly to `crate::components::SearchBar` (and takes priority over `*-ui-*` if the prefix ends with `-ui`). Omit `=> <path>` (`local = "app"`) to resolve `<prefix>-*` components in the template's current Rust scope instead.
+
 ---
 
 ## Step 3: Production patterns
