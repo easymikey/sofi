@@ -32,6 +32,25 @@ mod tests {
     };
 
     #[test]
+    fn maud_scans_component_props_before_children() {
+        use sofi::used::{SourceFile, SourceKind, UsedMentions};
+
+        let text = r#"html! {
+            custom-card style={ font-size: "1em"; }
+                title={ sl-icon; }
+                actions={ kit-row item={ sl-action; }; }
+            { sl-body; }
+            div title={ sl-ignored; };
+        }"#;
+        let mentions =
+            UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: text.to_owned() }]);
+        let tags = ["custom-card", "sl-icon", "kit-row", "sl-action", "sl-body"];
+        assert_eq!(mentions.tags(), &tags.map(String::from).into_iter().collect());
+        let diagnostics = findings(text, Syntax::Maud);
+        assert_eq!(diagnostics.iter().map(MarkupFinding::line).collect::<Vec<_>>(), [3, 4, 5]);
+    }
+
+    #[test]
     fn html_mentions_keep_complete_names_and_skip_raw_text() {
         use sofi::used::{SourceFile, SourceKind, UsedMentions};
 

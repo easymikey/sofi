@@ -31,7 +31,11 @@ pub(crate) fn expand(tokens: TokenStream) -> TokenStream {
     quote! {{ #[cfg(any())] { #hints } #render }}
 }
 
-fn template(kit: &Kit, input: ParseStream<'_>, hints: &mut TokenStream) -> Result<TokenStream> {
+pub(crate) fn template(
+    kit: &Kit,
+    input: ParseStream<'_>,
+    hints: &mut TokenStream,
+) -> Result<TokenStream> {
     let body = body(kit, None, input, hints)?;
     Ok(quote! { ::maud::html! { #body } })
 }
@@ -466,6 +470,7 @@ mod tests {
     #[cfg(feature = "htmx")]
     #[rstest]
     #[case::xh_dash(r#"a xh-get="/" {}"#, "did you mean `hx-get`?")]
+    #[case::prop_block(r#"kit-card title={ a xh-get="/" {} };"#, "did you mean `hx-get`?")]
     #[case::snake_prop(r#"x-card hx_get="/";"#, "did you mean `hx-get`?")]
     #[case::no_dash(r#"a hxget="/" {}"#, "did you mean `hx-get`?")]
     #[case::missing_event(r#"div hx-on::="" {}"#, "expected an event name")]

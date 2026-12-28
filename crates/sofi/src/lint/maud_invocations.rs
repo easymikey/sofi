@@ -70,9 +70,9 @@ fn markup_step<I: Iterator<Item = TokenTree>>(
     };
     let line = first.span().start().line;
     let (tag, children) = markup_item(tokens, parent.as_deref(), line);
-    if let Some(group) = children {
+    if let Some(children) = children {
         let enclosing = tag.as_ref().map(|t| t.name.clone()).or_else(|| parent.clone());
-        enter(blocks, Some((tokens_for(group.stream().into_iter()), enclosing)));
+        enter(blocks, Some((tokens_for(children.into_iter()), enclosing)));
     }
     tag.map(Event::Tag)
 }
@@ -174,13 +174,13 @@ fn markup_item(
     tokens: &mut Peekable<impl Iterator<Item = TokenTree>>,
     parent: Option<&str>,
     line: usize,
-) -> (Option<StartTag>, Option<Group>) {
+) -> (Option<StartTag>, Option<TokenStream>) {
     if eat(tokens, '@') {
         statement(tokens);
         return (None, None);
     }
     if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
-        return (None, Some(g));
+        return (None, Some(g.stream()));
     }
     // A standalone literal is text, not the start of an element name.
     if tokens.next_if(|t| matches!(t, TokenTree::Literal(_))).is_some() {
@@ -190,14 +190,18 @@ fn markup_item(
         drop(tokens.next());
         return (None, None);
     };
-    let attributes = std::iter::from_fn(|| attribute(tokens)).collect();
+    let component = name.contains('-');
+    let (attributes, props): (_, TokenStream) =
+        std::iter::from_fn(|| attribute(tokens, component)).unzip();
     let tag = StartTag { name, line, parent: parent.map(str::to_owned), attributes };
-    if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
-        (Some(tag), Some(g))
-    } else if eat(tokens, ';') || tokens.peek().is_none() {
-        (Some(tag), None)
-    } else {
-        (None, None)
+    match tokens.next_if(braces) {
+        Some(TokenTree::Group(body)) if props.is_empty() => (Some(tag), Some(body.stream())),
+        // Keep prop blocks separate so a directive cannot consume the next block.
+        Some(body) => (Some(tag), Some(props.into_iter().chain([body]).collect())),
+        None if eat(tokens, ';') || tokens.peek().is_none() => {
+            (Some(tag), (!props.is_empty()).then_some(props))
+        }
+        None => (None, None),
     }
 }
 
@@ -207,19 +211,26 @@ fn statement(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
     eat(tokens, ';');
 }
 
-fn attribute(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<Attribute> {
+fn attribute(
+    tokens: &mut Peekable<impl Iterator<Item = TokenTree>>,
+    component: bool,
+) -> Option<(Attribute, TokenStream)> {
     while eat(tokens, '.') || eat(tokens, '#') {
         skip_shorthand(tokens);
     }
     let name = name(tokens)?;
-    let value = if eat(tokens, '=') {
-        value(tokens)
-    } else {
+    if !eat(tokens, '=') {
         eat(tokens, '?');
         drop(tokens.next_if(brackets));
-        None
-    };
-    Some((name, value))
+        return Some(((name, None), TokenStream::new()));
+    }
+    if component
+        && name != "style"
+        && let Some(group) = tokens.next_if(braces)
+    {
+        return Some(((name, None), group.into()));
+    }
+    Some(((name, value(tokens)), TokenStream::new()))
 }
 
 fn skip_shorthand(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {

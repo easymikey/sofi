@@ -206,16 +206,16 @@ pub(crate) fn lower(
         Target::Local(_) => input.parse()?,
     };
     let parent = markup.parent;
-    let Name { text: key, tokens } = name;
+    let Name { text: key, tokens } = &name;
     #[cfg(feature = "htmx")]
-    if let Some(swap) = htmx::attribute(markup.kit, input, &tokens, &key)? {
-        return Ok(emit_swap(target, tokens.span(), &key, swap));
+    if let Some(swap) = htmx::attribute(markup.kit, input, tokens, key)? {
+        return Ok(emit_swap(target, tokens.span(), key, swap));
     }
     let attr = NamedAttribute {
         #[cfg(feature = "htmx")]
         kit: markup.kit,
-        key: &key,
-        tokens: &tokens,
+        key,
+        tokens,
         assignment: if input.parse::<Option<Token![=]>>()?.is_some() {
             Assignment::Assigned
         } else {
@@ -229,8 +229,8 @@ pub(crate) fn lower(
                 .map(|method| typed_setter(input, method, &attr, parent))
                 .unwrap_or_else(|| raw_attribute(target, input, &attr, parent))
         }
-        Target::Local(_) if !allows_raw(&key) || matches!(key.as_str(), "id" | "class") => {
-            local::prop_setter(input, &key, tokens.span(), attr.assignment)
+        Target::Local(_) if !allows_raw(key) || matches!(key.as_str(), "id" | "class") => {
+            local::prop_setter(input, &name, attr.assignment, markup)
         }
         Target::Local(_) => raw_attribute(target, input, &attr, parent),
     }

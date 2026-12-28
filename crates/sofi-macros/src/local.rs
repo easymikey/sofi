@@ -1,9 +1,12 @@
 //! Rust names used by local components, resolved in the caller's scope.
 use proc_macro2::{Span, TokenStream};
 use quote::quote_spanned;
-use syn::{Error, Ident, LitStr, Path, Result, Token, ext::IdentExt, parse::ParseStream, token};
+use syn::{
+    Error, Ident, LitStr, Path, Result, Token, ext::IdentExt, parse::ParseStream, spanned::Spanned,
+    token,
+};
 
-use crate::attribute;
+use crate::{attribute, parse};
 
 #[derive(Clone)]
 pub(crate) struct LocalPrefix {
@@ -147,11 +150,12 @@ fn unassigned_setter(input: ParseStream<'_>, base: &str, span: Span) -> Result<T
 
 pub(crate) fn prop_setter(
     input: ParseStream<'_>,
-    prop: &str,
-    span: Span,
+    prop: &attribute::Name,
     assignment: attribute::Assignment,
+    markup: &mut parse::Markup<'_>,
 ) -> Result<TokenStream> {
-    let base = prop.replace('-', "_");
+    let base = prop.text.replace('-', "_");
+    let span = prop.tokens.span();
     match assignment {
         attribute::Assignment::Bare => return unassigned_setter(input, &base, span),
         attribute::Assignment::Assigned => {}
@@ -162,7 +166,13 @@ pub(crate) fn prop_setter(
         return Ok(quote_spanned! {span=> .#method(#opt) });
     }
     let method = ident(&base, span)?;
-    let argument = attribute::value(input)?;
+    let argument = if input.peek(token::Brace) {
+        let inner;
+        syn::braced!(inner in input);
+        parse::template(markup.kit, &inner, markup.hints)?
+    } else {
+        attribute::value(input)?
+    };
     Ok(quote_spanned! {span=> .#method(#argument) })
 }
 

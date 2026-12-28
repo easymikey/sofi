@@ -218,9 +218,14 @@ mod kit {
     }
 }
 
-let hint = html! { strong { "Required" } };
-let row = html! { kit-row label="Email" hint=(&hint) { input type="email"; } };
+let row = html! {
+    kit-row label="Email" hint={ strong { "Required" } } {
+        input type="email";
+    }
+};
 ```
+
+On local components, `hint={ ... }` passes a Maud `Markup` value to the prop setter. Use `Markup` for markup only or `Slot<'a>` for both text and markup. Blocks support nested components and directives and use the surrounding schema and HTMX checks. The final block still supplies `children`. Use `hint=(expr)` to pass an existing value.
 
 Forward arbitrary attributes (`hx-post`, `data-*`, `aria-*`, `style`) by declaring `attrs: sofi::components::Attrs` (or `attrs: Attrs` via `prelude::*`) and wrapping the root element with `attrs.apply(...)` or `attrs.try_apply(...)` (which merges `class` and `style` if the root element already has them). Without `attrs`, raw attributes fail to compile.
 

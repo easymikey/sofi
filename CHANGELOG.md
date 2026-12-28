@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Pass markup directly to local component props: `kit-card title={ strong { "Hello" } };`.
 - Replace `SlotText` with `Slot` for escaped text and owned or borrowed Maud `Markup`. Use `Slot::from(value)` instead of `SlotText::new(value)`.
 - Accept `Into` automatically for `String`, `Cow<'a, str>` and `Slot<'a>` props, including optional values. Pass values directly instead of calling `.into()` at the call site.
 

@@ -165,8 +165,8 @@ mod kit {
     }
 
     #[component]
-    pub fn note(main: Slot<'_>, suffix: Option<Slot<'_>>) -> Markup {
-        html! { (main) @if let Some(suffix) = suffix { (suffix) } }
+    pub fn note(main: Slot<'_>, suffix: Option<Slot<'_>>, children: Markup) -> Markup {
+        html! { (main) (children) @if let Some(suffix) = suffix { (suffix) } }
     }
 
     #[deny(clippy::too_many_arguments)]
@@ -318,6 +318,19 @@ fn many_positional_props_compile_under_deny_too_many_arguments_with_runtime_opti
 #[test]
 fn explicit_custom_conversion() {
     assert_eq!(html(kitgen::maud_html!(ui; kit-raw value=(9_u8);)), "9");
+}
+
+#[test]
+fn markup_props_keep_nested_components_and_children_separate() {
+    let labels = ["one", "two"];
+    let rendered = kitgen::maud_html!(ui;
+        kit-note
+            main={ kit-caption main={ @for label in labels { kit-search query=(label); } }; }
+            suffix={ @if labels.contains(&"two") { "!" } } {
+                "body"
+            }
+    );
+    assert_eq!(html(rendered), "onetwobody!");
 }
 
 #[test]
