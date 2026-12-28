@@ -8,6 +8,7 @@ use proc_macro2::TokenStream;
 use syn::{
     Ident, LitBool, LitStr, Path, Result, Token, braced, bracketed,
     ext::IdentExt,
+    parenthesized,
     parse::{ParseStream, Parser},
     token,
 };
@@ -95,6 +96,7 @@ impl Element<'_> {
 syn::custom_keyword!(__sofi_htmx);
 
 syn::custom_keyword!(__sofi_local);
+syn::custom_keyword!(__sofi_local_prefix);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SchemaScope {
@@ -113,6 +115,7 @@ pub(crate) struct Kit {
     pub scope: SchemaScope,
     #[cfg(feature = "htmx")]
     pub htmx: HtmxChecking,
+    pub local_prefix: Option<String>,
     pub path: Path,
     pub runtime: Ident,
     globals: Deferred<Setters>,
@@ -193,6 +196,42 @@ fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
     ))
 }
 
+#[derive(Default)]
+struct Directives {
+    #[cfg(feature = "htmx")]
+    htmx: Option<HtmxChecking>,
+    scope: Option<SchemaScope>,
+    local_prefix: Option<String>,
+}
+
+fn parse_directive(input: ParseStream<'_>, directives: &mut Directives) -> Result<bool> {
+    if !input.peek(Token![@]) {
+        return Ok(false);
+    }
+    #[cfg(feature = "htmx")]
+    if input.peek2(__sofi_htmx) {
+        input.parse::<Token![@]>()?;
+        input.parse::<__sofi_htmx>()?;
+        directives.htmx = Some(HtmxChecking::Strict);
+        return Ok(true);
+    }
+    if input.peek2(__sofi_local) {
+        input.parse::<Token![@]>()?;
+        input.parse::<__sofi_local>()?;
+        directives.scope = Some(SchemaScope::LocalOnly);
+        return Ok(true);
+    }
+    if input.peek2(__sofi_local_prefix) {
+        input.parse::<Token![@]>()?;
+        input.parse::<__sofi_local_prefix>()?;
+        let inner;
+        parenthesized!(inner in input);
+        directives.local_prefix = Some(crate::local::parse_prefix(&inner)?.value());
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(crate) fn parse(input: ParseStream<'_>) -> Result<Kit> {
     let path = input.parse()?;
     input.parse::<Token![;]>()?;
@@ -213,26 +252,14 @@ pub(crate) fn parse(input: ParseStream<'_>) -> Result<Kit> {
         .transpose()?;
     #[cfg(not(feature = "htmx"))]
     drop(data);
-    // The marker travels through the markup so existing generated schemas work unchanged.
-    #[cfg(feature = "htmx")]
-    let htmx = if input.peek(Token![@]) && input.peek2(__sofi_htmx) {
-        input.parse::<Token![@]>()?;
-        input.parse::<__sofi_htmx>()?;
-        HtmxChecking::Strict
-    } else {
-        HtmxChecking::Lenient
-    };
-    let scope = if input.peek(Token![@]) && input.peek2(__sofi_local) {
-        input.parse::<Token![@]>()?;
-        input.parse::<__sofi_local>()?;
-        SchemaScope::LocalOnly
-    } else {
-        SchemaScope::Bound
-    };
+    // Markers travel through the markup so existing generated schemas work unchanged.
+    let mut directives = Directives::default();
+    while parse_directive(input, &mut directives)? {}
     Ok(Kit {
-        scope,
+        scope: directives.scope.unwrap_or(SchemaScope::Bound),
         #[cfg(feature = "htmx")]
-        htmx,
+        htmx: directives.htmx.unwrap_or(HtmxChecking::Lenient),
+        local_prefix: directives.local_prefix,
         path,
         runtime,
         globals: Deferred::read(&globals)?,

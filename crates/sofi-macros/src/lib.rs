@@ -44,6 +44,16 @@ pub fn checked_swap(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         .into()
 }
 
+/// Checks the prefix passed to `local = ...` at binding time.
+#[doc(hidden)]
+#[proc_macro]
+pub fn checked_local_prefix(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    syn::parse::Parser::parse2(local::parse_prefix, input.into())
+        .map(|_| proc_macro2::TokenStream::new())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Emits a `#[macro_export]` `html!` wrapper whose `$crate` resolves to the defining UI crate.
 #[doc(hidden)]
 #[proc_macro]
@@ -51,26 +61,50 @@ pub fn export_ui_html(input: proc_macro::TokenStream) -> proc_macro::TokenStream
     expand_export_ui_html(input.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-fn expand_export_ui_html(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
-    use proc_macro2::{Punct, Spacing, TokenTree};
-    use quote::quote;
-    use syn::{Ident, Token, bracketed, ext::IdentExt, parse::Parser, punctuated::Punctuated};
+struct ExportUiHtml {
+    sofi: proc_macro2::TokenTree,
+    root: syn::Ident,
+    tail: syn::punctuated::Punctuated<syn::Ident, syn::Token![::]>,
+    mode: Option<syn::Ident>,
+    prefix: Option<syn::LitStr>,
+}
 
-    let parser = |stream: syn::parse::ParseStream<'_>| {
-        let sofi: TokenTree = stream.parse()?;
-        stream.parse::<Token![;]>()?;
-        let root = stream.call(Ident::parse_any)?;
-        stream.parse::<Token![;]>()?;
-        let tail_inner;
-        bracketed!(tail_inner in stream);
-        let tail = Punctuated::<Ident, Token![::]>::parse_terminated(&tail_inner)?;
-        stream.parse::<Token![;]>()?;
-        let mode_inner;
-        bracketed!(mode_inner in stream);
-        let mode: Option<Ident> = mode_inner.parse()?;
-        Ok((sofi, root, tail, mode))
-    };
-    let (sofi, root, tail, mode) = parser.parse2(input)?;
+fn parse_export_ui_html(stream: syn::parse::ParseStream<'_>) -> syn::Result<ExportUiHtml> {
+    use syn::{Ident, Token, bracketed, ext::IdentExt, punctuated::Punctuated};
+
+    let sofi = stream.parse()?;
+    stream.parse::<Token![;]>()?;
+    let root = stream.call(Ident::parse_any)?;
+    stream.parse::<Token![;]>()?;
+    let tail_inner;
+    bracketed!(tail_inner in stream);
+    let tail = Punctuated::<Ident, Token![::]>::parse_terminated(&tail_inner)?;
+    stream.parse::<Token![;]>()?;
+    let mode_inner;
+    bracketed!(mode_inner in stream);
+    let mode = mode_inner.parse()?;
+    let prefix = parse_optional_prefix(stream)?;
+    Ok(ExportUiHtml { sofi, root, tail, mode, prefix })
+}
+
+fn parse_optional_prefix(stream: syn::parse::ParseStream<'_>) -> syn::Result<Option<syn::LitStr>> {
+    use syn::{Token, bracketed};
+
+    if !stream.peek(Token![;]) {
+        return Ok(None);
+    }
+    stream.parse::<Token![;]>()?;
+    let prefix_inner;
+    bracketed!(prefix_inner in stream);
+    (!prefix_inner.is_empty()).then(|| local::parse_prefix(&prefix_inner)).transpose()
+}
+
+fn expand_export_ui_html(input: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
+    use proc_macro2::{Punct, Spacing};
+    use quote::quote;
+    use syn::{Ident, parse::Parser};
+
+    let ExportUiHtml { sofi, root, tail, mode, prefix } = parse_export_ui_html.parse2(input)?;
     let call_site = root.span();
     let mut dollar = Punct::new('$', Spacing::Alone);
     dollar.set_span(call_site);
@@ -79,12 +113,13 @@ fn expand_export_ui_html(input: proc_macro2::TokenStream) -> syn::Result<proc_ma
     let html_ident = Ident::new("html", call_site);
     let tail_segments = tail.iter();
     let mode_prefix = mode.map(|m| quote! { #m; });
+    let local_prefix = prefix.map(|p| quote! { local = #p; });
     Ok(quote! {
         #[doc(hidden)]
         #[macro_export]
         macro_rules! #export_ident {
             (#dollar(#dollar markup:tt)*) => {
-                #sofi::maud_html!(#mode_prefix #dollar #crate_ident #(:: #tail_segments)*; #dollar(#dollar markup)*)
+                #sofi::maud_html!(#mode_prefix #local_prefix #dollar #crate_ident #(:: #tail_segments)*; #dollar(#dollar markup)*)
             };
         }
         #[doc(inline)]

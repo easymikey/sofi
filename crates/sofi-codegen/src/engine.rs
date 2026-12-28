@@ -73,7 +73,7 @@ pub(crate) fn ui_binding(body: &TokenStream) -> TokenStream {
     quote! {
         #[allow(unused_macros, reason = "explicit kit bindings do not use the default")]
         macro_rules! __sofi_bind_ui {
-            ($binder:ident, $sofi:ident $(, $mode:ident)?) => { #body };
+            ($binder:ident, $sofi:ident $(, $($args:tt)*)?) => { #body };
         }
         #[allow(unused_imports, reason = "explicit kit bindings do not use the default")]
         use __sofi_bind_ui;

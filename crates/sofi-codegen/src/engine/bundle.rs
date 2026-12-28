@@ -29,7 +29,7 @@ pub fn bundle_binding(schemas: &[String]) -> syn::Result<TokenStream> {
         [name] => {
             let kit = syn::parse_str::<Ident>(name)?;
             quote! {
-                $sofi::$binder!(crate::ui::#kit $(, $mode)?);
+                $sofi::$binder!(crate::ui::#kit $(, $($args)*)?);
                 self::#kit::__sofi_schema!(@imports);
             }
         }

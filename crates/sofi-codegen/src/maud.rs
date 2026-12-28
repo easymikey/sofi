@@ -112,7 +112,7 @@ impl Generator for TypedMaud {
         let tokens = &output.tokens;
         let schema = schema(module);
         let binding = crate::engine::ui_binding(&quote! {
-            $sofi::$binder!(crate::ui $(, $mode)?);
+            $sofi::$binder!(crate::ui $(, $($args)*)?);
             self::__sofi_schema!(@imports);
         });
         let completions = completions::emit(module);

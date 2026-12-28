@@ -18,13 +18,15 @@ fn resolve<'a>(kit: &'a Kit, name: &'a attribute::Name) -> Result<Target<'a>> {
     if let Some(schema) = kit.element(tag)? {
         return Ok(Target::Generated { tag, schema });
     }
-    // A close schema name like `ui-button` must not shadow a local `kit-*`, `*-kit-*` or `*-ui-*` tag.
-    let local_prefix = local::is_local_tag(tag);
-    let candidates =
-        kit.tag_names().filter(|candidate| !local_prefix || local::is_local_tag(candidate));
+    // A close schema name like `ui-button` must not shadow a local `kit-*`, `*-kit-*`, `*-ui-*`, or configured `<local>-*` tag.
+    let local_prefix = local::is_local_tag(tag, kit.local_prefix.as_deref());
+    let candidates = kit.tag_names().filter(|candidate| {
+        !local_prefix || local::is_local_tag(candidate, kit.local_prefix.as_deref())
+    });
     let hint = attribute::suggestion(tag, candidates);
     if hint.is_empty() {
-        return local::constructor(tag, tokens.span()).map(Target::Local);
+        return local::constructor(tag, tokens.span(), kit.local_prefix.as_deref())
+            .map(Target::Local);
     }
     Err(Error::new_spanned(tokens, format!("unknown custom element `{tag}`{hint}")))
 }

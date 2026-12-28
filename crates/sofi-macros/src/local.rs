@@ -1,7 +1,7 @@
 //! Rust names used by local components, resolved in the caller's scope.
 use proc_macro2::{Span, TokenStream};
 use quote::quote_spanned;
-use syn::{Error, Ident, Result, parse::ParseStream, token};
+use syn::{Error, Ident, LitStr, Result, ext::IdentExt, parse::ParseStream, token};
 
 use crate::attribute;
 
@@ -22,8 +22,50 @@ fn ident(text: &str, span: Span) -> Result<Ident> {
     Ok(name)
 }
 
-pub(crate) fn is_local_tag(tag: &str) -> bool {
-    tag.strip_prefix("kit-").is_some_and(|rest| !rest.is_empty())
+pub(crate) fn parse_prefix(input: ParseStream<'_>) -> Result<LitStr> {
+    let (value, span) = if input.peek(LitStr) {
+        let lit: LitStr = input.parse()?;
+        (lit.value(), lit.span())
+    } else if input.peek(Ident::peek_any) {
+        let ident = input.call(Ident::parse_any)?;
+        (ident.unraw().to_string(), ident.span())
+    } else {
+        return Err(input
+            .error("expected a string literal or identifier for `local`, e.g. `local = \"app\"`"));
+    };
+    if !input.is_empty() {
+        return Err(input.error("unexpected token after local prefix"));
+    }
+    validate_prefix(&value, span)?;
+    Ok(LitStr::new(&value, span))
+}
+
+fn validate_prefix(prefix: &str, span: Span) -> Result<()> {
+    let valid = !prefix.is_empty()
+        && !prefix.starts_with('-')
+        && !prefix.ends_with('-')
+        && !prefix.contains("--")
+        && prefix.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if valid {
+        return Ok(());
+    }
+    Err(Error::new(
+        span,
+        format!(
+            "invalid local prefix `{prefix}`; expected a non-empty tag prefix such as `\"app\"`"
+        ),
+    ))
+}
+
+fn strip_scope_prefix<'a>(tag: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = tag.strip_prefix(prefix)?.strip_prefix('-')?;
+    (!rest.is_empty() && !rest.starts_with('-')).then_some(rest)
+}
+
+pub(crate) fn is_local_tag(tag: &str, local_prefix: Option<&str>) -> bool {
+    local_prefix.and_then(|prefix| strip_scope_prefix(tag, prefix)).is_some()
+        || tag.strip_prefix("kit-").is_some_and(|rest| !rest.is_empty())
         || split_compound_namespace(tag).is_some()
 }
 
@@ -48,7 +90,15 @@ fn split_namespace_marker<'a>(
     Some((format!("{}{suffix}", prefix.replace('-', "_")), component))
 }
 
-pub(crate) fn constructor(tag: &str, span: Span) -> Result<TokenStream> {
+pub(crate) fn constructor(
+    tag: &str,
+    span: Span,
+    local_prefix: Option<&str>,
+) -> Result<TokenStream> {
+    if let Some(component) = local_prefix.and_then(|prefix| strip_scope_prefix(tag, prefix)) {
+        let builder = builder_name(component, '-', span)?;
+        return Ok(quote_spanned! {span=> #builder::new() });
+    }
     let (module_name, component) = split_compound_namespace(tag)
         .or_else(|| tag.split_once('-').map(|(module, component)| (module.to_owned(), component)))
         .ok_or_else(|| Error::new(span, "expected a hyphenated tag"))?;
@@ -97,7 +147,9 @@ mod tests {
     use proc_macro2::Span;
     use rstest::rstest;
 
-    use crate::local::{builder_name, constructor, is_local_tag};
+    use syn::parse::Parser;
+
+    use crate::local::{builder_name, constructor, is_local_tag, parse_prefix};
 
     #[rstest]
     #[case::kebab("danger-button", '-', "DangerButton")]
@@ -125,7 +177,23 @@ mod tests {
     #[case::trailing_empty_ui("a-ui-", false)]
     #[case::native_tag("button", false)]
     fn recognizes_local_tag_prefixes(#[case] tag: &str, #[case] expected: bool) {
-        assert_eq!(is_local_tag(tag), expected);
+        assert_eq!(is_local_tag(tag, None), expected);
+    }
+
+    #[rstest]
+    #[case::app_action("app-action-button", Some("app"), true)]
+    #[case::app_single("app-badge", Some("app"), true)]
+    #[case::hyphenated_prefix("my-app-card", Some("my-app"), true)]
+    #[case::partial_prefix("applet-button", Some("app"), false)]
+    #[case::empty_rest("app-", Some("app"), false)]
+    #[case::double_dash("app--button", Some("app"), false)]
+    #[case::still_matches_kit("kit-button", Some("app"), true)]
+    fn recognizes_configured_local_prefix(
+        #[case] tag: &str,
+        #[case] local_prefix: Option<&str>,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_local_tag(tag, local_prefix), expected);
     }
 
     #[rstest]
@@ -135,8 +203,47 @@ mod tests {
     #[case::multi_segment("my-app-kit-card", "my_app_kit :: Card :: new ()")]
     #[case::module_prefix("widgets-label", "widgets :: Label :: new ()")]
     fn resolves_local_tag_constructors(#[case] tag: &str, #[case] expected: &str) {
-        let tokens = constructor(tag, Span::call_site()).unwrap();
+        let tokens = constructor(tag, Span::call_site(), None).unwrap();
 
         assert_eq!(tokens.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::app_action("app-action-button", "app", "ActionButton :: new ()")]
+    #[case::app_single("app-badge", "app", "Badge :: new ()")]
+    #[case::hyphenated_prefix("my-app-search-bar", "my-app", "SearchBar :: new ()")]
+    #[case::kit_unchanged("kit-notice", "app", "kit :: Notice :: new ()")]
+    #[case::compound_kit_unchanged("store-kit-card", "app", "store_kit :: Card :: new ()")]
+    #[case::compound_ui_unchanged("acme-ui-row", "app", "acme_ui :: Row :: new ()")]
+    fn resolves_scope_local_tag_constructors(
+        #[case] tag: &str,
+        #[case] prefix: &str,
+        #[case] expected: &str,
+    ) {
+        let tokens = constructor(tag, Span::call_site(), Some(prefix)).unwrap();
+
+        assert_eq!(tokens.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::string_lit(r#""app""#, "app")]
+    #[case::hyphenated_lit(r#""my-app""#, "my-app")]
+    #[case::ident("app", "app")]
+    fn parses_valid_local_prefixes(#[case] input: &str, #[case] expected: &str) {
+        let parsed = parse_prefix.parse_str(input).unwrap();
+
+        assert_eq!(parsed.value(), expected);
+    }
+
+    #[rstest]
+    #[case::empty(r#""""#)]
+    #[case::leading_dash(r#""-app""#)]
+    #[case::trailing_dash(r#""app-""#)]
+    #[case::double_dash(r#""app--ui""#)]
+    #[case::colon(r#""app:ui""#)]
+    #[case::number("123")]
+    #[case::extra_token(r#""app" extra"#)]
+    fn rejects_invalid_local_prefixes(#[case] input: &str) {
+        parse_prefix.parse_str(input).unwrap_err();
     }
 }

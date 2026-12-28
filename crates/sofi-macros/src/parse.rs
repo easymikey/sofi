@@ -90,7 +90,7 @@ fn named_element(markup: &mut Markup<'_>, input: ParseStream<'_>) -> Result<Toke
     let dashed = tag.text.contains('-');
     let unbound = dashed
         && markup.kit.scope == schema::SchemaScope::LocalOnly
-        && !crate::local::is_local_tag(&tag.text);
+        && !crate::local::is_local_tag(&tag.text, markup.kit.local_prefix.as_deref());
     // Reserved SVG and MathML names such as `annotation-xml` are not Web Components.
     if unbound && tag.text.parse::<sofi_types::element::TagName>().is_ok() {
         return Err(syn::Error::new_spanned(
@@ -620,5 +620,36 @@ mod tests {
         let error = parse_with(slot_schema_fixture, markup).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
+    }
+
+    #[test]
+    fn resolves_scope_local_prefix_without_breaking_module_local_or_schema_tags() {
+        let schema =
+            r#"kit; sofi; [{}; "ui-button" Button true [] [] {}] @__sofi_local_prefix("app")"#;
+        let markup = r#"app-action-button label="Go"; kit-badge; store-kit-card; acme-ui-row; ui-button { "Ok" }"#;
+
+        let lowered = parse_with(schema, markup).unwrap();
+
+        let expected = quote! { ::maud::html! {
+            (::maud::Render::render(&ActionButton::new().label("Go")))
+            (::maud::Render::render(&kit::Badge::new()))
+            (::maud::Render::render(&store_kit::Card::new()))
+            (::maud::Render::render(&acme_ui::Row::new()))
+            ({ use kit::__SofiElement as _; kit::Button::new().__sofi_children(::maud::html! { "Ok" }) })
+        } };
+        assert_eq!(lowered.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn local_prefix_takes_precedence_over_close_schema_tag_suggestion() {
+        let schema =
+            r#"kit; sofi; [{}; "ap-card" ApCard false [] [] {}] @__sofi_local_prefix("app")"#;
+
+        let lowered = parse_with(schema, "app-card;").unwrap();
+
+        let expected = quote! { ::maud::html! {
+            (::maud::Render::render(&Card::new()))
+        } };
+        assert_eq!(lowered.to_string(), expected.to_string());
     }
 }
