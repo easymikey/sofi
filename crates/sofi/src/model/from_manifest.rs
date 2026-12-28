@@ -820,18 +820,214 @@ pub(in crate::model) fn noted(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{collections::BTreeMap, path::Path};
 
+    use proptest::{
+        prelude::{Just, ProptestConfig, Strategy},
+        prop_assert, prop_assert_eq, prop_oneof, proptest,
+    };
     use sofi_codegen::ir::{Access, Element, ValueKind};
-    use sofi_types::codegen::Diagnostic;
+    use sofi_types::{codegen::Diagnostic, element::TagName};
 
     use crate::{
         manifest::{
-            cem::Manifest,
+            cem::{Attribute as CemAttribute, Declaration, Manifest, Module, TypeText},
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::from_manifest::elements,
+        model::from_manifest::{Projection, elements, project},
     };
+
+    fn ascii_lower() -> impl Strategy<Value = char> {
+        (b'a'..=b'z').prop_map(char::from)
+    }
+
+    fn ascii_digit() -> impl Strategy<Value = char> {
+        (b'0'..=b'9').prop_map(char::from)
+    }
+
+    fn join_chars(chars: Vec<char>) -> String {
+        chars.into_iter().collect()
+    }
+
+    fn tag_tail_char() -> impl Strategy<Value = char> {
+        prop_oneof![ascii_lower(), ascii_digit(), Just('-'), Just('.'), Just('_'), Just('\u{e9}'),]
+    }
+
+    fn format_tag_name((head, prefix, suffix): (char, Vec<char>, Vec<char>)) -> String {
+        format!("{head}{}-{}", join_chars(prefix), join_chars(suffix))
+    }
+
+    fn is_valid_tag(tag: &str) -> bool {
+        tag.parse::<TagName>().is_ok()
+    }
+
+    fn valid_tag_name() -> impl Strategy<Value = String> {
+        (
+            ascii_lower(),
+            proptest::collection::vec(tag_tail_char(), 0..5),
+            proptest::collection::vec(tag_tail_char(), 1..6),
+        )
+            .prop_map(format_tag_name)
+            .prop_filter("valid non-reserved custom element tag", |tag| is_valid_tag(tag))
+    }
+
+    fn valid_attr_name() -> impl Strategy<Value = String> {
+        let tail_char = prop_oneof![ascii_lower(), ascii_digit(), Just('-'), Just('_')];
+        (ascii_lower(), proptest::collection::vec(tail_char, 0..10))
+            .prop_map(|(head, tail)| format!("{head}{}", join_chars(tail)))
+    }
+
+    fn attr_type_strategy() -> impl Strategy<Value = Option<String>> {
+        proptest::option::of(
+            prop_oneof![
+                Just("string"),
+                Just("number"),
+                Just("boolean"),
+                Just("'sm' | 'md'"),
+                Just("HTMLElement"),
+                Just("CustomAlias"),
+                Just(""),
+            ]
+            .prop_map(str::to_owned),
+        )
+    }
+
+    fn to_cem_attribute((name, ty_text): (String, Option<String>)) -> CemAttribute {
+        let ty = ty_text.map(|text| TypeText { text, references: Box::default(), fallback: None });
+        CemAttribute { name, description: None, default: None, ty, deprecated: None }
+    }
+
+    fn synthetic_declaration(
+        idx: usize,
+        tag: String,
+        attrs: Vec<(String, Option<String>)>,
+    ) -> Declaration {
+        Declaration {
+            name: format!("Element{idx}"),
+            custom_element: true,
+            tag_name: Some(tag),
+            summary: None,
+            description: None,
+            deprecated: None,
+            attributes: attrs.into_iter().map(to_cem_attribute).collect(),
+            slots: Box::default(),
+            members: Box::default(),
+            events: Box::default(),
+            css_parts: Box::default(),
+            css_properties: Box::default(),
+            css_states: Box::default(),
+            superclass: None,
+            mixins: Box::default(),
+            dependencies: None,
+        }
+    }
+
+    type ElementSpec = (String, Vec<(String, Option<String>)>);
+
+    fn build_synthetic_module(
+        (idx, (tag, attrs)): (usize, (String, BTreeMap<String, Option<String>>)),
+    ) -> Module {
+        let decl = synthetic_declaration(idx, tag, attrs.into_iter().collect());
+        Module {
+            path: format!("components/el_{idx}.js"),
+            declarations: Box::new([decl]),
+            exports: Box::default(),
+        }
+    }
+
+    fn build_synthetic_manifest(raw: Vec<ElementSpec>) -> (Manifest, Vec<(String, Vec<String>)>) {
+        let deduped: BTreeMap<String, BTreeMap<String, Option<String>>> =
+            raw.into_iter().map(|(tag, attrs)| (tag, attrs.into_iter().collect())).collect();
+        let expected: Vec<(String, Vec<String>)> = deduped
+            .iter()
+            .map(|(tag, attrs)| (tag.clone(), attrs.keys().cloned().collect()))
+            .collect();
+        let modules: Box<[Module]> =
+            deduped.into_iter().enumerate().map(build_synthetic_module).collect();
+        (Manifest { modules }, expected)
+    }
+
+    fn valid_manifest_strategy() -> impl Strategy<Value = (Manifest, Vec<(String, Vec<String>)>)> {
+        proptest::collection::vec(
+            (
+                valid_tag_name(),
+                proptest::collection::vec((valid_attr_name(), attr_type_strategy()), 0..6),
+            ),
+            0..6,
+        )
+        .prop_map(build_synthetic_manifest)
+    }
+
+    fn arbitrary_utf8_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::char::any(), 0..32).prop_map(join_chars)
+    }
+
+    type ArbitraryElementSpec = (String, Vec<(String, Option<String>)>, Vec<String>);
+
+    fn build_arbitrary_module((idx, (tag, attrs, deps)): (usize, ArbitraryElementSpec)) -> Module {
+        let decl = Declaration {
+            dependencies: Some(deps.into_boxed_slice()),
+            ..synthetic_declaration(idx, tag, attrs)
+        };
+        Module {
+            path: format!("mod_{idx}.js"),
+            declarations: Box::new([decl]),
+            exports: Box::default(),
+        }
+    }
+
+    fn arbitrary_manifest_strategy() -> impl Strategy<Value = Manifest> {
+        proptest::collection::vec(
+            (
+                valid_tag_name(),
+                proptest::collection::vec(
+                    (arbitrary_utf8_text(), proptest::option::of(arbitrary_utf8_text())),
+                    0..4,
+                ),
+                proptest::collection::vec(arbitrary_utf8_text(), 0..3),
+            ),
+            0..5,
+        )
+        .prop_map(|entries| Manifest {
+            modules: entries.into_iter().enumerate().map(build_arbitrary_module).collect(),
+        })
+    }
+
+    fn summarize_element(el: &Element) -> (String, Vec<String>) {
+        let attrs = el.attributes.iter().map(|attr| attr.name.as_str().to_owned()).collect();
+        (el.tag.as_str().to_owned(), attrs)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn lowering_synthetic_manifest_preserves_tags_and_attributes_deterministically(
+            (manifest, expected) in valid_manifest_strategy(),
+        ) {
+            let first = elements(&manifest, None);
+            let second = elements(&manifest, None);
+            prop_assert_eq!(&first, &second);
+            let (lowered, diagnostics) = first;
+            prop_assert!(diagnostics.is_empty(), "unexpected diagnostics: {diagnostics:?}");
+            let actual: Vec<(String, Vec<String>)> =
+                lowered.iter().map(summarize_element).collect();
+            prop_assert_eq!(actual, expected);
+        }
+
+        #[test]
+        fn lowering_arbitrary_manifest_attributes_never_panics_and_is_deterministic(
+            manifest in arbitrary_manifest_strategy(),
+        ) {
+            let bindings_a = project(&manifest, None, Projection::Bindings);
+            let bindings_b = project(&manifest, None, Projection::Bindings);
+            prop_assert_eq!(bindings_a, bindings_b);
+
+            let specs_a = project(&manifest, None, Projection::Specifiers);
+            let specs_b = project(&manifest, None, Projection::Specifiers);
+            prop_assert_eq!(specs_a, specs_b);
+        }
+    }
 
     fn elements_from(
         json: &str,

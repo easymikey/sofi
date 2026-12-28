@@ -19,6 +19,21 @@ use crate::{
     ir::Element,
 };
 
+/// Test-only backend that emits syntactically invalid items.
+#[cfg(test)]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct InvalidRender;
+
+#[cfg(test)]
+impl crate::backend::Generator for InvalidRender {
+    const NAME: &'static str = "invalid";
+
+    fn element_items(&self, name: &Ident) -> TokenStream {
+        quote!(impl #name { fn bad() { let x = ; } })
+    }
+}
+
 pub(in crate::engine) struct ModuleFiles {
     pub(in crate::engine) shared: RustFile,
     pub(in crate::engine) files: Vec<(String, RustFile)>,
@@ -1163,25 +1178,12 @@ mod tests {
     fn emit_reports_invalid_backend_syntax_before_returning_files(#[case] gating: Gating) {
         use std::error::Error as _;
 
-        use crate::backend::Generator;
-
-        #[derive(Debug)]
-        struct InvalidRender;
-
-        impl Generator for InvalidRender {
-            const NAME: &'static str = "invalid";
-
-            fn element_items(&self, name: &proc_macro2::Ident) -> TokenStream {
-                quote!(impl #name { fn bad() { let x = ; } })
-            }
-        }
-
         let elements = [synthetic_element("x-one")];
         let input = PreparedModule {
             split: Some(ModuleLayout { link: Link::Include("ui"), gating }),
             ..PreparedModule::new("kit.json", &elements)
         };
-        let error = input.emit(&InvalidRender).unwrap_err();
+        let error = input.emit(&crate::engine::files::InvalidRender).unwrap_err();
         assert_eq!(error.diagnostic_code(), "SOFI0512");
         let source = error.source().unwrap();
         assert!(matches!(source.downcast_ref(), Some(GenerationError::Emit(_))));

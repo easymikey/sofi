@@ -291,10 +291,182 @@ impl fmt::Display for PinDiff {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeMap;
+
+    use data_encoding::BASE64;
+    use proptest::{
+        prelude::{Just, ProptestConfig, Strategy},
+        prop_assert_eq, prop_oneof, proptest,
+    };
+
     use crate::{
+        integrity::{Algorithm, Integrity},
+        package_name::PackageName,
         pin::{Pin, Pins},
         range::Version,
     };
+
+    fn ascii_lower() -> impl Strategy<Value = char> {
+        (b'a'..=b'z').prop_map(char::from)
+    }
+
+    fn ascii_upper() -> impl Strategy<Value = char> {
+        (b'A'..=b'Z').prop_map(char::from)
+    }
+
+    fn ascii_digit() -> impl Strategy<Value = char> {
+        (b'0'..=b'9').prop_map(char::from)
+    }
+
+    fn join_chars(chars: Vec<char>) -> String {
+        chars.into_iter().collect()
+    }
+
+    fn name_part_strategy() -> impl Strategy<Value = String> {
+        let head = prop_oneof![ascii_lower(), ascii_digit()];
+        let tail_char = prop_oneof![
+            ascii_lower(),
+            ascii_upper(),
+            ascii_digit(),
+            Just('-'),
+            Just('_'),
+            Just('.'),
+        ];
+        (head, proptest::collection::vec(tail_char, 0..12))
+            .prop_map(|(first, rest)| format!("{first}{}", join_chars(rest)))
+    }
+
+    fn package_name_strategy() -> impl Strategy<Value = PackageName> {
+        prop_oneof![
+            name_part_strategy(),
+            (name_part_strategy(), name_part_strategy())
+                .prop_map(|(scope, name)| format!("@{scope}/{name}")),
+        ]
+        .prop_filter_map("valid package name", |raw| raw.parse::<PackageName>().ok())
+    }
+
+    fn ident_strategy() -> impl Strategy<Value = String> {
+        proptest::collection::vec(prop_oneof![ascii_lower(), ascii_digit()], 1..6)
+            .prop_map(join_chars)
+    }
+
+    fn parse_generated_version(
+        (major, minor, patch, pre, build): (u64, u64, u64, Option<String>, Option<String>),
+    ) -> Option<Version> {
+        let pre_suffix = pre.map(|p| format!("-{p}")).unwrap_or_default();
+        let build_suffix = build.map(|b| format!("+{b}")).unwrap_or_default();
+        Version::parse(format!("{major}.{minor}.{patch}{pre_suffix}{build_suffix}")).ok()
+    }
+
+    fn version_strategy() -> impl Strategy<Value = Version> {
+        (
+            0u64..100,
+            0u64..100,
+            0u64..100,
+            proptest::option::of(ident_strategy()),
+            proptest::option::of(ident_strategy()),
+        )
+            .prop_filter_map("valid semver", parse_generated_version)
+    }
+
+    fn parse_integrity_for(alg: Algorithm, bytes: &[u8]) -> Option<Integrity> {
+        format!("{alg}-{}", BASE64.encode(bytes)).parse::<Integrity>().ok()
+    }
+
+    fn integrity_for(alg: Algorithm) -> impl Strategy<Value = Integrity> {
+        proptest::collection::vec(proptest::num::u8::ANY, alg.digest_len())
+            .prop_filter_map("valid SRI integrity", move |bytes| parse_integrity_for(alg, &bytes))
+    }
+
+    fn integrity_strategy() -> impl Strategy<Value = Integrity> {
+        prop_oneof![Just(Algorithm::Sha256), Just(Algorithm::Sha384), Just(Algorithm::Sha512),]
+            .prop_flat_map(integrity_for)
+    }
+
+    fn pin_strategy() -> impl Strategy<Value = Pin> {
+        (version_strategy(), integrity_strategy())
+            .prop_map(|(version, integrity)| Pin { version, integrity })
+    }
+
+    fn pins_strategy() -> impl Strategy<Value = Pins> {
+        proptest::collection::btree_map(package_name_strategy(), pin_strategy(), 0..12)
+            .prop_map(Pins::from)
+    }
+
+    fn pin_to_json_value(pin: &Pin) -> serde_json::Value {
+        serde_json::json!({
+            "version": pin.version.to_string(),
+            "integrity": pin.integrity.to_string(),
+        })
+    }
+
+    fn pin_to_json_string(pin: &Pin) -> String {
+        pin_to_json_value(pin).to_string()
+    }
+
+    fn pins_to_json_string(pins: &Pins) -> String {
+        let entries: serde_json::Map<String, serde_json::Value> = pins
+            .iter()
+            .map(|(name, pin)| (name.as_str().to_owned(), pin_to_json_value(pin)))
+            .collect();
+        serde_json::Value::Object(entries).to_string()
+    }
+
+    fn diff_patch_entry(change: crate::pin::PinDiff) -> (PackageName, Option<Pin>) {
+        match change {
+            crate::pin::PinDiff::Added(name, pin) => (name, Some(pin)),
+            crate::pin::PinDiff::Removed(name, _) => (name, None),
+            crate::pin::PinDiff::Updated { name, to, .. }
+            | crate::pin::PinDiff::Repacked { name, to, .. } => (name, Some(to)),
+        }
+    }
+
+    fn apply_pin_diff(old: &Pins, new: &Pins) -> Pins {
+        let diffs: BTreeMap<PackageName, Option<Pin>> =
+            old.diff(new).map(diff_patch_entry).collect();
+        let kept: Vec<(PackageName, Pin)> = old
+            .iter()
+            .filter(|(name, _)| !diffs.contains_key(*name))
+            .map(|(name, pin)| (name.clone(), pin.clone()))
+            .collect();
+        let patched = diffs.into_iter().filter_map(|(name, pin)| pin.map(|p| (name, p)));
+        kept.into_iter().chain(patched).collect()
+    }
+
+    fn pin_versions(pins: &Pins) -> Vec<(&str, String)> {
+        pins.iter().map(|(k, v)| (k.as_str(), v.version.to_string())).collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn pin_serializes_and_deserializes_identically(pin in pin_strategy()) {
+            let encoded = pin_to_json_string(&pin);
+            let decoded: Pin = serde_json::from_str(&encoded).unwrap();
+            prop_assert_eq!(&decoded, &pin);
+            prop_assert_eq!(decoded.version.build(), pin.version.build());
+        }
+
+        #[test]
+        fn pins_serialize_and_deserialize_identically(pins in pins_strategy()) {
+            let encoded = pins_to_json_string(&pins);
+            let decoded: Pins = serde_json::from_str(&encoded).unwrap();
+            prop_assert_eq!(&decoded, &pins);
+            prop_assert_eq!(pin_versions(&decoded), pin_versions(&pins));
+        }
+
+        #[test]
+        fn pins_diff_is_reflexive_and_reconciles_to_target(
+            old in pins_strategy(),
+            new in pins_strategy(),
+        ) {
+            prop_assert_eq!(old.diff(&old).count(), 0);
+            let reconciled = apply_pin_diff(&old, &new);
+            prop_assert_eq!(&reconciled, &new);
+            prop_assert_eq!(pin_versions(&reconciled), pin_versions(&new));
+        }
+    }
 
     fn pin(version: &str, integrity: &str) -> Pin {
         Pin { version: Version::parse(version).unwrap(), integrity: integrity.parse().unwrap() }

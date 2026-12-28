@@ -1,0 +1,9 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: error
+---
+  × cannot generate from button.json
+  ├─▶ cannot read the pins of <dir>/sofi.toml
+  ╰─▶ TOML parse error at line 2, column 16
+  help: Correct the TOML or pin fields at the reported location, then run sofi update.
+        Run `sofi explain SOFI0501` for details.

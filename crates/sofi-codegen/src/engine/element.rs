@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 use sofi_types::codegen::Diagnostic;
 
 use crate::{
-    backend::{Children, ElementCode, Erased, FieldCode, Interop, Setters, WriterHelper},
+    backend::{AnyBackend, Children, ElementCode, FieldCode, Interop, Setters, WriterHelper},
     engine::{
         content::{ElementContent, SlotTypes},
         css, docs, from_event,
@@ -194,7 +194,7 @@ pub(in crate::engine) struct NamedElement<'a> {
 
 pub(in crate::engine) fn emit<'a>(
     input: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
@@ -216,7 +216,7 @@ fn ssr<'a>(
         opt_num,
         event_enum,
     }: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
@@ -298,7 +298,7 @@ fn ssr<'a>(
 
 fn client<'a>(
     input: NamedElement<'a>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
@@ -394,11 +394,7 @@ fn client<'a>(
     (enum_items, item, view)
 }
 
-fn client_names(
-    element: &Element,
-    children: Children,
-    backend: &dyn Erased,
-) -> (Names, Vec<Ident>) {
+fn client_names(element: &Element, children: Children, backend: AnyBackend) -> (Names, Vec<Ident>) {
     Names::from_bases(
         (children == Children::Default)
             .then_some("children")
@@ -994,7 +990,7 @@ fn render_attribute(
 /// next to the component).
 pub(in crate::engine) fn struct_names(
     elements: &[Element],
-    backend: &dyn Erased,
+    backend: AnyBackend,
     taken: &mut TypeNames,
     prefix: Option<&str>,
 ) -> (Vec<Ident>, Vec<Diagnostic>) {
@@ -1044,7 +1040,7 @@ pub(in crate::engine) fn struct_names(
 struct PrefixNames<'a> {
     counts: BTreeMap<String, usize>,
     taken: &'a mut TypeNames,
-    backend: &'a dyn Erased,
+    backend: AnyBackend,
 }
 
 fn allocate(
@@ -1082,7 +1078,7 @@ fn short_name(suffix: &str) -> String {
     }
 }
 
-fn reserved_short(name: &str, backend: &dyn Erased) -> bool {
+fn reserved_short(name: &str, backend: AnyBackend) -> bool {
     matches!(name, "" | "Self" | "From" | "Into" | "FromIterator" | "IntoIterator" | "ToString")
         || backend.reserved_prelude_types().contains(&name)
 }

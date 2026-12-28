@@ -152,7 +152,8 @@ fn check_edges(workspace: &BTreeMap<&str, &serde_json::Value>, name: &str) {
         };
         let allowed_external = name != "sofi-types"
             || TYPES_DEPENDENCIES.contains(&target)
-            || (dep["kind"] == "dev" && matches!(target, "insta" | "rstest" | "trybuild"));
+            || (dep["kind"] == "dev"
+                && matches!(target, "insta" | "proptest" | "rstest" | "trybuild"));
         let allowed = (local && allowed_local) || (!local && allowed_external);
         assert!(allowed, "unexpected dependency {name} -> {target}");
     }

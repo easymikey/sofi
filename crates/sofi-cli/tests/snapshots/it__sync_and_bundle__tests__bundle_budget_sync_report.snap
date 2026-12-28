@@ -1,0 +1,7 @@
+---
+source: crates/sofi-cli/tests/sync_and_bundle.rs
+expression: stdout(&sync)
+---
+bundled vendor/bundle.f11fe3fe0989.js (624 bytes)
+bundled vendor/bundle.ea159630e705.css (12 bytes)
+bundle sizes: JS 624 bytes, CSS 18 bytes input, 12 bytes output, total 636 bytes

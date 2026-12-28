@@ -1,0 +1,14 @@
+---
+source: crates/sofi-cli/tests/sync_and_bundle.rs
+expression: err
+---
+wrote public/vendor/@acme/kit@1.0.0/dist/button.js
+wrote public/vendor/@acme/kit@1.0.0/dist/card.js
+wrote public/vendor/@acme/kit@1.0.0/dist/custom-elements.json
+wrote public/vendor/@acme/kit@1.0.0/dist/shared.js
+wrote public/vendor/@acme/kit@1.0.0/dist/spinner.js
+wrote public/vendor/@acme/kit@1.0.0/dist/theme.css
+wrote public/vendor/@acme/kit@1.0.0/dist/unused.js
+wrote public/vendor/@acme/kit@1.0.0/dist/unused_dep.js
+wrote public/vendor/@acme/kit@1.0.0/package.json
+  ⚠ in sofi.toml, data-attribute "data-stale" in [build].data-attributes is unused  Use the attribute in scanned templates or remove it from [build].data-attributes. (sofi explain SOFI0622)

@@ -1,0 +1,8 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: error
+---
+  × cannot describe the elements
+  ╰─▶   × cannot generate from button.json: cannot read the pins of <dir>/sofi.toml: TOML parse error at line 2, column 16
+        help: Check each reported reason and retry with the affected manifest in isolation.
+              Run `sofi explain SOFI0521` for details.

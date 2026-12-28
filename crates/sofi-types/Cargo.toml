@@ -34,6 +34,7 @@ url = { workspace = true, optional = true }
 
 [dev-dependencies]
 insta.workspace = true
+proptest.workspace = true
 rstest.workspace = true
 trybuild.workspace = true
 

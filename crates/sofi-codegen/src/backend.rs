@@ -13,6 +13,8 @@ use sofi_types::codegen::{Diagnostic, Unsupported};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 use syn::parse::Parser;
 
+#[cfg(all(test, feature = "pretty"))]
+use crate::engine::files::InvalidRender;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 use crate::engine::ident::Names;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -178,59 +180,72 @@ pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
 /// ```
 pub trait Backend: sealed::Sealed + Send + Sync + fmt::Debug {}
 
-impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
+/// Maps a value parameterized by a sealed [`Backend`] to a concrete variant.
+#[doc(hidden)]
+pub trait BackendFamily {
+    type Item<B>;
+    type Out;
+
+    fn html(item: Self::Item<Html>) -> Self::Out;
+
+    #[cfg(feature = "maud")]
+    fn maud(item: Self::Item<crate::maud::Maud>) -> Self::Out;
+
+    #[cfg(feature = "maud")]
+    fn typed_maud(item: Self::Item<crate::maud::TypedMaud>) -> Self::Out;
+
+    #[cfg(feature = "leptos")]
+    fn leptos(item: Self::Item<crate::leptos::Leptos>) -> Self::Out;
+
+    #[cfg(feature = "dioxus")]
+    fn dioxus(item: Self::Item<crate::dioxus::Dioxus>) -> Self::Out;
+
+    #[cfg(all(test, feature = "pretty"))]
+    fn invalid_render(item: Self::Item<InvalidRender>) -> Self::Out;
+}
 
 mod sealed {
-    use proc_macro2::{Ident, TokenStream};
-    use sofi_types::codegen::Unsupported;
+    use crate::backend::{AnyBackend, BackendFamily};
 
-    use crate::{
-        backend::{BackendOutput, Content, Generator, Interop, ModuleCode, Scripts, Setters},
-        ir::Element,
-    };
-
-    /// Only built-in generators supply the private hooks used by the emitter.
+    /// Only built-in generators supply the closed backend variant used by the emitter.
     pub trait Sealed: Sized {
-        /// The generator's options and operations, opaque outside this module's parent.
-        const HOOKS: Hooks<Self>;
+        /// The closed backend variant, opaque outside this module's parent.
+        const KIND: Kind;
+
+        /// Dispatches `item` to the method matching this concrete backend.
+        fn map<F: BackendFamily>(item: F::Item<Self>) -> F::Out;
     }
 
-    /// Keeps private generator types out of the public marker's interface.
+    /// Keeps the `pub(crate)` [`AnyBackend`] enum out of the public marker's interface.
     #[derive(Debug)]
-    pub struct Hooks<B> {
-        pub(in crate::backend) name: &'static str,
-        pub(in crate::backend) note: &'static str,
-        pub(in crate::backend) interop: Interop,
-        pub(in crate::backend) scripts: Scripts,
-        pub(in crate::backend) setters: Setters,
-        pub(in crate::backend) reserved_suffixes: &'static [&'static str],
-        pub(in crate::backend) reserved_fields: &'static [&'static str],
-        pub(in crate::backend) reserved_prelude_types: &'static [&'static str],
-        pub(in crate::backend) reserved_component_types: fn(&B, &[Element]) -> Vec<&'static str>,
-        pub(in crate::backend) content: fn(&B) -> Content,
-        pub(in crate::backend) unsupported: fn(&B, &Element) -> Vec<Unsupported>,
-        pub(in crate::backend) element_items: fn(&B, &Ident) -> TokenStream,
-        pub(in crate::backend) module_items: fn(&B, &ModuleCode<'_>) -> BackendOutput,
-    }
-
-    impl<B: Generator> Sealed for B {
-        const HOOKS: Hooks<Self> = Hooks {
-            name: B::NAME,
-            note: B::NOTE,
-            interop: B::INTEROP,
-            scripts: B::SCRIPTS,
-            setters: B::SETTERS,
-            reserved_suffixes: B::RESERVED_SUFFIXES,
-            reserved_fields: B::RESERVED_FIELDS,
-            reserved_prelude_types: B::RESERVED_PRELUDE_TYPES,
-            reserved_component_types: B::reserved_component_types,
-            content: B::content,
-            unsupported: B::unsupported,
-            element_items: B::element_items,
-            module_items: B::module_items,
-        };
-    }
+    pub struct Kind(pub(in crate::backend) AnyBackend);
 }
+
+macro_rules! impl_backend {
+    ($ty:ty, $variant:ident, $map_method:ident) => {
+        impl sealed::Sealed for $ty {
+            const KIND: sealed::Kind = sealed::Kind(AnyBackend::$variant);
+
+            fn map<F: BackendFamily>(item: F::Item<Self>) -> F::Out {
+                F::$map_method(item)
+            }
+        }
+
+        impl Backend for $ty {}
+    };
+}
+
+impl_backend!(Html, Html, html);
+#[cfg(feature = "maud")]
+impl_backend!(crate::maud::Maud, Maud, maud);
+#[cfg(feature = "maud")]
+impl_backend!(crate::maud::TypedMaud, TypedMaud, typed_maud);
+#[cfg(feature = "leptos")]
+impl_backend!(crate::leptos::Leptos, Leptos, leptos);
+#[cfg(feature = "dioxus")]
+impl_backend!(crate::dioxus::Dioxus, Dioxus, dioxus);
+#[cfg(all(test, feature = "pretty"))]
+impl_backend!(InvalidRender, InvalidRender, invalid_render);
 
 pub(crate) trait Generator {
     const NAME: &'static str;
@@ -265,77 +280,157 @@ pub(crate) trait Generator {
     }
 }
 
-pub(crate) trait Erased: Sync {
-    fn name(&self) -> &'static str;
-    fn header_note(&self) -> &'static str;
-    fn content(&self) -> Content;
-    fn interop(&self) -> Interop;
-    fn scripts(&self) -> Scripts;
-    fn setters(&self) -> Setters;
-    fn reserved_type_names(&self, struct_base: &str) -> Vec<String>;
-    fn reserved_field_names(&self) -> &'static [&'static str];
-    fn reserved_prelude_types(&self) -> &'static [&'static str];
-    fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str>;
-    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic>;
-    fn element_items(&self, name: &Ident) -> TokenStream;
-    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum AnyBackend {
+    Html,
+    #[cfg(feature = "maud")]
+    Maud,
+    #[cfg(feature = "maud")]
+    TypedMaud,
+    #[cfg(feature = "leptos")]
+    Leptos,
+    #[cfg(feature = "dioxus")]
+    Dioxus,
+    #[cfg(all(test, feature = "pretty"))]
+    InvalidRender,
 }
 
-impl<B: Backend> Erased for B {
-    fn name(&self) -> &'static str {
-        B::HOOKS.name
+macro_rules! dispatch_type {
+    ($backend:expr, $gen:ident => $body:expr) => {
+        match $backend {
+            AnyBackend::Html => {
+                type $gen = Html;
+                $body
+            }
+            #[cfg(feature = "maud")]
+            AnyBackend::Maud => {
+                type $gen = crate::maud::Maud;
+                $body
+            }
+            #[cfg(feature = "maud")]
+            AnyBackend::TypedMaud => {
+                type $gen = crate::maud::TypedMaud;
+                $body
+            }
+            #[cfg(feature = "leptos")]
+            AnyBackend::Leptos => {
+                type $gen = crate::leptos::Leptos;
+                $body
+            }
+            #[cfg(feature = "dioxus")]
+            AnyBackend::Dioxus => {
+                type $gen = crate::dioxus::Dioxus;
+                $body
+            }
+            #[cfg(all(test, feature = "pretty"))]
+            AnyBackend::InvalidRender => {
+                type $gen = InvalidRender;
+                $body
+            }
+        }
+    };
+}
+
+macro_rules! dispatch {
+    ($backend:expr, $gen:ident => $body:expr) => {
+        match $backend {
+            AnyBackend::Html => {
+                let $gen = Html;
+                $body
+            }
+            #[cfg(feature = "maud")]
+            AnyBackend::Maud => {
+                let $gen = crate::maud::Maud;
+                $body
+            }
+            #[cfg(feature = "maud")]
+            AnyBackend::TypedMaud => {
+                let $gen = crate::maud::TypedMaud;
+                $body
+            }
+            #[cfg(feature = "leptos")]
+            AnyBackend::Leptos => {
+                let $gen = crate::leptos::Leptos;
+                $body
+            }
+            #[cfg(feature = "dioxus")]
+            AnyBackend::Dioxus => {
+                let $gen = crate::dioxus::Dioxus;
+                $body
+            }
+            #[cfg(all(test, feature = "pretty"))]
+            AnyBackend::InvalidRender => {
+                let $gen = InvalidRender;
+                $body
+            }
+        }
+    };
+}
+
+impl AnyBackend {
+    pub(crate) const fn of<B: Backend>(_backend: &B) -> Self {
+        B::KIND.0
     }
 
-    fn header_note(&self) -> &'static str {
-        B::HOOKS.note
+    pub(crate) const fn name(self) -> &'static str {
+        dispatch_type!(self, B => B::NAME)
     }
 
-    fn content(&self) -> Content {
-        (B::HOOKS.content)(self)
+    pub(crate) const fn header_note(self) -> &'static str {
+        dispatch_type!(self, B => B::NOTE)
     }
 
-    fn interop(&self) -> Interop {
-        B::HOOKS.interop
+    pub(crate) fn content(self) -> Content {
+        dispatch!(self, b => b.content())
     }
 
-    fn scripts(&self) -> Scripts {
-        B::HOOKS.scripts
-    }
-    fn setters(&self) -> Setters {
-        B::HOOKS.setters
+    pub(crate) const fn interop(self) -> Interop {
+        dispatch_type!(self, B => B::INTEROP)
     }
 
-    fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
-        B::HOOKS.reserved_suffixes.iter().map(|suffix| format!("{struct_base}{suffix}")).collect()
+    pub(crate) const fn scripts(self) -> Scripts {
+        dispatch_type!(self, B => B::SCRIPTS)
     }
 
-    fn reserved_field_names(&self) -> &'static [&'static str] {
-        B::HOOKS.reserved_fields
+    pub(crate) const fn setters(self) -> Setters {
+        dispatch_type!(self, B => B::SETTERS)
     }
 
-    fn reserved_prelude_types(&self) -> &'static [&'static str] {
-        B::HOOKS.reserved_prelude_types
+    pub(crate) fn reserved_type_names(self, struct_base: &str) -> Vec<String> {
+        let suffixes = dispatch_type!(self, B => B::RESERVED_SUFFIXES);
+        suffixes.iter().map(|suffix| format!("{struct_base}{suffix}")).collect()
     }
 
-    fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str> {
-        (B::HOOKS.reserved_component_types)(self, elements)
+    pub(crate) const fn reserved_field_names(self) -> &'static [&'static str] {
+        dispatch_type!(self, B => B::RESERVED_FIELDS)
     }
 
-    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
-        let name = B::HOOKS.name;
-        let unsupported = B::HOOKS.unsupported;
+    pub(crate) const fn reserved_prelude_types(self) -> &'static [&'static str] {
+        dispatch_type!(self, B => B::RESERVED_PRELUDE_TYPES)
+    }
+
+    pub(crate) fn reserved_component_types(self, elements: &[Element]) -> Vec<&'static str> {
+        dispatch!(self, b => b.reserved_component_types(elements))
+    }
+
+    fn unsupported(self, element: &Element) -> Vec<Unsupported> {
+        dispatch!(self, b => b.unsupported(element))
+    }
+
+    pub(crate) fn diagnostics(self, elements: &[Element]) -> Vec<Diagnostic> {
+        let name = self.name();
         elements
             .iter()
-            .flat_map(|e| unsupported_diagnostics(name, e, unsupported(self, e)))
+            .flat_map(|e| unsupported_diagnostics(name, e, self.unsupported(e)))
             .collect()
     }
 
-    fn element_items(&self, name: &Ident) -> TokenStream {
-        (B::HOOKS.element_items)(self, name)
+    pub(crate) fn element_items(self, name: &Ident) -> TokenStream {
+        dispatch!(self, b => b.element_items(name))
     }
 
-    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        (B::HOOKS.module_items)(self, module)
+    pub(crate) fn module_items(self, module: &ModuleCode<'_>) -> BackendOutput {
+        dispatch!(self, b => b.module_items(module))
     }
 }
 
@@ -350,18 +445,6 @@ fn unsupported_diagnostics(
         tag: element.tag.clone(),
         what,
     })
-}
-
-impl fmt::Debug for dyn Erased + Send + '_ {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl fmt::Debug for dyn Erased + '_ {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
 }
 
 #[derive(Debug)]
@@ -418,7 +501,7 @@ impl Scripts {
     /// ```
     #[must_use]
     pub fn for_backend(backend: &impl Backend) -> Self {
-        backend.scripts()
+        AnyBackend::of(backend).scripts()
     }
 }
 
@@ -908,7 +991,7 @@ mod tests {
     }
 
     fn obeys_name_law<B: Backend>() -> bool {
-        let name = B::HOOKS.name;
+        let name = B::KIND.0.name();
         !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase())
     }
 

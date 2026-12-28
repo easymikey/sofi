@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: error
+---
+{"message":"cannot read Cargo.toml","code":"SOFI0200","severity":"error","causes":["TOML parse error at line 3, column 9"],"help":"Check the reported location for invalid TOML, unknown keys or a value of the wrong type.","labels":[],"related":[],"kind":"error"}

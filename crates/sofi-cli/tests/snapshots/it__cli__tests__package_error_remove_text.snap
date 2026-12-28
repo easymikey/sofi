@@ -1,0 +1,8 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: stderr(&output)
+---
+  × cannot remove the library
+  ╰─▶   × https://example.com/ is not in [dependencies] of sofi.toml
+        help: run sofi add <package> to add a library
+              Run `sofi explain SOFI0907` for details.

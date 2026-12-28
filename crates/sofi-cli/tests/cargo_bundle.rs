@@ -95,7 +95,7 @@ mod tests {
     #[rstest]
     #[case::variant("Tag::XCardPanel2")]
     #[case::builder("CardPanel::new()")]
-    fn numbered_variant_survives_usage_selection(project: tempfile::TempDir, #[case] source: &str) {
+    fn numbered_variant_survives_used_scan(project: tempfile::TempDir, #[case] source: &str) {
         let root = project.path();
         fs::write(
             root.join("Cargo.toml"),
@@ -130,8 +130,7 @@ mod tests {
         drop(sync_plain(root, &out).unwrap());
         let bundle = |dir: &Path| fs::read_to_string(find_bundle_file(dir).unwrap()).unwrap();
         let cargo = bundle(&out.join("sofi-assets"));
-        assert!(cargo.contains("load-panel") && cargo.contains("load-icon"), "{cargo}");
-        assert!(!cargo.contains("load-other"));
+        insta::assert_snapshot!("numbered_variant_bundle", cargo);
         let result = std::process::Command::new(env!("CARGO_BIN_EXE_sofi"))
             .args(["sync", "--used", "--bundle", "--offline", "--cache", "cache"])
             .current_dir(root)
@@ -139,8 +138,7 @@ mod tests {
             .unwrap();
         assert!(result.status.success(), "{}", crate::support::stderr(&result));
         let cli = bundle(&root.join("public"));
-        assert!(cli.contains("load-panel") && cli.contains("load-icon"), "{cli}");
-        assert!(!cli.contains("load-other"));
+        assert_eq!(cli, cargo);
         let ui = read_text(root.join("src/ui.rs")).unwrap();
         let variants = tag_enum_variants(&ui);
         assert!(variants.contains(&"XCardPanel2"), "{variants:?}\n{ui}");
@@ -155,9 +153,7 @@ mod tests {
     }
 
     #[rstest]
-    fn warm_build_invalidates_mutable_inputs_and_repairs_each_missing_output(
-        project: tempfile::TempDir,
-    ) {
+    fn warm_build_repairs_and_invalidates(project: tempfile::TempDir) {
         let root = project.path();
         let out = root.join("out");
         // Cargo metadata takes precedence even if an old standalone config remains.
@@ -176,9 +172,7 @@ mod tests {
         assert!(watches.iter().all(|p| !p.starts_with(&out)));
         let js = find_bundle_file(&assets).unwrap();
         let bytes = fs::read_to_string(&js).unwrap();
-        assert!(bytes.contains("x-spinner"));
-        assert!(bytes.contains("x-button"));
-        assert!(!bytes.contains("x-card"));
+        insta::assert_snapshot!("warm_build_initial_bundle", bytes);
         let css = assets.join("@acme/kit@1.0.0/dist/theme.css");
         repair(root, &out, &css);
         repair(root, &out, &out.join("bindings.rs"));
@@ -200,10 +194,7 @@ mod tests {
     #[case::directory(|path: &Path| fs::create_dir(path).unwrap())]
     #[cfg(unix)]
     #[case::dangling_link(|path: &Path| std::os::unix::fs::symlink("absent", path).unwrap())]
-    fn an_unreadable_fingerprint_is_not_a_missing_output(
-        project: tempfile::TempDir,
-        #[case] block: fn(&Path),
-    ) {
+    fn unreadable_fingerprint_errors_cleanly(project: tempfile::TempDir, #[case] block: fn(&Path)) {
         let root = project.path();
         let out = root.join("out");
         fs::create_dir(&out).unwrap();
@@ -218,7 +209,7 @@ mod tests {
     }
 
     #[rstest]
-    fn cargo_watches_missing_sources_and_rejects_an_incomplete_rescan(project: tempfile::TempDir) {
+    fn watches_missing_sources_on_rescan(project: tempfile::TempDir) {
         let root = project.path();
         let out = root.join("out");
         let cargo = root.join("Cargo.toml");
@@ -261,7 +252,7 @@ mod tests {
     }
 
     #[rstest]
-    fn package_membership_and_content_not_metadata_define_the_key(project: tempfile::TempDir) {
+    fn input_key_tracks_membership_and_bytes(project: tempfile::TempDir) {
         let root = project.path();
         let out = root.join("out");
         let before = input_key(root, &out);
@@ -278,7 +269,7 @@ mod tests {
     }
 
     #[rstest]
-    fn callers_can_distinguish_config_and_bundle_failures(project: tempfile::TempDir) {
+    fn distinguishes_config_and_bundle_errors(project: tempfile::TempDir) {
         let root = project.path();
         let out = root.join("out");
         fs::write(root.join("kit/dist/button.js"), "export const = ;").unwrap();
@@ -324,9 +315,7 @@ mod tests {
     }
 
     #[rstest]
-    fn a_warm_fingerprint_does_not_hide_a_missing_pinned_package(
-        warm: (tempfile::TempDir, String),
-    ) {
+    fn warm_build_checks_missing_pin_cache(warm: (tempfile::TempDir, String)) {
         let (tmp, integrity) = warm;
         let root = tmp.path();
         let package = Cache::new(root.join("sofi")).package(&integrity.parse().unwrap());
@@ -339,9 +328,7 @@ mod tests {
     }
 
     #[rstest]
-    fn editing_traced_file_under_skipped_target_dir_invalidates_warm_bundle_and_updates_watches(
-        project: tempfile::TempDir,
-    ) {
+    fn traced_target_js_invalidates_warm_build(project: tempfile::TempDir) {
         let root = project.path();
         let kit = root.join("kit");
         fs::create_dir_all(kit.join("target")).unwrap();

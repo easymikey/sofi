@@ -36,6 +36,7 @@ oxc_syntax = "0.152.0"
 prettyplease = "0.3"
 proc-macro-crate = "3.5"
 proc-macro2 = "1"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 quote = "1"
 rstest = { version = "0.26", default-features = false }
 rustls = { version = "0.23", default-features = false }

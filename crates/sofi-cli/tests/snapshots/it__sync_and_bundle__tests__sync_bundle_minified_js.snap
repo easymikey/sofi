@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/tests/sync_and_bundle.rs
+expression: bundle_js
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){Object.defineProperty(e,"XButton",{enumerable:!0,get:()=>i});let n=t(r);class i{render(){return(0,n.html)(`x-button-v1`)}}customElements.define(`x-button`,i)}function r(e){Object.defineProperty(e,"html",{enumerable:!0,get:()=>t});function t(e){return e}}function i(e){Object.defineProperty(e,"XSpinner",{enumerable:!0,get:()=>t});class t{}customElements.define(`x-spinner`,t)}t(n),t(i);

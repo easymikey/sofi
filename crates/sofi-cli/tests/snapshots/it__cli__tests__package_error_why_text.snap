@@ -1,0 +1,8 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: stderr(&output)
+---
+  × cannot say why the package is there
+  ╰─▶   × nothing in [dependencies] of sofi.toml needs https://example.com/
+        help: run sofi add <package> to add a library
+              Run `sofi explain SOFI0907` for details.

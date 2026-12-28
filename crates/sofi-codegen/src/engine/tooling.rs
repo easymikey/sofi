@@ -3,7 +3,7 @@
 use sofi_types::{codegen::Loader, element::TagName};
 
 use crate::{
-    backend::Backend,
+    backend::{AnyBackend, Backend},
     engine::{self, Generated, PreparedModule, global_attributes, ident, plan, scripts},
     ir::{Element, JsPropertyType},
 };
@@ -26,7 +26,11 @@ pub fn builder_names(
     elements: &[Element],
     (loader, strip_prefix, meta): (Loader, Option<&str>, bool),
 ) -> Vec<String> {
-    plan::builder_names(elements, backend, (loader == Loader::ImportMap, strip_prefix, meta))
+    plan::builder_names(
+        elements,
+        AnyBackend::of(backend),
+        (loader == Loader::ImportMap, strip_prefix, meta),
+    )
 }
 
 /// Allocates registration variants in manifest order, after explicit filters but before usage pruning.
@@ -64,7 +68,8 @@ pub fn emit_pruned(
     backend: &impl Backend,
     tags: &[TagName],
 ) -> Result<Generated, sofi_types::codegen::Error> {
-    engine::emit(module, backend, tags).map_err(|error| error.in_manifest(module.source))
+    engine::emit(module, AnyBackend::of(backend), tags)
+        .map_err(|error| error.in_manifest(module.source))
 }
 
 /// Computes the base registration variant for a manifest tag before collision numbering.

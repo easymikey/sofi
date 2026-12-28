@@ -334,6 +334,10 @@ fn is_punct(token: &Token) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use proptest::{
+        prelude::{Just, ProptestConfig, Strategy},
+        prop_assert_eq, prop_oneof, proptest,
+    };
     use rstest::rstest;
     use sofi_test_common::fixture;
 
@@ -342,6 +346,83 @@ mod tests {
         link::{bundle_esm, minify_esm},
         registry::{PackageRegistry, canonicalize_or_keep},
     };
+
+    fn edge_strategy() -> impl Strategy<Value = (bool, bool)> {
+        (proptest::bool::ANY, proptest::bool::ANY)
+    }
+
+    fn arbitrary_utf8_strategy() -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::char::any(), 0..128)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn css_fragment_strategy() -> impl Strategy<Value = &'static str> {
+        prop_oneof![
+            Just(":host"),
+            Just(".a"),
+            Just(".b"),
+            Just("#id"),
+            Just("div"),
+            Just("span"),
+            Just(":hover"),
+            Just("::before"),
+            Just("@media screen and (min-width: 0)"),
+            Just("width"),
+            Just("color"),
+            Just("margin"),
+            Just("--empty"),
+            Just("10px"),
+            Just("0.5rem"),
+            Just("calc(100% - 8px)"),
+            Just("var(--x, 1px)"),
+            Just("red"),
+            Just("\"a : b /* keep */\""),
+            Just("'quoted'"),
+            Just("url(a.png)"),
+            Just("/* comment */"),
+            Just("/*c*/"),
+            Just("/* unclosed"),
+            Just(" "),
+            Just("   "),
+            Just("\n\t"),
+            Just("{"),
+            Just("}"),
+            Just(":"),
+            Just(";"),
+            Just(","),
+            Just(">"),
+        ]
+    }
+
+    fn css_like_strategy() -> impl Strategy<Value = String> {
+        proptest::collection::vec(css_fragment_strategy(), 0..24).prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn minify_css_quasi_is_idempotent_on_arbitrary_utf8(
+            input in arbitrary_utf8_strategy(),
+            (trim_start, trim_end) in edge_strategy(),
+        ) {
+            let edge = QuasiEdge { trim_start, trim_end };
+            let once = minify_css_quasi(&input, edge);
+            let twice = minify_css_quasi(&once, edge);
+            prop_assert_eq!(twice, once);
+        }
+
+        #[test]
+        fn minify_css_quasi_is_idempotent_on_css_like_inputs(
+            input in css_like_strategy(),
+            (trim_start, trim_end) in edge_strategy(),
+        ) {
+            let edge = QuasiEdge { trim_start, trim_end };
+            let once = minify_css_quasi(&input, edge);
+            let twice = minify_css_quasi(&once, edge);
+            prop_assert_eq!(twice, once);
+        }
+    }
 
     #[rstest]
     #[case::host(

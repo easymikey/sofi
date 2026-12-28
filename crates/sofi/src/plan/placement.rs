@@ -1,7 +1,6 @@
 //! Places generated [`Elements`] modules under an output root via [`Codegen`].
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
     iter::once,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -115,7 +114,7 @@ fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
 struct Placement {
     path: PathBuf,
     layout: Layout,
-    elements: Arc<dyn ModuleGenerator>,
+    elements: PlacementElements,
 }
 
 /// What the path of a placement names.
@@ -130,27 +129,108 @@ enum Layout {
 
 /// A description of one generation, whatever its backend: what lets a plan
 /// mix backends.
-trait ModuleGenerator: fmt::Debug + Send + Sync {
-    fn manifest_path(&self) -> &Path;
-    fn generate_files(
-        &self,
-        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
-    ) -> Result<GeneratedSource, Errors>;
+#[derive(Debug, Clone)]
+enum PlacementElements {
+    Html(Elements<sofi_codegen::Html>),
+    #[cfg(feature = "maud")]
+    Maud(Elements<sofi_codegen::Maud>),
+    #[cfg(feature = "maud")]
+    TypedMaud(Elements<sofi_codegen::TypedMaud>),
+    #[cfg(feature = "leptos")]
+    Leptos(Elements<sofi_codegen::Leptos>),
+    #[cfg(feature = "dioxus")]
+    Dioxus(Elements<sofi_codegen::Dioxus>),
+    #[cfg(test)]
+    Counting(CountingGenerator),
 }
 
-impl<B: Backend + Default + 'static> ModuleGenerator for Elements<B> {
+struct ElementsMapper;
+
+impl sofi_codegen::engine::BackendFamily for ElementsMapper {
+    type Item<B> = Elements<B>;
+    type Out = PlacementElements;
+
+    fn html(item: Elements<sofi_codegen::Html>) -> PlacementElements {
+        PlacementElements::Html(item)
+    }
+
+    #[cfg(feature = "maud")]
+    fn maud(item: Elements<sofi_codegen::Maud>) -> PlacementElements {
+        PlacementElements::Maud(item)
+    }
+
+    #[cfg(feature = "maud")]
+    fn typed_maud(item: Elements<sofi_codegen::TypedMaud>) -> PlacementElements {
+        PlacementElements::TypedMaud(item)
+    }
+
+    #[cfg(feature = "leptos")]
+    fn leptos(item: Elements<sofi_codegen::Leptos>) -> PlacementElements {
+        PlacementElements::Leptos(item)
+    }
+
+    #[cfg(feature = "dioxus")]
+    fn dioxus(item: Elements<sofi_codegen::Dioxus>) -> PlacementElements {
+        PlacementElements::Dioxus(item)
+    }
+}
+
+impl PlacementElements {
+    fn from_elements<B: Backend + Default + 'static>(elements: Elements<B>) -> Self {
+        sofi_codegen::engine::map_backend::<B, ElementsMapper>(elements)
+    }
+
     fn manifest_path(&self) -> &Path {
-        &self.manifest
+        match self {
+            Self::Html(elements) => &elements.manifest,
+            #[cfg(feature = "maud")]
+            Self::Maud(elements) => &elements.manifest,
+            #[cfg(feature = "maud")]
+            Self::TypedMaud(elements) => &elements.manifest,
+            #[cfg(feature = "leptos")]
+            Self::Leptos(elements) => &elements.manifest,
+            #[cfg(feature = "dioxus")]
+            Self::Dioxus(elements) => &elements.manifest,
+            #[cfg(test)]
+            Self::Counting(counter) => counter.manifest_path(),
+        }
     }
 
     fn generate_files(
         &self,
         #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
     ) -> Result<GeneratedSource, Errors> {
-        self.generate_source(
-            #[cfg(feature = "pretty")]
-            split,
-        )
+        match self {
+            Self::Html(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "maud")]
+            Self::Maud(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "maud")]
+            Self::TypedMaud(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "leptos")]
+            Self::Leptos(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(feature = "dioxus")]
+            Self::Dioxus(elements) => elements.generate_source(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+            #[cfg(test)]
+            Self::Counting(counter) => counter.generate_files(
+                #[cfg(feature = "pretty")]
+                split,
+            ),
+        }
     }
 }
 
@@ -213,7 +293,7 @@ impl Codegen {
             placements: vec![Placement {
                 path: normal(&path),
                 layout,
-                elements: Arc::new(elements),
+                elements: PlacementElements::from_elements(elements),
             }],
         }
     }
@@ -971,16 +1051,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const BUTTON: &str = include_str!("../../../../tests/fixtures/button.json");
 
 #[cfg(test)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct CountingGenerator {
     inner: Elements<sofi_codegen::Html>,
     generation_count: Arc<AtomicUsize>,
 }
 
 #[cfg(test)]
-impl ModuleGenerator for CountingGenerator {
+impl CountingGenerator {
     fn manifest_path(&self) -> &Path {
-        self.inner.manifest_path()
+        &self.inner.manifest
     }
 
     fn generate_files(
@@ -998,8 +1078,10 @@ impl ModuleGenerator for CountingGenerator {
 #[cfg(test)]
 fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen {
     let inner = Elements::from_manifest_json(BUTTON);
-    let elements =
-        Arc::new(CountingGenerator { inner, generation_count: Arc::clone(generation_count) });
+    let elements = PlacementElements::Counting(CountingGenerator {
+        inner,
+        generation_count: Arc::clone(generation_count),
+    });
     let placement = Placement { path: path.into(), layout: Layout::File, elements };
     Codegen { placements: vec![placement], warnings: Warnings::Emit }
 }

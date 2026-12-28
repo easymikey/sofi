@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/tests/cli.rs
+expression: stderr(&output)
+---
+{"message":"cannot say why the package is there","code":"SOFI0907","severity":"error","causes":["nothing in [dependencies] of sofi.toml needs https://example.com/"],"labels":[],"related":[],"kind":"error","help":"run sofi add <package> to add a library"}

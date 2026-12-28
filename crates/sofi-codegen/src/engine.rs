@@ -47,18 +47,26 @@ use sofi_types::{
     reconcile::GENERATED_HEADER,
 };
 
+#[doc(hidden)]
+pub use crate::backend::BackendFamily;
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 use crate::backend::ComponentPlan;
 pub use crate::backend::Scripts;
 use crate::{
     backend::{
-        Backend, BackendOutput, ElementCode, Erased, Interop, ModuleCode, Setters, WriterHelper,
+        AnyBackend, Backend, BackendOutput, ElementCode, Interop, ModuleCode, Setters, WriterHelper,
     },
     ir::{
         Access, Attribute, Element, HostKind, HostValue, JsPropertyType, JsonShape, UnionMember,
         ValueKind,
     },
 };
+
+/// Maps a value parameterized by a sealed [`Backend`] to a concrete variant.
+#[doc(hidden)]
+pub fn map_backend<B: Backend, F: BackendFamily>(item: F::Item<B>) -> F::Out {
+    B::map::<F>(item)
+}
 
 #[cfg(any(feature = "maud", feature = "build"))]
 pub(crate) fn ui_binding(body: &TokenStream) -> TokenStream {
@@ -381,7 +389,7 @@ impl<'a> PreparedModule<'a> {
     /// # Ok::<(), sofi_types::codegen::Error>(())
     /// ```
     pub fn emit(&self, backend: &impl Backend) -> Result<Generated, Error> {
-        emit(self, backend, &[]).map_err(|error| error.in_manifest(self.source))
+        emit(self, AnyBackend::of(backend), &[]).map_err(|error| error.in_manifest(self.source))
     }
 }
 
@@ -414,7 +422,7 @@ pub struct Generated {
 
 fn emit(
     input: &PreparedModule<'_>,
-    backend: &dyn Erased,
+    backend: AnyBackend,
     context: &[TagName],
 ) -> Result<Generated, GenerationError> {
     let elements = input.elements;
@@ -515,10 +523,10 @@ struct ModuleOutput {
     tag_variants: Option<Vec<Ident>>,
 }
 
-/// The Rust module for `elements`, with `backend` behind one vtable so this
-/// is compiled once and not per backend.
+/// The Rust module for `elements`, with `backend` dispatched over the closed
+/// [`AnyBackend`] enum so this is compiled once and not per backend.
 fn generate_module(
-    backend: &dyn Erased,
+    backend: AnyBackend,
     input: &PreparedModule<'_>,
     variant_context: &[TagName],
 ) -> Result<ModuleOutput, GenerationError> {
@@ -675,7 +683,7 @@ fn build_module_source(
 
 struct ElementContext<'a> {
     input: &'a PreparedModule<'a>,
-    backend: &'a dyn Erased,
+    backend: AnyBackend,
     names: &'a ModuleNames,
     attribute_enums: &'a [Vec<Option<Ident>>],
     tag_variants: Option<&'a [Ident]>,
