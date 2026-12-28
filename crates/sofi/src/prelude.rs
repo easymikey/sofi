@@ -19,6 +19,6 @@ pub use ::maud::{DOCTYPE, PreEscaped, Render};
 pub use crate::{HxSwap, htmx::HxTriggers, hx_swap};
 pub use crate::{
     Markup, Props, component,
-    components::{Attrs, render_fn},
+    components::{Attrs, Slot, render_fn},
     html,
 };

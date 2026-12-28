@@ -177,6 +177,8 @@ impl std::fmt::Display for GeneratedModule {
 /// `prop=[opt]`), `bool` (`prop` or `prop?[cond]`), `class: Option<&'a str>` or `Option<String>`,
 /// `children: Markup`, `attrs: sofi::components::Attrs`, `#[prop(default)]`,
 /// `#[prop(default = expr)]`, and `#[prop(into)]`.
+/// Setters for `String`, `Cow<'a, str>` and [`components::Slot`] accept `Into`
+/// automatically, including optional values. Use `#[prop(into)]` for custom types.
 ///
 /// # Examples
 ///
@@ -537,7 +539,7 @@ macro_rules! bind_maud {
             pub(crate) use super::html;
             pub(crate) use $root $(::$tail)*::*;
             pub(crate) use $crate::prelude::{
-                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, component,
+                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, Slot, component,
             };
             $( $crate::__sofi_htmx!(prelude $mode); )?
         }
@@ -585,7 +587,7 @@ macro_rules! __sofi_export_maud {
             pub use super::html;
             pub use $root $(::$tail)*::*;
             pub use $crate::prelude::{
-                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, component,
+                Attrs, DOCTYPE, Markup, PreEscaped, Props, Render, Slot, component,
             };
             $( $crate::__sofi_htmx!(pub_prelude $mode); )?
         }

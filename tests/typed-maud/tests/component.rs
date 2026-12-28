@@ -4,7 +4,7 @@ use rstest::rstest;
 use sofi_typed_maud_tests::ui;
 
 mod kit {
-    use kitgen::{Props, component, components::Attrs};
+    use kitgen::prelude::{Attrs, Props, Slot, component};
     use maud::{Markup, html};
 
     use crate::kit;
@@ -25,8 +25,8 @@ mod kit {
 
     #[component]
     pub fn action(
-        #[prop(into)] label: String,
-        #[prop(into, default = String::from("button"))] kind: String,
+        label: String,
+        #[prop(default = String::from("button"))] kind: String,
         class: Option<&str>,
         attrs: Attrs,
     ) -> Markup {
@@ -68,8 +68,14 @@ mod kit {
     #[derive(Clone)]
     pub struct RawProps(pub u8);
 
+    impl From<u8> for RawProps {
+        fn from(value: u8) -> Self {
+            Self(value)
+        }
+    }
+
     #[component]
-    pub fn raw(value: RawProps) -> Markup {
+    pub fn raw(#[prop(into)] value: RawProps) -> Markup {
         html! { (value.0) }
     }
 
@@ -116,7 +122,6 @@ mod kit {
     #[derive(Props)]
     #[props(crate = kitgen)]
     pub struct OwnedPillProps {
-        #[prop(into)]
         pub text: String,
         pub active: bool,
         pub class: Option<String>,
@@ -130,11 +135,8 @@ mod kit {
     #[derive(Props)]
     #[props(crate = kitgen)]
     pub struct CowBannerProps<'a> {
-        #[prop(into)]
         pub title: std::borrow::Cow<'a, str>,
-        #[prop(into)]
         pub subtitle: Option<std::borrow::Cow<'a, str>>,
-        #[prop(into)]
         pub tag: Option<String>,
     }
 
@@ -146,8 +148,25 @@ mod kit {
     }
 
     #[component]
-    pub fn cow_chip(#[prop(into)] label: std::borrow::Cow<'_, str>) -> Markup {
+    pub fn cow_chip(label: std::borrow::Cow<'_, str>) -> Markup {
         html! { span { (label) } }
+    }
+
+    #[derive(Props)]
+    #[props(crate = kitgen)]
+    pub struct CaptionProps<'a> {
+        pub main: Slot<'a>,
+        pub suffix: Option<Slot<'a>>,
+    }
+
+    #[component(crate = kitgen)]
+    pub fn caption(props: CaptionProps<'_>) -> Markup {
+        html! { (props.main) @if let Some(suffix) = props.suffix { (suffix) } }
+    }
+
+    #[component]
+    pub fn note(main: Slot<'_>, suffix: Option<Slot<'_>>) -> Markup {
+        html! { (main) @if let Some(suffix) = suffix { (suffix) } }
     }
 
     #[deny(clippy::too_many_arguments)]
@@ -297,14 +316,29 @@ fn many_positional_props_compile_under_deny_too_many_arguments_with_runtime_opti
 }
 
 #[test]
-fn prop_into_supports_str_string_and_cow_in_templates_and_builders() {
+fn explicit_custom_conversion() {
+    assert_eq!(html(kitgen::maud_html!(ui; kit-raw value=(9_u8);)), "9");
+}
+
+#[test]
+fn slots_accept_borrowed_text_and_markup_in_both_component_forms() {
+    let text = String::from("local");
+    let rendered = kitgen::maud_html!(ui;
+        kit-caption main=(text.as_str()) suffix=[Some(maud::html! { "!" })];
+        kit-note main=(maud::html! { "+" }) suffix=(text.as_str());
+    );
+    assert_eq!(html(rendered), "local!+local");
+}
+
+#[test]
+fn automatic_into_supports_str_string_and_cow_in_templates_and_builders() {
     use std::borrow::Cow;
 
     let borrowed = String::from("sub");
     let cow_owned = Cow::Owned(String::from("tag"));
     let rendered = kitgen::maud_html!(ui;
         kit-cow-banner title="Hello" subtitle=(borrowed.as_str()) tag=[Some(cow_owned)];
-        kit-cow-chip label=(Cow::Borrowed("chip"));
+        kit-cow-chip label="chip";
     );
     assert_eq!(
         html(rendered),

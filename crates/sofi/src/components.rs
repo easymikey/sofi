@@ -1,4 +1,4 @@
-//! Attributes forwarded to the root element of a `#[component]`.
+//! Slot content and root attributes for Maud components.
 use core::{fmt, iter::successors};
 use std::{
     borrow::Cow,
@@ -120,70 +120,71 @@ impl Render for Attrs {
     }
 }
 
-/// Streams borrowed or owned text directly into Maud's buffer without intermediate markup allocations.
+/// Renders borrowed or owned content in a component slot.
+///
+/// Maud escapes strings once, when rendering the slot. Pass trusted [`Markup`]
+/// from `maud::html!` to preserve formatting without escaping it again.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi::components::SlotText;
+/// use sofi::components::Slot;
 ///
-/// let out = maud::html! { span slot="label" { (SlotText::new("Save & continue")) } };
-/// assert_eq!(out.into_string(), r#"<span slot="label">Save &amp; continue</span>"#);
+/// let label = Slot::from("Save & continue");
+/// let hint = maud::html! { em { "Required" } };
+/// let help = Slot::from(&hint);
+/// let _ = maud::html! { button { (label) } small { (help) } };
 /// ```
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SlotText<'a>(Cow<'a, str>);
+#[derive(Clone, Debug)]
+pub enum Slot<'a> {
+    /// Plain text to escape when rendered.
+    Text(Cow<'a, str>),
+    /// Trusted Maud output to render as is.
+    Markup(Cow<'a, Markup>),
+}
 
-impl<'a> SlotText<'a> {
-    /// Wraps borrowed or owned text for direct Maud rendering.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi::components::SlotText;
-    ///
-    /// assert_eq!(SlotText::new("Ready").as_str(), "Ready");
-    /// ```
-    #[must_use]
-    pub fn new(text: impl Into<Cow<'a, str>>) -> Self {
-        Self(text.into())
-    }
-
-    /// Returns the unescaped text slice.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi::components::SlotText;
-    ///
-    /// assert_eq!(SlotText::from("Hello").as_str(), "Hello");
-    /// ```
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+impl Default for Slot<'_> {
+    fn default() -> Self {
+        Self::from("")
     }
 }
 
-impl<'a> From<&'a str> for SlotText<'a> {
+impl<'a> From<&'a str> for Slot<'a> {
     fn from(value: &'a str) -> Self {
-        Self(Cow::Borrowed(value))
+        Self::Text(Cow::Borrowed(value))
     }
 }
 
-impl From<String> for SlotText<'static> {
+impl From<String> for Slot<'_> {
     fn from(value: String) -> Self {
-        Self(Cow::Owned(value))
+        Self::Text(Cow::Owned(value))
     }
 }
 
-impl<'a> From<Cow<'a, str>> for SlotText<'a> {
+impl<'a> From<Cow<'a, str>> for Slot<'a> {
     fn from(value: Cow<'a, str>) -> Self {
-        Self(value)
+        Self::Text(value)
     }
 }
 
-impl Render for SlotText<'_> {
+impl From<Markup> for Slot<'_> {
+    fn from(value: Markup) -> Self {
+        Self::Markup(Cow::Owned(value))
+    }
+}
+
+impl<'a> From<&'a Markup> for Slot<'a> {
+    fn from(value: &'a Markup) -> Self {
+        Self::Markup(Cow::Borrowed(value))
+    }
+}
+
+impl Render for Slot<'_> {
     fn render_to(&self, buffer: &mut String) {
-        self.0.as_ref().render_to(buffer);
+        match self {
+            Self::Text(text) => text.as_ref().render_to(buffer),
+            Self::Markup(markup) => markup.as_ref().render_to(buffer),
+        }
     }
 }
 
@@ -369,7 +370,7 @@ fn collect_attributes<'a>(
 mod tests {
     use maud::PreEscaped;
 
-    use crate::components::{Attrs, SlotText, render_fn};
+    use crate::components::{Attrs, Slot, render_fn};
 
     #[test]
     fn applies_escaped_attributes_to_the_root_tag() {
@@ -393,19 +394,30 @@ mod tests {
     }
 
     #[test]
-    fn slot_text_streams_escaped_text_without_reallocating_capacity() {
+    fn slot_escapes_all_text_inputs_once() {
+        use std::borrow::Cow;
+
         use maud::Render as _;
 
-        let mut buffer = String::with_capacity(64);
-        let initial_ptr = buffer.as_ptr();
-        let initial_cap = buffer.capacity();
+        let text = r#"&amp; < " >"#;
+        let slots = [
+            Slot::from(text),
+            Slot::from(text.to_owned()),
+            Slot::from(Cow::Borrowed(text)),
+            Slot::from(Cow::<str>::Owned(text.to_owned())),
+        ];
+        let rendered = slots.map(|slot| slot.render().into_string());
+        assert_eq!(rendered, ["&amp;amp; &lt; &quot; &gt;"; 4]);
+    }
 
-        SlotText::new("a & <b \"c\">").render_to(&mut buffer);
-        SlotText::from(String::from("!")).render_to(&mut buffer);
+    #[test]
+    fn slot_preserves_borrowed_and_owned_maud_output() {
+        use maud::Render as _;
 
-        assert_eq!(buffer, "a &amp; &lt;b &quot;c&quot;&gt;!");
-        assert_eq!(buffer.as_ptr(), initial_ptr);
-        assert_eq!(buffer.capacity(), initial_cap);
+        let expected = "A &amp; B";
+        let markup = PreEscaped(expected.to_owned());
+        assert_eq!(Slot::from(&markup).render().into_string(), expected);
+        assert_eq!(Slot::from(markup).render().into_string(), expected);
     }
 
     #[test]

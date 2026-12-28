@@ -189,7 +189,38 @@ pub fn search(props: SearchProps<'_>) -> Markup {
 
 Call it from a template as `kit-search query=(Cow::Borrowed("Invoices"));`.
 
-Every prop is **required** at compile time unless its type is `Option<_>` or `bool`, it is named `children`, or it has `#[prop(default)]` (`Default::default()`) or `#[prop(default = expr)]`. Missing required props fail compilation (``kit-notice` is missing required prop `icon``). Setting a required prop twice keeps the last value. Add `#[prop(into)]` to accept `impl Into<T>` (for example passing `&str` to a `String` or `Cow<'a, str>` prop), which combines with `default` and `Option<_>`.
+Every prop is **required** at compile time unless its type is `Option<_>` or `bool`, it is named `children`, or it has `#[prop(default)]` (`Default::default()`) or `#[prop(default = expr)]`. Missing required props fail compilation (``kit-notice` is missing required prop `icon``). Setting a required prop twice keeps the last value.
+
+Both `#[derive(Props)]` and `#[component]` accept `impl Into<T>` automatically for `String`, `Cow<'a, str>` and `Slot<'a>`, including optional values. Pass the original value directly: an explicit `.into()` can leave the target type ambiguous. Use `#[prop(into)]` to opt in for custom types.
+
+```rust
+use sofi::prelude::*;
+
+mod kit {
+    use sofi::prelude::*;
+
+    #[derive(Props)]
+    pub struct RowProps<'a> {
+        pub label: Slot<'a>,
+        pub hint: Option<Slot<'a>>,
+        pub children: Markup,
+    }
+
+    #[component(props)]
+    pub fn row(props: RowProps<'_>) -> Markup {
+        html! {
+            label {
+                (props.label)
+                @if let Some(hint) = props.hint { small { (hint) } }
+                (props.children)
+            }
+        }
+    }
+}
+
+let hint = html! { strong { "Required" } };
+let row = html! { kit-row label="Email" hint=(&hint) { input type="email"; } };
+```
 
 Forward arbitrary attributes (`hx-post`, `data-*`, `aria-*`, `style`) by declaring `attrs: sofi::components::Attrs` (or `attrs: Attrs` via `prelude::*`) and wrapping the root element with `attrs.apply(...)` or `attrs.try_apply(...)` (which merges `class` and `style` if the root element already has them). Without `attrs`, raw attributes fail to compile.
 

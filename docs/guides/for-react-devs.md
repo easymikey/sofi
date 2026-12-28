@@ -9,7 +9,7 @@ If you build UIs in React and TypeScript, Sofi gives you typed components, edito
 | JSX (`<div>...</div>`) | `html! { div { ... } }` | Checked at compile time; `rust-analyzer` completes HTML and Web Component tags/attrs. |
 | `type Props` + component fn | `#[derive(Props)]` + `#[component]` | Missing required props fail `cargo check` at compile time. |
 | `{...rest}` & `className` | `Attrs` + `.apply(...)` / `.try_apply(...)`, `class: Option<&'a str>`, `.foo[cond]` | `Attrs` forwards `hx-*`, `data-*`, `aria-*`, and `style`; `try_apply` merges `class` and `style`. |
-| `children: ReactNode` | `children: Markup` (and `SlotText<'a>` / `render_fn` for streaming) | Spliced directly into Maud's `String` buffer with zero virtual-DOM diffing. |
+| `children: ReactNode` | `children: Markup` and `Slot<'a>` for named content | A slot accepts plain text or rendered Maud markup. |
 | `package.json` + Vite / esbuild | `[package.metadata.sofi]` + `sofi.lock` + `sofi::build::sync_used_bundle_axum()` | Tree-shakes ESM via Oxc in `build.rs` with `sha512` pins—no Node.js, no `.npmrc`. |
 | `useState` + `fetch()` | `hx-get` / `hx-post`, `hx-target`, `hx-swap`, `hx-trigger` + Axum handler | Server owns state and returns `Markup` fragments; `htmx;` validates `hx-*` at compile time. |
 | `EventSource` listener | `hx-ext="sse"` + `sofi::sse::event("row", &markup)` | Multi-line `Markup` is automatically framed with per-line `data:` prefixes. |
@@ -142,7 +142,7 @@ fn render_rows(query: &str) -> Markup {
     html! {
         ul {
             @for item in items.into_iter().filter(|i| q.is_empty() || i.to_ascii_lowercase().contains(&q)) {
-                li { (sofi::components::SlotText::new(item)) }
+                li { (item) }
             }
         }
     }
@@ -191,13 +191,13 @@ fn app() -> Router {
 
 1. **Props and attributes are checked at compile time.**
    - Omitting `title` on `kit-card` or passing `size="huge"` to `sl-button` is a compile error, just like TypeScript—except `hx-target`, `hx-swap`, `hx-trigger`, and `hx-sync` are checked at compile time too.
-   - Use `#[prop(into)]` on `Cow<'a, str>` or `String` fields when you want callers to write `title="Documents"` directly without `Cow::Borrowed(...)`.
+   - Write `title="Documents"` directly for `Cow<'a, str>`, `String` or `Slot<'a>` props. Use `#[prop(into)]` for custom types.
 2. **Real browser events & Web Components instead of synthetic React wrappers.**
    - npm packages in `[package.metadata.sofi.dependencies]` are parsed from `custom-elements.json` and `.d.ts` into typed Rust builders and enum variants (like `ui::SlButtonVariant::Primary`).
    - `sync_used_bundle_axum()` traces only the Web Components your Rust templates actually use, tree-shakes their ESM graph with Oxc, pre-compresses `.gz` assets, and serves them from `ui::assets_router()`.
 3. **Live streaming without manual `EventSource` boilerplate.**
    - For server-pushed updates, add `hx-ext="sse"` on an element and format multi-line HTML fragments with `sofi::sse::event("row", &markup)`.
-   - For hot lists with zero intermediate allocations, stream directly into Maud's buffer using `sofi::prelude::render_fn(|buf| ...)` or `sofi::components::SlotText::new(...)`.
+   - Stream directly into Maud's buffer using `sofi::prelude::render_fn(|buf| ...)`.
 4. **Zero-config debug reload.**
    - In debug builds (`cargo watch -x run` or `bacon run`), `ui::bundle_head_markup()` and `ui::assets_router()` automatically wire `/__sofi_reload` to refresh the browser when the server restarts. In `--release`, it compiles out completely.
 

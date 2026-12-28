@@ -235,11 +235,30 @@ fn special_setter(name: &Ident, ty: &Type) -> Result<Option<Setter>> {
     }
 }
 
-fn value_setter(ty: &Type, conversion: Conversion) -> Setter {
+fn automatic_into(ty: &Type) -> bool {
+    let Type::Path(path) = ty else { return false };
+    let Some(segment) = path.path.segments.last() else { return false };
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return segment.ident == "String" && segment.arguments.is_none();
+    };
+    if !matches!(args.args.first(), Some(GenericArgument::Lifetime(_))) {
+        return false;
+    }
+    match (args.args.len(), args.args.last()) {
+        (1, _) => segment.ident == "Slot",
+        (2, Some(GenericArgument::Type(inner))) => {
+            segment.ident == "Cow" && is_named_type(inner, "str")
+        }
+        _ => false,
+    }
+}
+
+fn value_setter(ty: &Type, explicit: Conversion) -> Setter {
     let (cardinality, value_type) = match option_inner(ty) {
         Some(inner) => (Cardinality::Optional, inner),
         None => (Cardinality::Required, ty),
     };
+    let conversion = if automatic_into(value_type) { Conversion::Into } else { explicit };
     let arg_ty = match conversion {
         Conversion::Into => quote!(impl ::core::convert::Into<#value_type>),
         Conversion::Direct => quote!(#value_type),

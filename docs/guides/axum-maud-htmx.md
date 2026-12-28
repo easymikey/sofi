@@ -216,13 +216,12 @@ With that binding, `app-search-bar query="sofi";` in any template resolves direc
 
 ## Step 3: Production patterns
 
-### Zero-allocation buffer streaming (`render_fn` and `SlotText`)
+### Buffer streaming (`render_fn` and `Slot`)
 
 When rendering large lists, custom HTML fragments, or slotted text, stream directly into Maud's output `String` instead of allocating an intermediate `Markup` per item:
 
 ```rust
 use std::borrow::Cow;
-use sofi::components::{SlotText, render_fn};
 use sofi::prelude::*;
 
 fn rows_fragment<'a>(items: &'a [(u64, Cow<'a, str>)]) -> Markup {
@@ -234,7 +233,7 @@ fn rows_fragment<'a>(items: &'a [(u64, Cow<'a, str>)]) -> Markup {
                         use std::fmt::Write as _;
                         let _ = write!(buf, "<span data-id=\"{id}\">");
                     }))
-                    (SlotText::new(label.as_ref()))
+                    (Slot::from(label.as_ref()))
                     (PreEscaped("</span>"))
                 }
             }
@@ -244,7 +243,7 @@ fn rows_fragment<'a>(items: &'a [(u64, Cow<'a, str>)]) -> Markup {
 ```
 
 - `render_fn(|buf| ...)` (re-exported in `sofi::prelude` and `sofi::components`) returns `impl Render` that appends raw HTML straight into Maud's buffer.
-- `SlotText<'a>` (`sofi::components::SlotText`) accepts `&'a str`, `String`, or `Cow<'a, str>` and writes HTML-escaped text straight into Maud's buffer with no intermediate `Markup` allocation.
+- `Slot<'a>` escapes `&'a str`, `String` and `Cow<'a, str>` directly into Maud's buffer. It renders `Markup` and `&Markup` without escaping them again.
 
 ### Multi-line HTMX SSE framing (`sofi::sse::event`)
 
