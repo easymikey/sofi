@@ -120,6 +120,73 @@ impl Render for Attrs {
     }
 }
 
+/// Streams borrowed or owned text directly into Maud's buffer without intermediate markup allocations.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::components::SlotText;
+///
+/// let out = maud::html! { span slot="label" { (SlotText::new("Save & continue")) } };
+/// assert_eq!(out.into_string(), r#"<span slot="label">Save &amp; continue</span>"#);
+/// ```
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlotText<'a>(Cow<'a, str>);
+
+impl<'a> SlotText<'a> {
+    /// Wraps borrowed or owned text for direct Maud rendering.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi::components::SlotText;
+    ///
+    /// assert_eq!(SlotText::new("Ready").as_str(), "Ready");
+    /// ```
+    #[must_use]
+    pub fn new(text: impl Into<Cow<'a, str>>) -> Self {
+        Self(text.into())
+    }
+
+    /// Returns the unescaped text slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi::components::SlotText;
+    ///
+    /// assert_eq!(SlotText::from("Hello").as_str(), "Hello");
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'a> From<&'a str> for SlotText<'a> {
+    fn from(value: &'a str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+}
+
+impl From<String> for SlotText<'static> {
+    fn from(value: String) -> Self {
+        Self(Cow::Owned(value))
+    }
+}
+
+impl<'a> From<Cow<'a, str>> for SlotText<'a> {
+    fn from(value: Cow<'a, str>) -> Self {
+        Self(value)
+    }
+}
+
+impl Render for SlotText<'_> {
+    fn render_to(&self, buffer: &mut String) {
+        self.0.as_ref().render_to(buffer);
+    }
+}
+
 fn render_attribute(buffer: &mut String, name: &str, value: Option<String>) {
     if !is_attribute_name(name) {
         return;
@@ -279,7 +346,7 @@ fn collect_attributes<'a>(
 mod tests {
     use maud::PreEscaped;
 
-    use crate::components::Attrs;
+    use crate::components::{Attrs, SlotText};
 
     #[test]
     fn applies_escaped_attributes_to_the_root_tag() {
@@ -300,5 +367,21 @@ mod tests {
             Attrs::new().with("a", None).apply(PreEscaped("plain".to_owned())).into_string(),
             "plain"
         );
+    }
+
+    #[test]
+    fn slot_text_streams_escaped_text_without_reallocating_capacity() {
+        use maud::Render as _;
+
+        let mut buffer = String::with_capacity(64);
+        let initial_ptr = buffer.as_ptr();
+        let initial_cap = buffer.capacity();
+
+        SlotText::new("a & <b \"c\">").render_to(&mut buffer);
+        SlotText::from(String::from("!")).render_to(&mut buffer);
+
+        assert_eq!(buffer, "a &amp; &lt;b &quot;c&quot;&gt;!");
+        assert_eq!(buffer.as_ptr(), initial_ptr);
+        assert_eq!(buffer.capacity(), initial_cap);
     }
 }

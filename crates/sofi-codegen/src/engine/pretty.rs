@@ -229,10 +229,39 @@ fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &st
     }
 }
 
-/// Resume the enclosing stream after a group, without recursing or copying siblings.
-struct TokenFrame {
-    tokens: core::iter::Peekable<proc_macro2::token_stream::IntoIter>,
-    parent: Option<Box<Self>>,
+type TokenIter = core::iter::Peekable<proc_macro2::token_stream::IntoIter>;
+
+/// Suspended token streams per group nesting level, dropped iteratively by `Vec`.
+struct TokenStack {
+    slots: Vec<Option<TokenIter>>,
+    depth: usize,
+}
+
+impl TokenStack {
+    fn new(root: TokenIter) -> Self {
+        Self { slots: vec![Some(root)], depth: 1 }
+    }
+
+    fn current(&mut self) -> Option<&mut TokenIter> {
+        self.slots.get_mut(self.depth.checked_sub(1)?)?.as_mut()
+    }
+}
+
+fn enter_group(stack: &mut TokenStack, group: &proc_macro2::Group) {
+    if stack.depth == stack.slots.len() {
+        stack.slots.resize_with(stack.depth.max(4) * 2, || None);
+    }
+    if let Some(slot) = stack.slots.get_mut(stack.depth) {
+        *slot = Some(group.stream().into_iter().peekable());
+        stack.depth += 1;
+    }
+}
+
+fn leave_group(stack: &mut TokenStack) {
+    stack.depth = stack.depth.saturating_sub(1);
+    if let Some(slot) = stack.slots.get_mut(stack.depth) {
+        *slot = None;
+    }
 }
 
 // A placeholder must be the sole token of `view! { ... }` or `rsx! { ... }`.
@@ -249,27 +278,28 @@ enum MacroPrefix {
 type Leaf = (TokenTree, Option<&'static str>);
 
 fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = Leaf> {
-    let mut frame = TokenFrame { tokens: tokens.clone().into_iter().peekable(), parent: None };
+    let mut stack = TokenStack::new(tokens.clone().into_iter().peekable());
     let mut prefix = MacroPrefix::None;
-    core::iter::from_fn(move || next_token_tree(&mut frame, &mut prefix))
+    core::iter::from_fn(move || next_token_tree(&mut stack, &mut prefix))
 }
 
-fn next_token_tree(frame: &mut TokenFrame, prefix: &mut MacroPrefix) -> Option<Leaf> {
+fn next_token_tree(stack: &mut TokenStack, prefix: &mut MacroPrefix) -> Option<Leaf> {
     loop {
+        let current = stack.current()?;
         let previous = *prefix;
-        let next = frame.tokens.next();
+        let next = current.next();
         *prefix = next.as_ref().map(|tree| macro_prefix(previous, tree)).unwrap_or_default();
         match next {
-            Some(TokenTree::Group(group)) => enter_group(frame, &group),
-            Some(tree) => return Some((tree, sole_body_role(previous, frame))),
-            None => *frame = *frame.parent.take()?,
+            Some(TokenTree::Group(group)) => enter_group(stack, &group),
+            Some(tree) => return Some((tree, sole_body_role(previous, current.peek().is_none()))),
+            None => leave_group(stack),
         }
     }
 }
 
-fn sole_body_role(prefix: MacroPrefix, frame: &mut TokenFrame) -> Option<&'static str> {
+fn sole_body_role(prefix: MacroPrefix, is_last: bool) -> Option<&'static str> {
     let MacroPrefix::Open(role) = prefix else { return None };
-    frame.tokens.peek().is_none().then_some(role)
+    is_last.then_some(role)
 }
 
 fn macro_prefix(previous: MacroPrefix, tree: &TokenTree) -> MacroPrefix {
@@ -288,24 +318,6 @@ fn macro_prefix(previous: MacroPrefix, tree: &TokenTree) -> MacroPrefix {
             MacroPrefix::None | MacroPrefix::Name(_) | MacroPrefix::Bang(_) | MacroPrefix::Open(_),
             _,
         ) => MacroPrefix::None,
-    }
-}
-
-fn enter_group(frame: &mut TokenFrame, group: &proc_macro2::Group) {
-    let tokens = core::mem::replace(&mut frame.tokens, group.stream().into_iter().peekable());
-    frame.parent = Some(Box::new(TokenFrame { tokens, parent: frame.parent.take() }));
-}
-
-/// Even an interrupted scan releases suspended streams iteratively.
-impl Drop for TokenFrame {
-    fn drop(&mut self) {
-        drop_parents(self);
-    }
-}
-
-fn drop_parents(frame: &mut TokenFrame) {
-    while let Some(mut parent) = frame.parent.take() {
-        frame.parent = parent.parent.take();
     }
 }
 
