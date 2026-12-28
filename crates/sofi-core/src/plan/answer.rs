@@ -35,6 +35,10 @@ pub struct Resolved<T> {
 }
 
 impl<T> Resolved<T> {
+    pub(crate) const fn parts(&self) -> (&T, &Resolution) {
+        (&self.value, &self.resolution)
+    }
+
     /// The value and what was found, each owned.
     pub fn into_parts(self) -> (T, Resolution) {
         (self.value, self.resolution)
@@ -63,13 +67,43 @@ impl<T> Audited<T> {
     }
 }
 
+/// Selected configuration file paired with an optional external `sofi.lock`.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectedConfig {
+    /// Standalone config or `Cargo.toml` with inline pins.
+    Inline(File),
+    /// `Cargo.toml` whose pins live in `sofi.lock`.
+    WithLock {
+        /// The selected `Cargo.toml`.
+        config: File,
+        /// The sibling `sofi.lock`.
+        lock: File,
+    },
+}
+
+impl SelectedConfig {
+    fn into_file(self) -> File {
+        match self {
+            Self::Inline(file) | Self::WithLock { config: file, .. } => file,
+        }
+    }
+
+    fn into_pair(self) -> (File, Option<File>) {
+        match self {
+            Self::Inline(file) => (file, None),
+            Self::WithLock { config, lock } => (config, Some(lock)),
+        }
+    }
+}
+
 /// A value, its selected config file if any, and the non-config files it wanted:
 /// what `.read()` answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "files that were read do nothing until a pure step uses them"]
 pub struct Read<T> {
     pub(in crate::plan) value: T,
-    pub(in crate::plan) config: Option<File>,
+    pub(in crate::plan) config: Option<SelectedConfig>,
     pub(in crate::plan) files: Vec<File>,
     pub(in crate::plan) registries: Registries,
 }
@@ -91,7 +125,17 @@ impl<T> Read<T> {
     /// its non-config files ([`Paths::paths`](crate::file::Paths::paths)), and the
     /// registries of its `.npmrc` ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned.
     pub fn into_config_parts(self) -> (T, Option<File>, Vec<File>, Registries) {
-        (self.value, self.config, self.files, self.registries)
+        (self.value, self.config.map(SelectedConfig::into_file), self.files, self.registries)
+    }
+
+    pub(crate) fn into_config_and_lock_parts(
+        self,
+    ) -> (T, Option<File>, Option<File>, Vec<File>, Registries) {
+        let (config, lockfile) = match self.config.map(SelectedConfig::into_pair) {
+            Some((file, lock)) => (Some(file), lock),
+            None => (None, None),
+        };
+        (self.value, config, lockfile, self.files, self.registries)
     }
 }
 
@@ -184,8 +228,8 @@ pub struct ComparedManifests<T> {
     pub(in crate::plan) diffs: Vec<Result<ManifestDiff, Error>>,
 }
 
-/// A value and what the generator planned for its jobs: what `.generate()`
-/// answered: the response, or the lines of what stopped the generator.
+/// Pairs the context retained by [`crate::Plan::generate`] with the shell's
+/// response or the lines explaining why generation stopped.
 #[derive(Debug, Clone)]
 #[must_use = "the generator's response does nothing until a pure step reports it"]
 pub struct Generated<T> {

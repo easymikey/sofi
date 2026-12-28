@@ -257,13 +257,19 @@ mod tests {
         assert_eq!(names.fresh("V1"), "V1_2");
     }
 
-    #[test]
-    fn transliterates_non_ascii() {
-        assert_eq!(pascal("café"), "Cafe");
-        assert_eq!(pascal("размер шрифта"), "RazmerShrifta");
-        assert_eq!(pascal("Ёлка"), "Iolka");
-        assert_eq!(snake("Größe"), "grosse");
-        assert_eq!(pascal("中"), "Zhong");
-        assert_eq!(pascal("\u{e000}"), "Empty");
+    #[rstest]
+    #[case::latin("café", "cafe", "Cafe")]
+    #[case::cyrillic_phrase("размер шрифта", "razmer_shrifta", "RazmerShrifta")]
+    #[case::cyrillic_yo("Ёлка", "iolka", "Iolka")]
+    #[case::german("Größe", "grosse", "Grosse")]
+    #[case::cjk("中", "zhong", "Zhong")]
+    #[case::private_use("\u{e000}", "empty", "Empty")]
+    fn transliterates_non_ascii_identifiers(
+        #[case] raw: &str,
+        #[case] expected_snake: &str,
+        #[case] expected_pascal: &str,
+    ) {
+        assert_eq!(snake(raw), expected_snake);
+        assert_eq!(pascal(raw), expected_pascal);
     }
 }

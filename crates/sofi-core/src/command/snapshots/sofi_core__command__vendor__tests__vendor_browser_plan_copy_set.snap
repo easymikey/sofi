@@ -1,0 +1,10 @@
+---
+source: crates/sofi-core/src/command/vendor.rs
+expression: vendor_report_snapshot(&report)
+---
+kit@1.0.0: 4 files written to static
+---
+"static/kit@1.0.0/dist/button.js" => Copy { from: "cache/kit@1.0.0/dist/button.js", guard_root: Some("static"), mode: Some(420) }
+"static/kit@1.0.0/dist/index.mjs" => Copy { from: "cache/kit@1.0.0/dist/index.mjs", guard_root: Some("static"), mode: Some(420) }
+"static/kit@1.0.0/dist/ui/card.js" => Copy { from: "cache/kit@1.0.0/dist/ui/card.js", guard_root: Some("static"), mode: Some(420) }
+"static/kit@1.0.0/package.json" => Copy { from: "cache/kit@1.0.0/package.json", guard_root: Some("static"), mode: Some(420) }

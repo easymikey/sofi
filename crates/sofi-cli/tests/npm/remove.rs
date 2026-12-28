@@ -4,8 +4,6 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::TestResult;
-
 /// `sofi remove <args>` in `dir` with an empty home.
 fn remove(dir: &Path, args: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
@@ -14,13 +12,6 @@ fn remove(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .current_dir(dir)
         .env("HOME", dir.join("home"))
         .output()
-}
-
-/// The string at the JSON `pointer` into `sofi.toml` of `dir`.
-fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
-    let table: serde_json::Value =
-        toml_edit::de::from_str(&std::fs::read_to_string(dir.join("sofi.toml"))?)?;
-    Ok(table.pointer(pointer).and_then(serde_json::Value::as_str).map(str::to_owned))
 }
 
 #[cfg(test)]
@@ -34,7 +25,7 @@ mod tests {
     use serde_json::Value;
 
     use crate::{
-        npm::remove::{remove, value},
+        npm::{remove::remove, value},
         support::{ICONS, KIT, MiniRegistry, stderr, stdout},
     };
 
@@ -138,8 +129,6 @@ mod tests {
         #[case] args: &[&str],
         #[case] expected: &str,
     ) {
-        // given the icons and the kit added, a comment on top of the file and the
-        // kit's generated module on disk
         let registry = MiniRegistry::start(None).unwrap();
         let added = registry.add(&[ICONS, KIT], None).unwrap();
         let dir = added.project.path();
@@ -148,11 +137,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/ui_kit.rs"), "// generated\n").unwrap();
 
-        // when the kit is removed
         let removed = remove(dir, &[&[KIT], args].concat()).unwrap();
 
-        // then its entry and the pins nothing needs are gone, the icons stay, the
-        // comment stays, each removed pin is said, and the module is left alone
         assert!(added.status.success(), "{}", stderr(&added));
         assert!(removed.status.success(), "{}", stderr(&removed));
         let text = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();

@@ -1,11 +1,12 @@
 //! Resolve pinned releases and reuse cached packages and packuments before downloading.
 
-use sofi::Cache;
+use std::path::PathBuf;
+
+use sofi::{Cache, PackageDir};
 use sofi_core::{
     exchange::{InCache, PackumentMap, PackumentResponse},
-    fetch::{self, RegistryError},
+    fetch::{self, FetchOutcome, FetchStatus, PackageKind, RegistryError},
     integrity::Integrity,
-    package_json::PackageJson,
     registry_url::TarballUrl,
 };
 
@@ -24,25 +25,60 @@ pub(crate) fn in_cache(cache: Option<&Cache>, integrity: &Integrity) -> InCache 
     }
 }
 
-/// `package` in `cache`, unless it is there under its digest; what it is, by
-/// the `customElements` of its package.json. Reuses already-fetched packuments when present.
+/// A stored package, not yet classified from its own metadata.
+#[derive(Debug)]
+pub(crate) struct StoredPackage {
+    dir: PackageDir,
+    status: FetchStatus,
+}
+
+/// Transfer failures are replayed by the plan. Reading the stored metadata
+/// is a separate local operation, not a download or a cache write.
 pub(crate) fn fetch(
     http: &HttpPool,
     cache: Option<&Cache>,
     package: &fetch::Package,
     packuments: &PackumentMap,
-) -> Result<fetch::FetchOutcome, fetch::Error> {
+) -> Result<StoredPackage, fetch::Error> {
     let (dir, status) = archive::store(cache.ok_or(fetch::Error::NoCache)?, package, || {
         let tarball = resolve_tarball_url(http, package, packuments)?;
         download_tarball(http, package, &tarball).map_err(|e| download_error(package, e))
     })?;
-    let manifest_path = read_text(dir.path().join("package.json"))
-        .ok()
-        .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
-        .and_then(|package_json| package_json.custom_elements);
-    let kind =
-        manifest_path.map(|_| fetch::PackageKind::Library).unwrap_or(fetch::PackageKind::Script);
-    Ok(fetch::FetchOutcome { status, kind })
+    Ok(StoredPackage { dir, status })
+}
+
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum MetadataError {
+    #[error("cannot read {}", path.display())]
+    #[diagnostic(code(SOFI0100))]
+    Read { path: PathBuf, source: std::io::Error },
+    #[error("{} is not valid JSON", path.display())]
+    #[diagnostic(code(SOFI0526))]
+    NotJson { path: PathBuf, source: serde_json::Error },
+    #[error("{} must contain a JSON object", .0.display())]
+    #[diagnostic(code(SOFI0526))]
+    NotObject(PathBuf),
+    #[error("customElements in {} must be a string", .0.display())]
+    #[diagnostic(code(SOFI0526))]
+    NotString(PathBuf),
+}
+
+impl StoredPackage {
+    pub(crate) fn classify(self) -> Result<FetchOutcome, MetadataError> {
+        let path = self.dir.path().join("package.json");
+        let text = read_text(&path)
+            .map_err(|source| MetadataError::Read { path: path.clone(), source })?;
+        // Unrelated npm fields do not determine whether a library ships a manifest.
+        let json: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|source| MetadataError::NotJson { path: path.clone(), source })?;
+        let object = json.as_object().ok_or_else(|| MetadataError::NotObject(path.clone()))?;
+        let kind = match object.get("customElements") {
+            None => PackageKind::Script,
+            Some(serde_json::Value::String(_)) => PackageKind::Library,
+            Some(_) => return Err(MetadataError::NotString(path)),
+        };
+        Ok(FetchOutcome { status: self.status, kind })
+    }
 }
 
 /// Reuses a parsed answer or fetches one for a pinned package.
@@ -89,17 +125,20 @@ fn resolve_tarball_url(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     use rstest::rstest;
-    #[cfg(unix)]
     use sofi::Cache;
     #[cfg(unix)]
     use sofi_core::{exchange::InCache, integrity::Integrity};
-    use sofi_core::{exchange::PackumentMap, registry_url::TarballUrl};
+    use sofi_core::{exchange::PackumentMap, fetch::PackageKind, registry_url::TarballUrl};
 
     #[cfg(unix)]
     use crate::shell::registry::in_cache;
-    use crate::shell::{TINY_INTEGRITY, http::HttpPool, registry::resolve_tarball_url, tiny};
+    use crate::shell::{
+        TINY_INTEGRITY,
+        http::HttpPool,
+        registry::{fetch, resolve_tarball_url},
+        tiny,
+    };
 
     #[cfg(unix)]
     #[rstest]
@@ -122,6 +161,24 @@ mod tests {
         let linked = Cache::new(other);
         assert_eq!(in_cache(Some(&linked), &integrity), InCache::Absent);
         assert!(!linked.package(&integrity).exists());
+    }
+
+    #[rstest]
+    #[case::script(r#"{"name":"tiny"}"#, PackageKind::Script)]
+    #[case::library(r#"{"customElements":"cem.json","files":false}"#, PackageKind::Library)]
+    fn only_the_manifest_field_determines_the_kind_of_a_stored_package(
+        #[case] metadata: &str,
+        #[case] expected: PackageKind,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let package = tiny("");
+        cache
+            .package(&package.integrity)
+            .store(|dir| std::fs::write(dir.join("package.json"), metadata))
+            .unwrap();
+        let stored = fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new()).unwrap();
+        assert_eq!(stored.classify().unwrap().kind, expected);
     }
 
     #[test]

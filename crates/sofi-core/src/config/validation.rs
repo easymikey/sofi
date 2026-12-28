@@ -12,6 +12,7 @@ use sofi_types::{
     import_base::ImportBase,
     package_name::{PackageName, PackageScope},
     pin::Pins,
+    record::Record,
     registry_url::RegistryUrl,
     validated::{self, NonEmptyVec, Validated},
 };
@@ -22,7 +23,7 @@ use crate::{
         LibraryGeneration, LibraryOptions, Problem, Source, VendorConfig, checked_registry,
     },
     file::{self, File},
-    npmrc::Routes,
+    npmrc::{Routes, TlsVerification},
 };
 
 /// The config in the file `path` with `text` read as a `T`; none when a
@@ -111,6 +112,41 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, ConfigEntries), Ve
     read_validated(path, text).map_err(NonEmptyVec::into_vec)
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLockfile {
+    #[serde(default)]
+    pins: Pins,
+}
+
+/// Reads the `[pins]` table from a `sofi.lock` file.
+///
+/// # Errors
+///
+/// Returns [`Problem::File`] with [`Error::Toml`] if `text` is not valid TOML,
+/// contains fields other than `[pins]`, or has invalid pin entries.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use sofi_core::config::read_lockfile;
+///
+/// let pins = read_lockfile(Path::new("sofi.lock"), "").map_err(|p| format!("{p:?}"))?;
+/// assert!(pins.is_empty());
+/// # Ok::<(), String>(())
+/// ```
+pub fn read_lockfile(path: &Path, text: &str) -> Result<Pins, Vec<Problem>> {
+    let toml_problem = |source| {
+        vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
+    };
+    let deserializer = toml_edit::de::Deserializer::parse(text).map_err(toml_problem)?;
+    <RawLockfile as serde::Deserialize>::deserialize(deserializer)
+        .map(|lockfile| lockfile.pins)
+        .map_err(toml_problem)
+}
+
 pub(crate) fn read_validated(
     path: &Path,
     text: &str,
@@ -170,9 +206,9 @@ impl<'de> serde::Deserialize<'de> for OrderedDependencies {
 struct RawConfig {
     registry: Option<String>,
     #[serde(default)]
-    registries: BTreeMap<String, RawRegistry>,
-    vendor: Option<RawVendor>,
-    #[serde(default)]
+    registries: BTreeMap<String, Record<RawRegistry>>,
+    vendor: Option<Record<RawVendor>>,
+    #[serde(default, deserialize_with = "sofi_types::record::named")]
     build: BuildConfig,
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<OrderedDependencies>,
@@ -206,7 +242,7 @@ struct NamedRegistry {
     name: String,
     url: RegistryUrl,
     scopes: Vec<PackageScope>,
-    strict_ssl: bool,
+    tls: TlsVerification,
 }
 
 /// The keys of an entry written as a table, all optional.
@@ -359,7 +395,7 @@ impl<'de> serde::Deserialize<'de> for DependencyEntry {
 // when the table's contents will fail validation.
 struct ConfiguredFile {
     registry: Option<String>,
-    registries: BTreeMap<String, RawRegistry>,
+    registries: BTreeMap<String, Record<RawRegistry>>,
     vendor: Option<RawVendor>,
     build: BuildConfig,
     dependencies: Vec<(String, DependencyEntry)>,
@@ -376,6 +412,7 @@ fn require_config(path: &Path, raw: RawConfig) -> Validated<ConfiguredFile, Prob
         .ok_or_else(|| {
             NonEmptyVec::from(Problem::File(Error::NoDependencies { path: path.to_path_buf() }))
         })?;
+    let vendor = vendor.map(|Record(vendor)| vendor);
     Ok(ConfiguredFile { registry, registries, vendor, build, dependencies, pins })
 }
 
@@ -409,25 +446,28 @@ fn validate_file(
         .transpose()
         .map_err(|error| NonEmptyVec::from(Problem::File(Error::RegistryUrl(error))));
     let parsed_named = validated::collect(
-        registries.into_iter().map(|(name, raw)| parse_named_registry(name, raw)),
+        registries.into_iter().map(|(name, Record(raw))| parse_named_registry(name, raw)),
     );
     let named_with_tls = parsed_named
         .and_then(|named| tls_policies_by_url(&named).map(|strict_ssl| (named, strict_ssl)));
     let entries_and_routes = validated::zip(parsed_entries, named_with_tls).and_then(
         |(checked_entries, (named, strict_ssl))| {
+            let named_map: BTreeMap<String, RegistryUrl> =
+                named.iter().map(|entry| (entry.name.clone(), entry.url.clone())).collect();
+            let named_urls = (!named_map.is_empty()).then(|| alloc::sync::Arc::new(named_map));
             scope_routes(path, &checked_entries, &named)
-                .map(|scopes| (checked_entries, scopes, strict_ssl))
+                .map(|scopes| (checked_entries, scopes, strict_ssl, named_urls))
         },
     );
-    let ((default, vendor), (checked_entries, scopes, strict_ssl)) =
+    let ((default, vendor), (checked_entries, scopes, strict_ssl, named)) =
         validated::zip(validated::zip(default, vendor), entries_and_routes)?;
-    let routes = Routes { default, scopes, strict_ssl };
+    let routes = Routes { default, scopes, strict_ssl, named };
     let roots = checked_entries.iter().map(|entry| entry.name.clone()).collect();
     let dependency_order = checked_entries.iter().map(|entry| entry.name.clone()).collect();
     let (dependencies, assets, files) = checked_entries
         .into_iter()
         .fold((BTreeMap::new(), Assets::new(), BTreeMap::new()), collect_checked_entry);
-    let bundles = Bundles { files, roots };
+    let bundles = Bundles { files, roots, minify_css: build.minify_css, budget: build.budget };
     let file = ConfigEntries {
         build,
         bundles,
@@ -547,15 +587,18 @@ fn scope_routes(
         let registry = entry.registry.as_ref()?;
         Some((entry.name.as_str(), entry.name.scope()?, registry))
     });
-    let mut routes = BTreeMap::new();
-    let problems = inline.chain(declared).filter_map(|(name, scope, registry)| {
-        let first = routes.entry(scope.to_owned()).or_insert_with(|| registry.clone());
-        (first != registry).then(|| Problem::Entry {
-            path: path.to_path_buf(),
-            name: name.to_owned(),
-            cause: Error::RegistryConflict { scope: scope.to_owned() },
-        })
-    });
+    let (routes, problems) = inline.chain(declared).fold(
+        (BTreeMap::new(), Vec::new()),
+        |(mut routes, problems), (name, scope, registry)| {
+            let first = routes.entry(scope.to_owned()).or_insert_with(|| registry.clone());
+            let conflict = (first != registry).then(|| Problem::Entry {
+                path: path.to_path_buf(),
+                name: name.to_owned(),
+                cause: Error::RegistryConflict { scope: scope.to_owned() },
+            });
+            (routes, problems.into_iter().chain(conflict).collect())
+        },
+    );
     match NonEmptyVec::try_from_iter(problems) {
         None => Ok(routes),
         Some(problems) => Err(problems),
@@ -574,20 +617,27 @@ fn parse_named_registry(name: String, raw: RawRegistry) -> Validated<NamedRegist
     let url = RegistryUrl::try_from(raw.url.as_str())
         .map_err(|error| NonEmptyVec::from(Problem::File(Error::RegistryUrl(error))));
     let (scopes, url) = validated::zip(scopes, url)?;
-    Ok(NamedRegistry { name, url, scopes, strict_ssl: raw.strict_ssl.unwrap_or(true) })
+    let tls = match raw.strict_ssl {
+        Some(false) => TlsVerification::Relaxed,
+        Some(true) | None => TlsVerification::Required,
+    };
+    Ok(NamedRegistry { name, url, scopes, tls })
 }
 
-fn tls_policies_by_url(named: &[NamedRegistry]) -> Validated<BTreeMap<RegistryUrl, bool>, Problem> {
-    let mut policies = BTreeMap::new();
-    let problems = named.iter().filter_map(|entry| {
-        let first = policies.entry(entry.url.clone()).or_insert(entry.strict_ssl);
-        (*first != entry.strict_ssl)
-            .then(|| Error::RegistryTlsConflict {
-                name: entry.name.clone(),
-                url: entry.url.clone(),
-            })
-            .map(Problem::File)
-    });
+fn tls_policies_by_url(
+    named: &[NamedRegistry],
+) -> Validated<BTreeMap<RegistryUrl, TlsVerification>, Problem> {
+    let (policies, problems) =
+        named.iter().fold((BTreeMap::new(), Vec::new()), |(mut policies, problems), entry| {
+            let first = policies.entry(entry.url.clone()).or_insert(entry.tls);
+            let conflict = (*first != entry.tls)
+                .then(|| Error::RegistryTlsConflict {
+                    name: entry.name.clone(),
+                    url: entry.url.clone(),
+                })
+                .map(Problem::File);
+            (policies, problems.into_iter().chain(conflict).collect())
+        });
     match NonEmptyVec::try_from_iter(problems) {
         None => Ok(policies),
         Some(problems) => Err(problems),

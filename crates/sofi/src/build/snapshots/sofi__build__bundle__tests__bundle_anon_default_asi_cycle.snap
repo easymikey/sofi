@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: code
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){Object.defineProperty(e,"ping",{enumerable:!0,get:()=>i});let n=t(r);function i(){return`pong`}e.default=class{},[(0,n.useA)()].join(`,`)}function r(e){Object.defineProperty(e,"useA",{enumerable:!0,get:()=>i});let r=t(n);function i(){return(0,r.ping)()}}t(n);

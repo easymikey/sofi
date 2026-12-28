@@ -4,12 +4,11 @@ use std::fmt::{self, Display, Write as _};
 
 use clap::builder::styling::{AnsiColor, Style};
 use sofi_core::{
-    Cli, Subcommand,
     event::{Event, Verbosity},
     report::{ExitStatus, Format},
 };
 
-use crate::{color::ColorChoice, render, shell::commit};
+use crate::{Cli, Subcommand, color::ColorChoice, render, shell::commit};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Presentation {
@@ -107,6 +106,7 @@ pub(crate) fn summary(
         | Subcommand::Init(_)
         | Subcommand::Fetch(_) => false,
         Subcommand::Build(_)
+        | Subcommand::Css(_)
         | Subcommand::New { .. }
         | Subcommand::Diff(_)
         | Subcommand::Lint(_)

@@ -1,0 +1,18 @@
+---
+source: crates/sofi-core/src/command/update.rs
+expression: report_snapshot(&report)
+---
+[pins]: 0 fetched, 1 already cached
+~ lit 3.0.0 -> 3.1.0
+major <x-a> attribute `size` removed
+minor <x-b> element added
+---
+"sofi.toml" None
+[dependencies]
+lit = { version = "^3", output = "lit.rs" }
+
+[pins]
+lit = { version = "3.1.0", integrity = "sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+
+---
+Success

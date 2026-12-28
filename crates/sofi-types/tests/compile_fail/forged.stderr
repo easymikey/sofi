@@ -27,20 +27,7 @@ note: constructor is not visible here due to private fields
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:22:5
    |
-22 |     ExportSubpath(".".into())
-   |     ^^^^^^^^^^^^^
-   |
-   = note: a struct named `ExportSubpath` exists in another namespace
-note: constructor is not visible here due to private fields
-  --> src/exports.rs
-   |
-   | pub struct ExportSubpath(Box<str>);
-   |                          ^^^^^^^^ private field
-
-error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:26:5
-   |
-26 |     PackagePath("index.js".into())
+22 |     PackagePath("index.js".into())
    |     ^^^^^^^^^^^
    |
    = note: a struct named `PackagePath` exists in another namespace
@@ -51,9 +38,9 @@ note: constructor is not visible here due to private fields
    |                        ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:30:5
+  --> tests/compile_fail/forged.rs:26:5
    |
-30 |     CaseFoldedPath("dist".to_owned())
+26 |     CaseFoldedPath("dist".to_owned())
    |     ^^^^^^^^^^^^^^
    |
    = note: a struct named `CaseFoldedPath` exists in another namespace
@@ -64,9 +51,9 @@ note: constructor is not visible here due to private fields
    |                           ^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:34:5
+  --> tests/compile_fail/forged.rs:30:5
    |
-34 |     TagName("my-tag".into())
+30 |     TagName("my-tag".into())
    |     ^^^^^^^
    |
    = note: a struct named `TagName` exists in another namespace
@@ -77,9 +64,9 @@ note: constructor is not visible here due to private fields
    |                    ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:38:5
+  --> tests/compile_fail/forged.rs:34:5
    |
-38 |     RegistryUrl(url)
+34 |     RegistryUrl(url)
    |     ^^^^^^^^^^^
    |
    = note: a struct named `RegistryUrl` exists in another namespace
@@ -90,14 +77,14 @@ note: constructor is not visible here due to private fields
    |                        ^^^^^ private field
 help: you might have meant to use the `npmjs` associated function
    |
-38 -     RegistryUrl(url)
-38 +     RegistryUrl::npmjs()
+34 -     RegistryUrl(url)
+34 +     RegistryUrl::npmjs()
    |
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:42:5
+  --> tests/compile_fail/forged.rs:38:5
    |
-42 |     TarballUrl(url)
+38 |     TarballUrl(url)
    |     ^^^^^^^^^^
    |
    = note: a struct named `TarballUrl` exists in another namespace
@@ -108,22 +95,22 @@ note: constructor is not visible here due to private fields
    |                       ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:46:5
+  --> tests/compile_fail/forged.rs:42:5
    |
-46 |     Pins(BTreeMap::new())
+42 |     Pins(BTreeMap::new())
    |     ^^^^
    |
    = note: a struct named `Pins` exists in another namespace
 note: constructor is not visible here due to private fields
   --> src/pin.rs
    |
-   | pub struct Pins(alloc::collections::BTreeMap<PackageName, Pin>);
-   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+   | pub struct Pins(Arc<BTreeMap<PackageName, Pin>>);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:50:5
+  --> tests/compile_fail/forged.rs:46:5
    |
-50 |     Dependencies(BTreeMap::new())
+46 |     Dependencies(BTreeMap::new())
    |     ^^^^^^^^^^^^
    |
    = note: a struct named `Dependencies` exists in another namespace
@@ -134,9 +121,9 @@ note: constructor is not visible here due to private fields
    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/compile_fail/forged.rs:54:5
+  --> tests/compile_fail/forged.rs:50:5
    |
-54 |     RedactedUrl(String::new())
+50 |     RedactedUrl(String::new())
    |     ^^^^^^^^^^^
    |
    = note: a struct named `RedactedUrl` exists in another namespace
@@ -147,9 +134,9 @@ note: constructor is not visible here due to private fields
    |                        ^^^^^^ private field
 
 error: cannot construct `sofi_types::integrity::Integrity` with struct literal syntax due to private fields
-  --> tests/compile_fail/forged.rs:58:5
+  --> tests/compile_fail/forged.rs:54:5
    |
-58 |     Integrity { digest: Box::new([]) }
+54 |     Integrity { digest: Box::new([]) }
    |     ^^^^^^^^^   -------------------- private field
    |
    = note: ...and other private field `algorithm` that was not provided

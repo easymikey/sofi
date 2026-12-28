@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/plan/import_map.rs
+expression: output
+---
+{"imports":{"@floating-ui/utils":"/vendor/@floating-ui/utils@0.2.12/dist/index.mjs","@floating-ui/utils/":"/vendor/@floating-ui/utils@0.2.12/","@floating-ui/utils/dom":"/vendor/@floating-ui/utils@0.2.12/dist/dom.mjs","@floating-ui/utils/platform/client":"/vendor/@floating-ui/utils@0.2.12/dist/client.js"}}

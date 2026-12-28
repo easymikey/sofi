@@ -56,7 +56,6 @@ mod tests {
 
     #[test]
     fn pins_reads_the_metadata_of_a_cargo_toml() {
-        // given a Cargo.toml that holds the config and no sofi.toml
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("Cargo.toml"),
@@ -64,26 +63,21 @@ mod tests {
         )
         .unwrap();
 
-        // when the pins are listed
         let run = pins(dir.path(), &[]).unwrap();
 
-        // then the pin of the metadata is the line
         assert!(run.status.success(), "{}", stderr(&run));
         assert_eq!(stdout(&run), "lit 3.3.1\n");
     }
 
     #[test]
     fn pins_with_the_config_in_both_files_fails_naming_both() {
-        // given a sofi.toml and a Cargo.toml with the table
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("sofi.toml"), "[dependencies]\n").unwrap();
         std::fs::write(dir.path().join("Cargo.toml"), "[package.metadata.sofi.dependencies]\n")
             .unwrap();
 
-        // when the pins are listed
         let run = pins(dir.path(), &[]).unwrap();
 
-        // then it fails naming the two files
         let text = stderr(&run);
         assert_eq!(run.status.code(), Some(2), "{text}");
         assert!(text.contains("the config is in both sofi.toml and Cargo.toml"), "{text}");

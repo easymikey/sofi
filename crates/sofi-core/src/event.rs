@@ -32,7 +32,7 @@ pub enum Verbosity {
     Verbose,
 }
 
-/// The flags `-q` and `-v`, as clap sets them; `-q` wins, clap refuses both.
+/// The flags `-q` and `-v`, with `-q` taking precedence.
 impl From<(bool, bool)> for Verbosity {
     fn from((quiet, verbose): (bool, bool)) -> Self {
         match (quiet, verbose) {

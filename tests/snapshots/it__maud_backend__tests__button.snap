@@ -37,8 +37,6 @@ macro_rules! __sofi_globals {
         name.into(), & value.into()); self })* }
     };
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -57,7 +55,11 @@ struct ElementBuf {
 impl ElementBuf {
     #[allow(clippy::disallowed_methods)]
     fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+        if let Some(entry) = self
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+        {
             entry.1 = val;
         } else {
             self.attrs.push((name, val));
@@ -74,7 +76,7 @@ impl ElementBuf {
         }
     }
     fn remove(&mut self, name: &str) {
-        self.attrs.retain(|(k, _)| k != name);
+        self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
     }
     fn set_num(&mut self, name: &'static str, val: f64) {
         let mut out = String::new();
@@ -89,7 +91,7 @@ impl ElementBuf {
         if class.is_empty() {
             return;
         }
-        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+        match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
             Some((_, Some(existing))) if !existing.trim().is_empty() => {
                 let _ = core::fmt::Write::write_char(existing, ' ');
                 let _ = core::fmt::Write::write_str(existing, class);
@@ -121,7 +123,7 @@ impl ElementBuf {
             self.slots.push((slot, val));
         }
     }
-    fn write_to<W: core::fmt::Write + ?Sized>(
+    fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
         &self,
         f: &mut W,
         open: &str,
@@ -140,7 +142,7 @@ impl ElementBuf {
     }
 }
 #[allow(dead_code)]
-fn write_attr<W: core::fmt::Write + ?Sized>(
+fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     name: &str,
     val: Option<&str>,
@@ -166,7 +168,7 @@ impl OptStr for str {
     }
 }
 #[allow(dead_code)]
-impl<T: OptStr + ?Sized> OptStr for &T {
+impl<T: OptStr + ?core::marker::Sized> OptStr for &T {
     fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
         (**self).as_opt_cow()
     }
@@ -395,7 +397,7 @@ impl core::fmt::Display for SlButtonVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "primary" => Self::Primary,
@@ -436,7 +438,7 @@ impl core::fmt::Display for SlButtonType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "button" => Self::Button,
@@ -496,7 +498,7 @@ impl core::fmt::Display for SlButtonSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "1" => Self::V1,
@@ -539,7 +541,10 @@ impl SlButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::SlButton.record();
         self.0.write_to(f, "<sl-button", "</sl-button>")
     }
@@ -994,7 +999,7 @@ pub fn preload_tags_markup(tags: &[Tag]) -> maud::Markup {
 pub fn head_markup(tags: &[Tag]) -> maud::Markup {
     maud::PreEscaped(head_tags(tags))
 }
-/// [`render_page`] with its head tags wrapped as maud markup.
+/// [`render_page`] with its head tags as maud markup.
 #[must_use]
 #[allow(dead_code)]
 pub fn render_page_markup<R>(render: impl FnOnce() -> R) -> (R, maud::Markup) {
@@ -1002,7 +1007,7 @@ pub fn render_page_markup<R>(render: impl FnOnce() -> R) -> (R, maud::Markup) {
     (out, maud::PreEscaped(head))
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

@@ -15,6 +15,7 @@ mod tests {
     use rstest::rstest;
     use sofi_compile_tests::for_maud::{
         button::{SlButton, SlButtonVariant},
+        button_acme,
         shoelace::{self, Tag, head_markup, head_tags, render_page_markup},
     };
 
@@ -22,8 +23,15 @@ mod tests {
 
     #[rstest]
     #[case::button("button", "button")]
-    fn generated_snapshot(#[case] snapshot: &str, #[case] name: &str) {
+    #[case::deprecated("deprecated", "deprecated")]
+    fn emits_maud_element_bindings(#[case] snapshot: &str, #[case] name: &str) {
         insta::assert_snapshot!(snapshot, code(name));
+    }
+
+    #[test]
+    fn renders_renamed_element_tag() {
+        let markup = maud::html! { (button_acme::SlButton::default()) };
+        assert_eq!(markup.into_string(), "<acme-button></acme-button>");
     }
 
     #[rstest]

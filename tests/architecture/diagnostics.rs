@@ -52,9 +52,9 @@ fn derives(attrs: &[Attribute], name: &str) -> bool {
         .any(|arg| arg.path().segments.last().is_some_and(|segment| segment.ident == name))
 }
 
-fn diagnostic_body(item: &syn::ImplItem) -> Option<&syn::ExprMatch> {
+fn diagnostic_body<'a>(item: &'a syn::ImplItem, method_name: &str) -> Option<&'a syn::ExprMatch> {
     let syn::ImplItem::Fn(method) = item else { return None };
-    if method.sig.ident != "diagnostic_code" || method.sig.receiver().is_none() {
+    if method.sig.ident != method_name || method.sig.receiver().is_none() {
         return None;
     }
     let syn::Stmt::Expr(Expr::Match(mapping), None) = method.block.stmts.last()? else {
@@ -63,13 +63,43 @@ fn diagnostic_body(item: &syn::ImplItem) -> Option<&syn::ExprMatch> {
     matches!(&*mapping.expr, Expr::Path(path) if path.path.is_ident("self")).then_some(mapping)
 }
 
-fn diagnostic_match<'a>(item: &'a Item, name: &Ident) -> Option<&'a syn::ExprMatch> {
+fn diagnostic_match<'a>(item: &'a Item, name: &Ident) -> Option<(&'a syn::ExprMatch, bool)> {
     let Item::Impl(block) = item else { return None };
     let syn::Type::Path(ty) = &*block.self_ty else { return None };
-    if block.trait_.is_some() || !ty.path.is_ident(name) {
+    if !ty.path.is_ident(name) {
         return None;
     }
-    block.items.iter().find_map(diagnostic_body)
+    let method = match &block.trait_ {
+        None => "diagnostic_code",
+        Some((path, _)) if path.segments.last()?.ident == "Diagnostic" => "details",
+        Some(_) => return None,
+    };
+    block
+        .items
+        .iter()
+        .find_map(|i| diagnostic_body(i, method))
+        .map(|body| (body, method == "details"))
+}
+
+// A named arm alone is not evidence: default details can carry no code or cause.
+fn explicit_details(expr: &Expr) -> bool {
+    if let Expr::MethodCall(call) = expr {
+        return match call.method.to_string().as_str() {
+            "details" => call.args.is_empty(),
+            "caused_by" | "with_related" => call.args.len() == 1,
+            "warning" | "with_help" => explicit_details(&call.receiver),
+            _ => false,
+        };
+    }
+    if let Expr::Block(block) = expr {
+        return matches!(block.block.stmts.last(), Some(syn::Stmt::Expr(value, None)) if explicit_details(value));
+    }
+    let Expr::Call(call) = expr else { return false };
+    let Expr::Path(path) = &*call.func else { return false };
+    let mut segments = path.path.segments.iter().rev();
+    segments.next().is_some_and(|s| s.ident == "coded" || s.ident == "registered")
+        && segments.next().is_some_and(|s| s.ident == "Details")
+        && call.args.first().and_then(string_literal).is_some_and(|code| looks_like_code(&code))
 }
 
 // Rust checks exhaustiveness, including nested patterns. Require named cases
@@ -150,7 +180,9 @@ fn check_enum(producers: &mut Producers<'_>, item: &syn::ItemEnum) {
         return;
     }
     // Even a malformed literal (including the empty string) is a code here.
-    let arms = mapping.into_iter().flat_map(|m| &m.arms);
+    let arms = mapping.into_iter().flat_map(|(m, details)| {
+        m.arms.iter().filter(move |arm| !details || explicit_details(&arm.body))
+    });
     for value in arms.clone().filter_map(|arm| string_literal(&arm.body)) {
         record(producers, value);
     }
@@ -173,11 +205,13 @@ fn native_cases(producers: &mut Producers<'_>, item: &syn::ItemEnum) {
     }
 }
 
-fn literal(producers: &mut Producers<'_>, text: String) {
-    if text
-        .strip_prefix("SOFI")
+fn looks_like_code(text: &str) -> bool {
+    text.strip_prefix("SOFI")
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
-    {
+}
+
+fn literal(producers: &mut Producers<'_>, text: String) {
+    if looks_like_code(&text) {
         record(producers, text);
     }
 }
@@ -287,16 +321,23 @@ mod tests {
         root,
     };
 
+    fn diagnostic_code(path: &Path) -> String {
+        assert!(fixture::is_file(path).unwrap(), "{} is not a diagnostic page", path.display());
+        path.file_name().unwrap().to_str().unwrap().strip_suffix(".md").unwrap().to_owned()
+    }
+
     #[test]
     fn producers_cover_the_explain_catalog() {
         // cli_docs checks these generated filenames against entries() exactly;
         // the CLI list, lookup and retirement locks test that same iterator.
         let repo = root();
-        let active: BTreeSet<_> = fixture::entries(repo.join("docs/diagnostics"))
+        let dir = repo.join("docs/diagnostics");
+        assert!(fixture::is_file(dir.join("index.md")).unwrap());
+        let active: BTreeSet<_> = fixture::entries(dir)
             .unwrap()
             .iter()
             .filter(|p| !p.ends_with("index.md"))
-            .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
+            .map(|path| diagnostic_code(path))
             .collect();
         let coverage = producers(&repo);
         let unknown = unregistered(&coverage, &active);
@@ -330,6 +371,18 @@ mod tests {
                     match self { Self::Old => "SOFI9997", _ => "SOFI9996" }
                 }
             }
+            #[derive(thiserror::Error)] enum Checked { Good, Forward(Other), Missing, HelpOnly, Invalid }
+            impl diagnostics::Diagnostic for Checked {
+                fn details(&self) -> Details<'_> {
+                    match self {
+                        Self::Good => Details::registered("SOFI9991"),
+                        Self::Forward(inner) => inner.details().warning(),
+                        Self::Missing => Details::default(),
+                        Self::Invalid => Details::coded(""),
+                        Self::HelpOnly => Details::default().with_help("missing"),
+                    }
+                }
+            }
             fn report() { json!({"code": "SOFI9995"}); }
         "#,
         )
@@ -338,13 +391,13 @@ mod tests {
         scan(&mut coverage, Path::new("fixture"), &file.items);
         assert_eq!(
             coverage.missing,
-            "fixture: Native::UntypedCause\nfixture: Native::New\nfixture: Typed::Added\n"
+            "fixture: Native::UntypedCause\nfixture: Native::New\nfixture: Typed::Added\nfixture: Checked::Missing\nfixture: Checked::HelpOnly\nfixture: Checked::Invalid\n"
         );
         let active = BTreeSet::from([String::from("SOFI9996")]);
         let unknown = unregistered(&coverage, &active);
         assert_eq!(
             unknown.into_iter().map(|(code, _)| code).collect::<Vec<_>>(),
-            ["SOFI9994", "SOFI9995", "SOFI9997", "SOFI9999"]
+            ["SOFI9991", "SOFI9994", "SOFI9995", "SOFI9997", "SOFI9999"]
         );
     }
 }

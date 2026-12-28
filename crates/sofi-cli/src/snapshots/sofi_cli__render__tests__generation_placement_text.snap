@@ -1,0 +1,9 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "report.stderr.join(\"\\n\")"
+---
+  × cannot generate from lib/cem.json
+  ├─▶ cannot place "../ui.rs"
+  ╰─▶ the path has a `..` component
+  help: Remove .. from the placement and choose the output root separately.
+        Run `sofi explain SOFI0515` for details.

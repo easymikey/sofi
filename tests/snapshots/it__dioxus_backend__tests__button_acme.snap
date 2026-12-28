@@ -195,7 +195,7 @@ impl core::fmt::Display for SlButtonVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "primary" => Self::Primary,
@@ -236,7 +236,7 @@ impl core::fmt::Display for SlButtonType {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "button" => Self::Button,
@@ -296,7 +296,7 @@ impl core::fmt::Display for SlButtonSize {
 #[allow(dead_code)]
 impl core::str::FromStr for SlButtonSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "1" => Self::V1,
@@ -610,8 +610,6 @@ fn write_texts(
     }
     Ok(())
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -637,7 +635,7 @@ fn write_pairs(
     Ok(())
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

@@ -1,11 +1,11 @@
 error[E0277]: `Notice` is missing required prop `icon`
-  --> tests/ui/missing_prop.rs:10:13
+  --> tests/ui/missing_prop.rs:10:59
    |
 10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice { "x" });
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^
-   |             |                                             |
-   |             |                                             required by a bound introduced by this call
-   |             set it with `icon=...`
+   |                                                           ---^^^^^^^^^^^^^^^
+   |                                                           |
+   |                                                           set it with `icon=...`
+   |                                                           required by a bound introduced by this call
    |
 help: the trait `__NoticeHasS0<&str>` is not implemented for `__NoticeUnset`
   --> tests/ui/missing_prop.rs:3:5

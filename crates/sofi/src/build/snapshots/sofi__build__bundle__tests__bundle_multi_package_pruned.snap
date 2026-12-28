@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: bundled.code
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e,t){for(let n of Object.keys(t))n!=="default"&&!Object.prototype.hasOwnProperty.call(e,n)&&Object.defineProperty(e,n,{enumerable:!0,get:()=>t[n]})}function r(e){Object.defineProperty(e,"UiButton",{enumerable:!0,get:()=>s});let n=t(o),r=t(i),a=r;class s{render(){return(0,n.html)(r.default+a.ok)}}}function i(e){n(e,t(a)),e.default=`hi:`}function a(e){Object.defineProperty(e,"ok",{enumerable:!0,get:()=>t});let t=`ok`}function o(e){Object.defineProperty(e,"html",{enumerable:!0,get:()=>t});function t(e){return e}}t(r);

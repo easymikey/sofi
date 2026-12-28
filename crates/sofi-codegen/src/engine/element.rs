@@ -197,7 +197,7 @@ pub(in crate::engine) fn emit<'a>(
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     match backend.setters() {
         Setters::Included => ssr(input, backend, content, emitter),
         Setters::Omitted => client(input, backend, content, emitter),
@@ -219,7 +219,7 @@ fn ssr<'a>(
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     let children = children(element);
     let event_reserved: &[&str] =
         if element.events.is_empty() { &[] } else { &["hx_trigger", "hx_trigger_with"] };
@@ -269,14 +269,14 @@ fn ssr<'a>(
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let buf_ty = buf.cloned().unwrap_or_else(|| format_ident!("ElementBuf"));
     let item = quote! {
-        #(#enum_items)* #doc #deprecated
+        #doc #deprecated
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
         #[must_use]
         pub struct #name(#buf_ty);
         impl #name {
             /// An element with no attribute set; equals `Default`.
             pub fn new() -> Self { Self::default() }
-            fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+            fn write_html<W: core::fmt::Write + ?core::marker::Sized>(&self, f: &mut W) -> core::fmt::Result {
                 #record_tag
                 self.0.write_to(f, #open, #close)
             }
@@ -293,7 +293,7 @@ fn ssr<'a>(
             }
         }
     };
-    (item, view)
+    (enum_items, item, view)
 }
 
 fn client<'a>(
@@ -301,7 +301,7 @@ fn client<'a>(
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
-) -> (TokenStream, ElementFields<'a>) {
+) -> (Vec<TokenStream>, TokenStream, ElementFields<'a>) {
     let NamedElement { element, name, attribute_enums, slotted, tag, .. } = input;
     let setters_mode = backend.setters();
     let vis = setters_mode.field_visibility();
@@ -377,7 +377,7 @@ fn client<'a>(
         (docs::element(element), docs::deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let item = quote! {
-        #(#enum_items)* #doc #deprecated
+        #doc #deprecated
         #[derive(Debug, Clone, Default #partial_eq)]
         #must_use
         pub struct #name #body
@@ -391,7 +391,7 @@ fn client<'a>(
             }
         }
     };
-    (item, view)
+    (enum_items, item, view)
 }
 
 fn client_names(

@@ -1,5 +1,9 @@
-//! Gather inputs and carry out a plan's effects through `sofi_fs`.
+//! Gather inputs, bound reads, stage outputs, and carry out plan effects.
+pub(crate) mod bounded;
+pub(crate) mod output;
 pub(crate) mod read;
+pub(crate) mod stage;
+pub(crate) mod watch;
 pub(crate) mod write;
 
 #[cfg(feature = "packages")]

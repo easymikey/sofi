@@ -8,10 +8,10 @@ sort_flags := "--workspace --grouped --no-format --order package,bin,test,featur
 # install git hooks and pinned tools, once after clone
 setup:
     cargo bin --install
-    cargo bin prek install --hook-type pre-commit --hook-type pre-push
+    cargo bin prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
 
 # run all local checks required before a pull request
-check: fmt-check spell lint test-all doc deps
+check: fmt-check spell lint features test-all doc deps
 
 # format the code
 fmt:
@@ -31,6 +31,10 @@ spell:
 lint:
     cargo clippy --workspace --exclude sofi-compile-tests --all-targets --all-features --locked -- -D warnings
     cargo clippy -p sofi-compile-tests --all-targets --all-features --locked -- -D warnings
+
+# check each feature combination in isolation
+features:
+    cargo bin cargo-hack check --each-feature --workspace --exclude sofi-compile-tests --locked
 
 # run fast unit and integration tests (optional filter, e.g. `just test registry` or `just test -p sofi-core`)
 test *filter:
@@ -60,35 +64,12 @@ doc:
 
 # regenerate docs/reference/cli.md from the clap definitions
 cli-docs:
-    SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
-
-# check minimal Maud consumers without compiling them
-check-features: _maud-runtime _maud-build _maud-tests
-
-# Host proc macros may use syn/full even when the target does not.
-tree := "cargo tree --locked --no-default-features --prefix none --format '{lib} {f}'"
-target := tree + ' --edges normal,no-proc-macro -p sofi --features'
-
-_maud-runtime graph=(shell(target + ' maud-macro')):
-    {{ assert(graph == 'sofi maud-macro', 'unexpected Maud runtime dependencies: ' + graph) }}
-
-_maud-build graph=(shell(target + ' axum,maud')):
-    {{ assert(graph !~ '(?m)^(clap|clap_builder|clap_complete|clap_derive|similar|prettyplease) ', 'unexpected CLI or formatting dependency') }}
-    {{ assert(graph !~ '(?m)^sofi(_codegen)? .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
-    {{ assert(graph !~ '(?m)^sofi_(core|types) .*\bcli\b', 'unexpected CLI feature') }}
-    {{ assert(graph !~ '(?m)^syn .*\bfull\b', 'unexpected syn/full on the target') }}
-
-_maud-tests graph=(shell(tree + ' -p sofi-tests --features maud --edges normal,dev,build')):
-    {{ assert(graph !~ '(?m)^(askama |sofi(_codegen|_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
+    SOFI_BLESS=1 cargo test --locked -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
 
 # check unused dependencies, licenses, bans, and sources
 deps:
     cargo bin cargo-machete
     cargo bin cargo-deny --config .config/deny.toml check licenses sources
-    just _production-bans
-
-# architecture policy applies to published production graphs, not test consumers
-_production-bans:
     cargo bin cargo-deny --exclude-dev --exclude-unpublished --config .config/deny.toml check bans
     cargo bin cargo-deny --manifest-path crates/sofi-core/Cargo.toml --exclude-dev --config .config/deny-core.toml check bans
 
@@ -98,7 +79,8 @@ release-check: doc
     cargo bin cargo-hack check --rust-version --workspace --all-features --locked
     cargo bin cargo-hack check --each-feature --locked
     cargo bin cargo-deny --config .config/deny.toml check advisories licenses sources
-    just _production-bans
+    cargo bin cargo-deny --exclude-dev --exclude-unpublished --config .config/deny.toml check bans
+    cargo bin cargo-deny --manifest-path crates/sofi-core/Cargo.toml --exclude-dev --config .config/deny-core.toml check bans
 
 # preview one crate's version; execute bumps, commits and tags locally after confirmation
 [private]
@@ -106,3 +88,24 @@ release package level mode="preview":
     {{ assert(package =~ '^[a-zA-Z0-9_-]+$', 'expected one package name') }}
     {{ assert(mode =~ '^(preview|execute)$', 'expected preview or execute') }}
     cargo bin cargo-release {{ if mode == 'execute' { '--execute --no-push --no-publish' } else { 'version' } }} --package={{quote(package)}} -- {{quote(level)}}
+
+bench_home := env('XDG_CACHE_HOME', home_directory() / '.cache') / 'sofi-benchmarks'
+bench_target := env('CARGO_TARGET_DIR', bench_home / 'target')
+criterion_home := env('CRITERION_HOME', bench_home / 'criterion')
+bench_cmd := 'CRITERION_HOME=' + quote(criterion_home) + ' cargo bench --locked --manifest-path benchmarks/Cargo.toml --target-dir ' + quote(bench_target)
+
+# time both suites without allocation tracking
+bench:
+    {{bench_cmd}}
+
+# count allocations separately with Divan
+bench-memory:
+    {{bench_cmd}} --bench mentions --features allocations
+
+# save the generation reference before changing the code
+bench-baseline:
+    {{bench_cmd}} --bench generation -- --save-baseline before
+
+# compare generation without replacing the reference
+bench-compare:
+    {{bench_cmd}} --bench generation -- --baseline before

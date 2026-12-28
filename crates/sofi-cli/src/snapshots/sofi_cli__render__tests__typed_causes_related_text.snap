@@ -1,0 +1,14 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: rendered
+---
+  × cannot run command
+  ╰─▶   × bad arguments
+        help: Check the usage line and run the subcommand with --help to see accepted values.
+              Run `sofi explain SOFI0001` for details.
+
+
+Error:
+  × unknown code
+  help: try another code
+        Run `sofi explain SOFI0002` for details.

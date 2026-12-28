@@ -6,18 +6,14 @@ use sofi_types::element::is_attribute_name;
 
 use crate::ir::{Deprecated, value::ValueType};
 
-/// Validates an attribute or named slot for direct use in markup.
-///
-/// [`FromStr`] rejects empty names, whitespace, control characters and
-/// `"'<>/={}`. Braces would introduce substitutions in macro literals.
+/// Validates an attribute or named slot for direct use in markup, rejecting whitespace, control characters, and `"'<>/={}`.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_codegen::ir::{InvalidMarkupName, MarkupName};
 /// # fn main() -> Result<(), InvalidMarkupName> {
-/// let name: MarkupName = "aria-label".parse()?;
-/// assert_eq!(name.as_str(), "aria-label");
+/// assert_eq!("aria-label".parse::<MarkupName>()?.as_str(), "aria-label");
 /// assert_eq!("data-{key}".parse::<MarkupName>(), Err(InvalidMarkupName));
 /// # Ok(())
 /// # }
@@ -127,14 +123,11 @@ impl quote::ToTokens for MarkupName {
 /// # Examples
 ///
 /// ```
-/// # use sofi_codegen::ir::InvalidMarkupName;
+/// # use sofi_codegen::ir::{Attribute, InvalidMarkupName, Nullish, ValueKind, ValueType};
 /// # fn main() -> Result<(), InvalidMarkupName> {
-/// use sofi_codegen::ir::{Attribute, Nullish, ValueKind, ValueType};
-/// let open = Attribute {
-///     name: "open".parse()?, description: None,
-///     ty: ValueType { kind: ValueKind::Boolean, nullish: Nullish::Undefined },
-///     dropped: None, default: None, deprecated: None,
-/// };
+/// let ty = ValueType { kind: ValueKind::Boolean, nullish: Nullish::Undefined };
+/// let open = Attribute { name: "open".parse()?, description: None, ty, dropped: None, default: None, deprecated: None };
+/// assert_eq!(open.name.as_str(), "open");
 /// # Ok(())
 /// # }
 /// ```

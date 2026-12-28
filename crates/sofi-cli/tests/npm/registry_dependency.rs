@@ -98,11 +98,9 @@ mod tests {
 
     #[test]
     fn a_registry_dependency_generates_what_the_library_on_disk_generates() {
-        // given pins of the kit's tree and a registry serving it
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(Some(&registry), &pins_text(&pins_of(&registry).unwrap())).unwrap();
 
-        // when sofi fetch fills the cache and sofi gen runs
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
         let generated = sofi(project.path(), "gen", &[]).unwrap();
         let by_flag = tempfile::tempdir().unwrap();
@@ -115,9 +113,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // then the output equals the one of the library read from disk, but for
-        // the header that names the manifest and the import map, which names the
-        // tree; the fixture library is renamed to the registry's name and version
         assert!(fetched.status.success(), "{}", stderr(&fetched));
         assert!(generated.status.success(), "{}", stderr(&generated));
         assert!(flagged.status.success(), "{}", stderr(&flagged));
@@ -138,7 +133,6 @@ mod tests {
 
     #[test]
     fn a_tarball_that_does_not_match_its_pin_is_refused_and_not_installed() {
-        // given a pin of the kit whose integrity is that of another package
         let registry = MiniRegistry::start(None).unwrap();
         let pins = pins_of(&registry).unwrap();
         let lit = pins
@@ -155,10 +149,8 @@ mod tests {
 
         let lit_path = lit.parse::<sofi_core::integrity::Integrity>().unwrap().cache_path();
 
-        // when sofi fetch runs
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
 
-        // then it fails naming the package and the cache holds nothing of it
         let text = stderr(&fetched);
         assert_eq!(fetched.status.code(), Some(2), "{text}");
         assert!(
@@ -172,18 +164,15 @@ mod tests {
 
     #[test]
     fn a_cached_pin_generates_without_any_registry() {
-        // given the kit's tree in the cache, and a project that has no registry
         let registry = MiniRegistry::start(None).unwrap();
         let pins = pins_text(&pins_of(&registry).unwrap());
         let project = project(Some(&registry), &pins).unwrap();
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
         std::fs::write(project.path().join(".npmrc"), "registry=http://127.0.0.1:1\n").unwrap();
 
-        // when sofi gen and sofi fetch run
         let generated = sofi(project.path(), "gen", &[]).unwrap();
         let again = sofi(project.path(), "fetch", &[]).unwrap();
 
-        // then both succeed without reaching the registry
         assert!(fetched.status.success(), "{}", stderr(&fetched));
         assert!(generated.status.success(), "{}", stderr(&generated));
         assert!(again.status.success(), "{}", stderr(&again));

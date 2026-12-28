@@ -1,7 +1,6 @@
 //! Pure file reconciliation, managed outputs, and conflict-checked Cargo features.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, btree_map};
 use core::fmt;
 use std::path::{Path, PathBuf};
 
@@ -39,17 +38,31 @@ impl ManagedOutput {
     }
 }
 
-/// What currently exists at one path on disk.
+/// Records what currently exists at one path on disk.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::reconcile::DiskEntry;
+/// assert_eq!(DiskEntry::from("mod x;".to_owned()).as_utf8(), Some("mod x;"));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DiskEntry {
     /// Valid UTF-8 file contents.
     Utf8(String),
-    /// Existing file whose bytes are not valid UTF-8 (treated as foreign).
+    /// Existing file whose bytes are not valid UTF-8.
     NonUtf8,
 }
 
 impl DiskEntry {
     /// Returns the file text if it is valid UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::DiskEntry;
+    /// assert_eq!(DiskEntry::NonUtf8.as_utf8(), None);
+    /// ```
     #[must_use]
     pub fn as_utf8(&self) -> Option<&str> {
         match self {
@@ -59,6 +72,13 @@ impl DiskEntry {
     }
 
     /// Returns `true` when this entry is UTF-8 and begins with [`GENERATED_HEADER`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::{DiskEntry, GENERATED_HEADER};
+    /// assert!(DiskEntry::from(format!("{GENERATED_HEADER}\n")).is_generated());
+    /// ```
     #[must_use]
     pub fn is_generated(&self) -> bool {
         self.as_utf8().is_some_and(|text| text.starts_with(GENERATED_HEADER))
@@ -71,13 +91,22 @@ impl From<String> for DiskEntry {
     }
 }
 
-/// Two placements both defined the same Cargo feature key.
+/// Reports incompatible definitions of the same Cargo feature key across placements.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::reconcile::FeatureConflict;
+/// let c = FeatureConflict { feature: "a".into(), existing: vec![], incoming: vec!["b".into()] };
+/// assert_eq!(FeatureConflict::DIAGNOSTIC_CODE, "SOFI0519");
+/// assert!(c.to_string().contains("\"a\""));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, thiserror::Error)]
 #[error("cargo feature {feature:?} conflicts: {existing:?} vs {incoming:?}")]
 pub struct FeatureConflict {
-    /// The colliding Cargo feature name.
+    /// Colliding Cargo feature name.
     pub feature: String,
-    /// Dependency list already present in the accumulated table.
+    /// Dependency list already present.
     pub existing: Vec<String>,
     /// Dependency list from the incoming table.
     pub incoming: Vec<String>,
@@ -112,44 +141,87 @@ impl FeatureConflict {
 pub struct FeatureTable(BTreeMap<String, Vec<String>>);
 
 impl FeatureTable {
-    /// Creates an empty feature table (the identity element of [`Self::try_merge`]).
+    /// Creates an empty feature table.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::FeatureTable;
+    /// assert!(FeatureTable::new().is_empty());
+    /// ```
     #[must_use]
     pub const fn new() -> Self {
         Self(BTreeMap::new())
     }
 
     /// Wraps an existing feature map.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    /// use sofi_types::reconcile::FeatureTable;
+    /// let table = FeatureTable::from_map(BTreeMap::new());
+    /// assert!(table.is_empty());
+    /// ```
     #[must_use]
     pub const fn from_map(map: BTreeMap<String, Vec<String>>) -> Self {
         Self(map)
     }
 
     /// Unwraps the inner feature map.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::FeatureTable;
+    /// assert!(FeatureTable::new().into_map().is_empty());
+    /// ```
     #[must_use]
     pub fn into_map(self) -> BTreeMap<String, Vec<String>> {
         self.0
     }
 
     /// Borrows the inner feature map.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::FeatureTable;
+    /// assert!(FeatureTable::new().as_map().is_empty());
+    /// ```
     #[must_use]
     pub const fn as_map(&self) -> &BTreeMap<String, Vec<String>> {
         &self.0
     }
 
     /// Returns `true` when the table defines no features.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::reconcile::FeatureTable;
+    /// assert!(FeatureTable::default().is_empty());
+    /// ```
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Merges two feature tables as an idempotent partial join-semilattice:
-    /// identical definitions (`existing == incoming`) unify cleanly, while
-    /// differing dependency lists for the same Cargo feature key fail instead
-    /// of silently overwriting.
+    /// Merges two feature tables, unifying identical definitions and rejecting conflicts.
     ///
     /// # Errors
     ///
-    /// Returns every Cargo feature key whose dependency list differs between `self` and `other`.
+    /// Returns every [`FeatureConflict`] where `self` and `other` define different dependencies.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::collections::BTreeMap;
+    /// # use sofi_types::reconcile::FeatureTable;
+    /// let a = FeatureTable::from_map(BTreeMap::from([("ui".into(), vec![])]));
+    /// assert_eq!(a.clone().try_merge(a.clone()), Ok(a));
+    /// ```
     pub fn try_merge(self, other: Self) -> Validated<Self, FeatureConflict> {
         match NonEmptyVec::try_from_iter(feature_conflicts(&self, &other)) {
             None => Ok(Self(self.0.into_iter().chain(other.0).collect())),
@@ -161,6 +233,21 @@ impl FeatureTable {
 impl fmt::Display for FeatureTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_feature_table(&self.0, f)
+    }
+}
+
+impl FromIterator<(String, Vec<String>)> for FeatureTable {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<String>)>>(iter: I) -> Self {
+        Self(BTreeMap::from_iter(iter))
+    }
+}
+
+impl IntoIterator for FeatureTable {
+    type Item = (String, Vec<String>);
+    type IntoIter = btree_map::IntoIter<String, Vec<String>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
@@ -253,7 +340,15 @@ pub struct ReconcileInput<'a> {
     pub files: &'a BTreeMap<PathBuf, String>,
 }
 
-/// One planned file write with its previous UTF-8 text, if any.
+/// Records one planned file write with its previous UTF-8 text, if any.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::reconcile::FileDiff;
+/// let diff = FileDiff { old: None, new: "pub mod ui;\n".into() };
+/// assert!(diff.old.is_none());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     /// Existing UTF-8 content on disk before this write, or `None` for a new file.
@@ -262,7 +357,14 @@ pub struct FileDiff {
     pub new: String,
 }
 
-/// Pure file-level actions required to bring disk state in line with a [`ReconcileInput`].
+/// Lists the file-level actions required to bring disk state in line with a [`ReconcileInput`].
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::reconcile::ReconcilePlan;
+/// assert!(ReconcilePlan::default().writes.is_empty());
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReconcilePlan {
     /// Wanted files that are absent or differ on disk.
@@ -275,7 +377,6 @@ pub struct ReconcilePlan {
 
 #[cfg(test)]
 impl ReconcilePlan {
-    /// Applies `writes` and `removes` to an in-memory virtual disk snapshot.
     #[must_use]
     fn apply_to_virtual_disk(
         &self,
@@ -297,41 +398,30 @@ impl ReconcilePlan {
     }
 }
 
-/// Computes the pure [`ReconcilePlan`] bringing `disk` to `want`.
-///
-/// Rejects the entire plan if any path in `want.files` already exists on `disk`
-/// without [`GENERATED_HEADER`] (including [`DiskEntry::NonUtf8`]), collecting
-/// every collision.
+/// Computes the [`ReconcilePlan`] bringing `disk` to `want`, rejecting foreign file collisions.
 ///
 /// # Errors
 ///
-/// Returns every [`ForeignFileConflict`] where a planned output path
-/// collides with a non-generated or non-UTF-8 file on `disk`.
+/// Returns every [`ForeignFileConflict`] where a planned output path collides with a non-generated file.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::{
-///     collections::{BTreeMap, BTreeSet},
-///     path::PathBuf,
-/// };
-/// use sofi_types::reconcile::{
-///     DiskEntry, GENERATED_HEADER, ManagedOutput, ReconcileInput,
-///     reconcile,
-/// };
-///
-/// let mod_text = format!("{GENERATED_HEADER} from a.json\n");
+/// # use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf};
+/// # use sofi_types::reconcile::{DiskEntry, GENERATED_HEADER, ManagedOutput, ReconcileInput, reconcile};
+/// # let mod_text = format!("{GENERATED_HEADER} from a.json\n");
+/// # let files = BTreeMap::from([(PathBuf::from("ui/mod.rs"), mod_text)]);
 /// let want = ReconcileInput {
 ///     outputs: &[ManagedOutput::ModuleDir(PathBuf::from("ui"))],
-///     files: &BTreeMap::from([(PathBuf::from("ui/mod.rs"), mod_text)]),
+///     files: &files,
 /// };
 /// let disk = BTreeMap::from([
 ///     (PathBuf::from("ui/gone.rs"), DiskEntry::from(format!("{GENERATED_HEADER} stale\n"))),
 ///     (PathBuf::from("ui/mine.rs"), DiskEntry::from("fn mine() {}".to_owned())),
 /// ]);
 /// let plan = reconcile(want, &disk)?;
-/// assert!(plan.writes.contains_key(&PathBuf::from("ui/mod.rs")));
-/// assert!(plan.removes.contains_key(&PathBuf::from("ui/gone.rs")));
+/// assert!(plan.writes.contains_key(std::path::Path::new("ui/mod.rs")));
+/// assert!(plan.removes.contains_key(std::path::Path::new("ui/gone.rs")));
 /// assert_eq!(plan.kept, BTreeSet::from([PathBuf::from("ui/mine.rs")]));
 /// # Ok::<(), sofi_types::validated::NonEmptyVec<sofi_types::reconcile::ForeignFileConflict>>(())
 /// ```
@@ -430,11 +520,11 @@ mod tests {
     use alloc::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
     use crate::reconcile::{
-        DiskEntry, FeatureConflict, FeatureTable, ForeignFileConflict, GENERATED_HEADER,
-        ManagedOutput, ReconcileInput, ReconcilePlan, is_immediate_rs_child, reconcile,
+        DiskEntry, FeatureTable, GENERATED_HEADER, ManagedOutput, ReconcileInput, ReconcilePlan,
+        is_immediate_rs_child, reconcile,
     };
 
     fn generated_file(body: &str) -> String {
@@ -447,6 +537,16 @@ mod tests {
 
     fn dir_output(dir: &str) -> ManagedOutput {
         ManagedOutput::ModuleDir(PathBuf::from(dir))
+    }
+
+    #[fixture]
+    fn ui_dir() -> ManagedOutput {
+        dir_output("ui")
+    }
+
+    #[fixture]
+    fn sample_feature_table() -> FeatureTable {
+        table(&[("sl-button", &["sl-icon"]), ("sl-icon", &[])])
     }
 
     fn files_from(files: &[(&str, String)]) -> BTreeMap<PathBuf, String> {
@@ -489,7 +589,7 @@ mod tests {
             ("ui/readme.txt", DiskEntry::from("notes".to_owned())),
         ]),
     )]
-    fn mutual_disjointness_and_idempotence_laws(
+    fn reconciles_disjoint_sets_idempotently(
         #[case] outputs: Vec<ManagedOutput>,
         #[case] files: BTreeMap<PathBuf, String>,
         #[case] disk: BTreeMap<PathBuf, DiskEntry>,
@@ -517,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn output_confinement_law() {
+    fn confines_sweeps_to_module_dir_children() {
         let want = ReconcileInput {
             outputs: &[single_output("src/mod.rs"), dir_output("kit")],
             files: &files_from(&[
@@ -538,12 +638,6 @@ mod tests {
         let plan = reconcile(want, &disk).unwrap();
         let module_dirs = BTreeSet::from([Path::new("kit")]);
 
-        assert_eq!(
-            plan.removes.keys().cloned().collect::<BTreeSet<_>>(),
-            BTreeSet::from([PathBuf::from("kit/stale.rs")])
-        );
-        assert_eq!(plan.kept, BTreeSet::from([PathBuf::from("kit/user.rs")]));
-
         assert!(
             plan.removes
                 .keys()
@@ -551,10 +645,11 @@ mod tests {
                 .all(|path| is_immediate_rs_child(path, &module_dirs)),
             "removes or kept leaked outside ModuleDir immediate .rs children"
         );
+        insta::assert_debug_snapshot!("reconcile_output_confinement_plan", plan);
     }
 
     #[test]
-    fn single_file_output_named_mod_rs_never_sweeps_siblings() {
+    fn single_file_output_leaves_siblings_untouched() {
         let want = ReconcileInput {
             outputs: &[single_output("ui/mod.rs")],
             files: &files_from(&[("ui/mod.rs", generated_file("body"))]),
@@ -569,17 +664,16 @@ mod tests {
         assert!(plan.kept.is_empty());
     }
 
-    #[test]
-    fn foreign_and_non_utf8_protection_law() {
-        let want = ReconcileInput {
-            outputs: &[single_output("a.rs"), dir_output("ui")],
-            files: &files_from(&[
-                ("a.rs", generated_file("a")),
-                ("ui/mod.rs", generated_file("mod")),
-                ("ui/ok.rs", generated_file("ok")),
-                ("ui/bin.rs", generated_file("bin")),
-            ]),
-        };
+    #[rstest]
+    fn rejects_foreign_and_non_utf8_collisions(ui_dir: ManagedOutput) {
+        let outputs = [single_output("a.rs"), ui_dir];
+        let files = files_from(&[
+            ("a.rs", generated_file("a")),
+            ("ui/mod.rs", generated_file("mod")),
+            ("ui/ok.rs", generated_file("ok")),
+            ("ui/bin.rs", generated_file("bin")),
+        ]);
+        let want = ReconcileInput { outputs: &outputs, files: &files };
         let disk = disk_from(&[
             ("a.rs", DiskEntry::from("pub fn hand_written() {}".to_owned())),
             ("ui/mod.rs", DiskEntry::from(generated_file("old mod"))),
@@ -589,21 +683,14 @@ mod tests {
         ]);
 
         let conflicts = reconcile(want, &disk).unwrap_err();
-        assert_eq!(
-            conflicts.into_vec(),
-            vec![
-                ForeignFileConflict { output: single_output("a.rs"), path: PathBuf::from("a.rs") },
-                ForeignFileConflict { output: dir_output("ui"), path: PathBuf::from("ui/bin.rs") },
-            ]
-        );
+        insta::assert_debug_snapshot!("reconcile_foreign_and_non_utf8_conflicts", conflicts);
     }
 
-    #[test]
-    fn non_utf8_sibling_in_module_dir_is_kept_and_never_deleted() {
-        let want = ReconcileInput {
-            outputs: &[dir_output("ui")],
-            files: &files_from(&[("ui/mod.rs", generated_file("m"))]),
-        };
+    #[rstest]
+    fn preserves_non_utf8_module_dir_siblings(ui_dir: ManagedOutput) {
+        let outputs = [ui_dir];
+        let files = files_from(&[("ui/mod.rs", generated_file("m"))]);
+        let want = ReconcileInput { outputs: &outputs, files: &files };
         let disk = disk_from(&[
             ("ui/mod.rs", DiskEntry::from(generated_file("m"))),
             ("ui/binary.rs", DiskEntry::NonUtf8),
@@ -611,52 +698,41 @@ mod tests {
         ]);
 
         let plan = reconcile(want, &disk).unwrap();
-        assert!(plan.writes.is_empty());
-        assert_eq!(
-            plan.removes,
-            BTreeMap::from([(PathBuf::from("ui/old.rs"), generated_file("old"))])
-        );
-        assert_eq!(plan.kept, BTreeSet::from([PathBuf::from("ui/binary.rs")]));
-
         let disk2 = plan.apply_to_virtual_disk(&disk);
         assert_eq!(disk2.get(Path::new("ui/binary.rs")), Some(&DiskEntry::NonUtf8));
+        insta::assert_debug_snapshot!("reconcile_non_utf8_sibling_kept_plan", plan);
     }
 
-    #[test]
-    fn feature_table_monoid_identity_and_associativity() {
+    #[rstest]
+    fn merges_feature_tables_associatively(sample_feature_table: FeatureTable) {
         let empty = FeatureTable::default();
-        let a = table(&[("sl-button", &["sl-icon"]), ("sl-icon", &[])]);
         let b = table(&[("sl-card", &["sl-button"])]);
         let c = table(&[("sl-dialog", &["sl-button", "sl-icon"])]);
 
-        assert_eq!(a.clone().try_merge(empty.clone()), Ok(a.clone()));
-        assert_eq!(empty.try_merge(a.clone()), Ok(a.clone()));
-
-        let left = a.clone().try_merge(b.clone()).and_then(|ab| ab.try_merge(c.clone()));
-        let right = b.try_merge(c).and_then(|bc| a.try_merge(bc));
-        assert_eq!(left, right);
         assert_eq!(
-            left.unwrap().to_string(),
-            "[features]\n\"sl-button\" = [\"sl-icon\"]\n\"sl-card\" = [\"sl-button\"]\n\"sl-dialog\" = [\"sl-button\", \"sl-icon\"]\n\"sl-icon\" = []"
+            sample_feature_table.clone().try_merge(empty.clone()),
+            Ok(sample_feature_table.clone())
         );
+        assert_eq!(empty.try_merge(sample_feature_table.clone()), Ok(sample_feature_table.clone()));
+
+        let left = sample_feature_table
+            .clone()
+            .try_merge(b.clone())
+            .and_then(|ab| ab.try_merge(c.clone()));
+        let right = b.try_merge(c).and_then(|bc| sample_feature_table.try_merge(bc));
+        assert_eq!(left, right);
+        insta::assert_snapshot!("reconcile_feature_table_merged", left.unwrap().to_string());
     }
 
     #[test]
-    fn feature_table_unifies_identical_keys_and_rejects_differing_keys() {
+    fn rejects_conflicting_feature_dependencies() {
         let left = table(&[("sl-button", &["sl-icon"]), ("sl-card", &[])]);
         let right = table(&[("sl-button", &["sl-icon"]), ("sl-card", &["sl-badge"])]);
 
         assert_eq!(left.clone().try_merge(left.clone()), Ok(left.clone()));
 
         let conflicts = left.try_merge(right).unwrap_err();
-        assert_eq!(
-            conflicts.into_vec(),
-            vec![FeatureConflict {
-                feature: "sl-card".to_owned(),
-                existing: vec![],
-                incoming: vec!["sl-badge".to_owned()],
-            }]
-        );
+        insta::assert_debug_snapshot!("reconcile_feature_table_conflict", conflicts);
         assert_eq!(FeatureTable::new().to_string(), "");
     }
 }

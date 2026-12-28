@@ -83,17 +83,22 @@ fn style_builder(
             /// No declarations.
             #[must_use]
             pub fn new() -> Self {
-                Self::default()
+                <Self as ::core::default::Default>::default()
             }
 
             #[must_use]
-            fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+            fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
                 let value = value.to_string();
-                if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-                    self.0.retain(|(existing, _)| *existing != name);
-                    self.0.push((name, value));
+                if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+                    return self;
                 }
-                self
+                Self(
+                    self.0
+                        .into_iter()
+                        .filter(|(existing, _)| *existing != name)
+                        .chain(::core::iter::once((name, value)))
+                        .collect(),
+                )
             }
             #(#setters)*
         }
@@ -397,7 +402,7 @@ fn token_declarations(tokens: &Seen<String>, name: impl Fn(&str) -> String) -> T
         return TokenStream::new();
     }
     let mut taken = Names::default();
-    let consts = tokens.keys().map(|token| {
+    let consts = tokens.iter().map(|token| {
         let ident = format_ident!("{}", taken.fresh(&name(token)));
         let doc = format!(" CSS custom property `{}`.", docs::code(token));
         let css_ident = sheet::css_identifier(token);
@@ -430,7 +435,7 @@ pub(in crate::engine) fn bundle_tokens(css: &[String]) -> TokenStream {
         &format_ident!("Theme"),
         "Theme classes declared by the bundled CSS.",
         "The class name to put on a theme container.",
-        themes.keys().map(|(name, class)| (name.as_str(), class.as_str(), None)),
+        themes.iter().map(|(name, class)| (name.as_str(), class.as_str(), None)),
     );
     quote! { #tokens #theme }
 }
@@ -515,6 +520,7 @@ fn enum_values<'a>(
 }
 
 #[cfg(test)]
+#[cfg(feature = "pretty")]
 mod tests {
     use quote::format_ident;
 
@@ -525,27 +531,15 @@ mod tests {
 
     #[test]
     fn style_builder_reserves_private_set_helper_and_delegates_setters() {
-        let props = [
-            CssCustomProperty {
-                name: "--x-set".to_owned(),
-                description: String::new(),
-                syntax: None,
-                default: None,
-            },
-            CssCustomProperty {
-                name: "--x-color".to_owned(),
-                description: String::new(),
-                syntax: None,
-                default: None,
-            },
-        ];
+        let props = ["--x-set", "--x-color"].map(|name| CssCustomProperty {
+            name: name.to_owned(),
+            description: String::new(),
+            syntax: None,
+            default: None,
+        });
         let mut taken = TypeNames::default();
-        let code =
-            style_builder("x", &format_ident!("XWidget"), &props, (&mut taken, None)).to_string();
-        assert!(code.contains("fn set (mut self"), "{code}");
-        assert!(code.contains("pub fn set_2 (self"), "{code}");
-        assert!(code.contains("self . set (\"--x-set\" , value)"), "{code}");
-        assert!(code.contains("pub fn color (self"), "{code}");
-        assert!(code.contains("self . set (\"--x-color\" , value)"), "{code}");
+        let tokens = style_builder("x", &format_ident!("XWidget"), &props, (&mut taken, None));
+        let formatted = prettyplease::unparse(&syn::parse2::<syn::File>(tokens).unwrap());
+        insta::assert_snapshot!("style_builder_reserves_private_set_helper", formatted);
     }
 }

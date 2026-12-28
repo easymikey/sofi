@@ -27,7 +27,10 @@ pub use crate::{
         generate::{
             RunOptions,
             libraries::GenerationJob,
-            work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
+            work::{
+                AssetSource, CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs,
+                Stylesheets,
+            },
         },
         vendor::{
             VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite,

@@ -4,13 +4,12 @@ use std::path::{Path, PathBuf};
 
 use sofi_types::{
     package_name::PackageName,
-    range::{ParseError, Range, Version},
+    range::{ParseError, Version},
 };
 
 use crate::{
     command::Command,
     config::{Config, Section},
-    diagnostics,
     npmrc::Registries,
     plan::{Plan, Project, Resolvable, answer::Resolved},
     report::{Format, IntoReport, Report},
@@ -18,13 +17,11 @@ use crate::{
 };
 
 /// Tells where each pin stands against the newest version offered.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Outdated {
     /// The config file to read
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the entries are printed
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
@@ -35,7 +32,7 @@ impl Command for Outdated {
             .config(&path) //                                                effect: sofi.toml
             .try_map(|config| LatestVersions::from_config(config, &path)) // pure:   the config has entries
             .resolve() //                                                    effect: packuments of the newest trees
-            .map(VersionReport::from_resolution) //                          pure:   Resolved<LatestVersions> -> VersionReport
+            .map(VersionReport) //                                           pure:   Resolved<LatestVersions> -> VersionReport
             .report() //                                                     pure:   VersionReport -> Report
     }
 
@@ -45,19 +42,27 @@ impl Command for Outdated {
 }
 
 /// Why nothing can be said to be outdated.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The config file has no entry that a registry serves.
     #[error("{} has no registry entries under {}", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(code(SOFI0908), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The config file.
         path: PathBuf,
     },
     /// The range that asks for any version cannot be read.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Range(#[from] ParseError),
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::NoEntries { .. } => Details::registered("SOFI0908"),
+            Self::Range(inner) => inner.details(),
+        }
+    }
 }
 
 /// A config that has registry entries, to be searched for the newest version of each.
@@ -66,12 +71,12 @@ pub enum Error {
 struct LatestVersions {
     config: Config,
     /// Any version: the search takes the `latest` tag, else the highest.
-    any_version: Range,
+    any_version: Requirement,
 }
 
 impl LatestVersions {
     fn from_config(config: Config, path: &Path) -> Result<Self, Error> {
-        let any_version = "*".parse::<Range>()?;
+        let any_version = Requirement { range: "*".parse()?, by: Requester::Project };
         (!config.requirements().is_empty())
             .then(|| Self { config, any_version })
             .ok_or_else(|| Error::NoEntries { path: path.to_owned() })
@@ -81,11 +86,10 @@ impl LatestVersions {
 impl Resolvable for LatestVersions {
     /// The entries asked for any version, whatever range the file gives them.
     fn requirements(&self) -> Requirements {
-        let any_version = Requirement { range: self.any_version.clone(), by: Requester::Project };
         self.config
             .requirements()
             .iter()
-            .map(|(name, _)| (name.clone(), any_version.clone()))
+            .map(|(name, _)| (name.clone(), self.any_version.clone()))
             .collect()
     }
 
@@ -100,82 +104,68 @@ impl Resolvable for LatestVersions {
 }
 
 /// Where the pin of an entry stands against the newest version offered.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum VersionStatus {
-    Current { pinned: Version },
-    Behind { pinned: Version, newest: Version },
-    Unpinned { newest: Version },
+#[derive(Debug)]
+enum VersionStatus<'a> {
+    Current { pinned: &'a Version, newest: &'a Version },
+    Behind { pinned: &'a Version, newest: &'a Version },
+    Unpinned { newest: &'a Version },
 }
 
-impl VersionStatus {
+impl<'a> VersionStatus<'a> {
     /// The standing of entry `name`, if the search found a version for it.
     fn compare(
         name: &PackageName,
-        pinned_versions: &PreferredVersions,
-        resolution: &Resolution,
+        pinned_versions: &'a PreferredVersions,
+        resolution: &'a Resolution,
     ) -> Option<Self> {
-        let newest = resolution.get(name)?.version.clone();
+        let newest = &resolution.get(name)?.version;
         Some(match pinned_versions.get(name) {
-            Some(pinned) if *pinned >= newest => Self::Current { pinned: pinned.clone() },
-            Some(pinned) => Self::Behind { pinned: pinned.clone(), newest },
+            Some(pinned) if pinned >= newest => Self::Current { pinned, newest },
+            Some(pinned) => Self::Behind { pinned, newest },
             None => Self::Unpinned { newest },
         })
     }
 
-    fn text(&self, name: &PackageName) -> String {
+    fn text(self, name: &PackageName) -> String {
         match self {
-            Self::Current { pinned } => format!("{name} {pinned} up to date"),
+            Self::Current { pinned, .. } => format!("{name} {pinned} up to date"),
             Self::Behind { pinned, newest } => format!("{name} {pinned} -> {newest}"),
             Self::Unpinned { newest } => format!("{name} not pinned, newest {newest}"),
         }
     }
 
     /// The same four keys in each line, `pinned` being `null` without a pin.
-    fn json(&self, name: &PackageName) -> String {
-        let (kind, pinned, newest) = self.json_fields();
-        serde_json::json!({ "kind": kind, "name": name.as_str(), "pinned": pinned, "newest": newest })
-            .to_string()
-    }
-
-    /// The `kind` of its JSON line, the pin and the newest version.
-    const fn json_fields(&self) -> (&'static str, Option<&Version>, &Version) {
-        match self {
-            Self::Current { pinned } => ("current", Some(pinned), pinned),
+    fn json(self, name: &PackageName) -> String {
+        let (kind, pinned, newest) = match self {
+            Self::Current { pinned, newest } => ("current", Some(pinned), newest),
             Self::Behind { pinned, newest } => ("outdated", Some(pinned), newest),
             Self::Unpinned { newest } => ("unpinned", None, newest),
-        }
+        };
+        serde_json::json!({ "kind": kind, "name": name.as_str(), "pinned": pinned, "newest": newest })
+            .to_string()
     }
 }
 
 /// Everything `sofi outdated` says: a standing per registry entry.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct VersionReport {
-    entries: Vec<(PackageName, VersionStatus)>,
-}
-
-impl VersionReport {
-    /// The pins are those of the config file, not those the search picked.
-    fn from_resolution(resolved: Resolved<LatestVersions>) -> Self {
-        let (LatestVersions { config, .. }, resolution) = resolved.into_parts();
-        let pinned_versions = config.preferred_versions();
-        let status = |name| VersionStatus::compare(name, pinned_versions, &resolution);
-        let entries = config
-            .requirements()
-            .iter()
-            .filter_map(|(name, _)| Some((name.clone(), status(name)?)))
-            .collect();
-        Self { entries }
-    }
-}
+struct VersionReport(Resolved<LatestVersions>);
 
 impl IntoReport for VersionReport {
     fn report(self, format: Format) -> Report {
-        let line = |(name, status): &(PackageName, VersionStatus)| match format {
-            Format::Text => status.text(name),
-            Format::Json => status.json(name),
-        };
-        Report { lines: self.entries.iter().map(line).collect(), ..Report::default() }
+        let (LatestVersions { config, .. }, resolution) = self.0.into_parts();
+        let pinned_versions = config.preferred_versions();
+        let status_of = |name| VersionStatus::compare(name, pinned_versions, &resolution);
+        let lines = config
+            .requirements()
+            .iter()
+            .filter_map(|(name, _)| Some((name, status_of(name)?)))
+            .map(|(name, status)| match format {
+                Format::Text => status.text(name),
+                Format::Json => status.json(name),
+            })
+            .collect();
+        Report { lines, ..Report::default() }
     }
 }
 
@@ -298,6 +288,20 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         Ok(())
     }
 
+    #[rstest]
+    #[case::ahead("3.4.0")]
+    #[case::same_precedence("3.3.1+local")]
+    fn guarantee_current_json_reports_the_actual_registry_version(#[case] pin: &str) {
+        let answers = responses(&CONFIG.replace("3.3.1", pin)).unwrap();
+        let report =
+            round_report(run(outdated(Format::Json), &answers, Verbosity::Normal)).unwrap();
+        let row: serde_json::Value = serde_json::from_str(&report.lines[1]).unwrap();
+        assert_eq!(
+            row,
+            serde_json::json!({"kind":"current", "name":"lit", "pinned":pin, "newest":"3.3.1"})
+        );
+    }
+
     #[test]
     fn a_config_without_entries_is_refused_with_the_way_to_add_one() -> TestResult {
         let library = "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n";
@@ -315,7 +319,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             ]
         );
         let none = Error::NoEntries { path: "sofi.toml".into() };
-        let help = miette::Diagnostic::help(&none).map(|help| help.to_string());
+        let help = crate::diagnostics::Diagnostic::help(&none).map(|help| help.to_string());
         assert_eq!(help, Some("run sofi add <package> to add a library".to_owned()));
         Ok(())
     }

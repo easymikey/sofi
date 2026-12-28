@@ -19,12 +19,10 @@ path = "main.rs"
 
 [features]
 maud = ["dep:maud", "sofi/maud", "sofi-compile-tests/maud"]
-askama = ["dep:askama", "sofi/askama", "sofi-compile-tests/askama"]
 leptos = ["sofi/leptos"]
 dioxus = ["sofi/dioxus"]
 
 [dependencies]
-askama = { workspace = true, features = ["derive"], optional = true }
 maud = { version = "0.27", optional = true }
 
 [dev-dependencies]

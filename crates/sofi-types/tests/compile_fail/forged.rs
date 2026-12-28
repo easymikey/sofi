@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use sofi_types::{
     element::TagName,
-    exports::{ExportSubpath, PackagePath},
+    exports::PackagePath,
     integrity::Integrity,
     package_json::{CaseFoldedPath, Dependencies},
     package_name::{PackageName, PackageScope},
@@ -16,10 +16,6 @@ fn name() -> PackageName {
 
 fn scope() -> PackageScope {
     PackageScope("@lit".into())
-}
-
-fn subpath() -> ExportSubpath {
-    ExportSubpath(".".into())
 }
 
 fn shipped() -> PackagePath {

@@ -11,47 +11,52 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
 //! let _ = kitgen::maud_html!(kit; x-panel style;);
 //! ```
+//! ```compile_fail,E0277
+//! // Even a valid swap literal cannot bypass a declared boolean setter.
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+//! let _ = kitgen::maud_html!(kit; hx-swap hx-swap="delete";);
+//! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button hx-"bad injected";);
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buttonx {});
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button labelx="x" {});
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button #first #second {});
 //! ```
 //! ```compile_fail,E0277
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button variant="danger" {});
 //! ```
 //! ```compile_fail,E0277
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button tabindex="wide";);
 //! ```
 //! ```compile_fail,E0308
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button disabled[Some(true)];);
 //! ```
 //! ```
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
 //! ```
 //! ```compile_fail
 //! // A near miss of a generated tag stays a typo (`did you mean `ui-button`?`), not a local component.
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buton {});
 //! ```
 #[cfg(feature = "used-bundle")]
 #[allow(clippy::enum_variant_names, reason = "generated Tag variants share their manifest prefix")]
 pub mod bindings {
-    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+    include!(concat!(env!("OUT_DIR"), "/multi/bundle.rs"));
 }
 #[cfg(all(test, feature = "used-bundle"))]
 mod mixed_fragment;
@@ -109,8 +114,41 @@ mod mixed_fragment;
 /// #[kitgen::component(props)]
 /// fn bad(props: &ByRefProps<'_>) -> maud::Markup { maud::Render::render(props.text) }
 /// ```
-#[cfg(all(doctest, feature = "experimental-components"))]
+#[cfg(doctest)]
 struct ComponentCompileFail;
+
+/// A declared string setter must not bypass strict swap validation.
+/// ```compile_fail
+/// mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+/// let _ = kitgen::maud_html!(htmx; kit; x-panel hx-swap="anything";);
+/// ```
+/// Even in strict mode a validated swap cannot bypass a declared boolean setter.
+/// ```compile_fail,E0277
+/// mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+/// let _ = kitgen::maud_html!(htmx; kit; hx-swap hx-swap="delete";);
+/// ```
+/// The explicit import keeps strict checks when a Maud glob also supplies `Render`.
+/// ```compile_fail
+/// kitgen::ui!(htmx);
+/// mod view {
+///     use crate::ui::{html, Markup};
+///     use maud::*;
+///     pub fn demo() -> Markup {
+///         html! { starter-notice hx-swap="innerHtml" { ("Text".render()) } }
+///     }
+/// }
+/// # fn main() { let _ = view::demo(); }
+/// ```
+#[cfg(all(doctest, feature = "htmx"))]
+struct StrictSwapCompileFail;
+
+#[cfg(doctest)]
+#[doc = concat!(
+    "```\n",
+    include_str!("../../../crates/sofi/src/maud_delete_form.rs"),
+    "# fn main() { let _ = delete_form(); }\n```",
+)]
+struct DeleteForm;
 
 /// Full Shoelace fixture.
 pub mod library {
@@ -118,7 +156,7 @@ pub mod library {
 }
 /// A second kit with renamed tags.
 pub mod ui {
-    kitgen::include_ui!(ui);
+    kitgen::include_ui!(ui, "/button.rs");
 }
 /// Public consumer API; generated helpers remain local to the defining crate.
 pub fn form() -> maud::Markup {
@@ -131,6 +169,14 @@ mod tests {
     mod kit {
         include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
     }
+    #[test]
+    fn sized_builder_does_not_shadow_the_schema_trait_bound() {
+        mod sized {
+            include!(concat!(env!("OUT_DIR"), "/sized.rs"));
+        }
+        let _: maud::Markup = kitgen::maud_html!(sized; ui-sized;);
+    }
+
     #[test]
     fn own_class_preserves_shorthand() {
         assert_eq!(
@@ -268,7 +314,6 @@ mod tests {
         let markup = kitgen::maud_html!(reserved; x-tabs new="new" to-string="text" {});
         assert_eq!(markup.0, r#"<x-tabs new="new" to-string="text"></x-tabs>"#);
     }
-    #[cfg(feature = "experimental-components")]
     #[test]
     fn local_components_lower_to_render_builders() {
         mod kit {
@@ -357,6 +402,17 @@ mod tests {
                 .0
         );
     }
+    #[test]
+    fn mixed_slots_accept_an_explicit_default_on_native_and_custom_children() {
+        let _: maud::Markup = kitgen::maud_html!(kit;
+            x-panel {
+                span slot="" {}
+                x-panel slot="";
+                x-panel slot="style";
+            }
+        );
+    }
+
     #[test]
     fn named_slot_only_element_accepts_children_block() {
         let actual = library::html! {

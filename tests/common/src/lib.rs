@@ -1,5 +1,4 @@
 //! Integration fixtures for Sofi and its CLI.
-
 pub mod fixture;
 
 use std::{
@@ -8,11 +7,7 @@ use std::{
     sync::mpsc,
 };
 
-/// A server on a free port that answers its first request with `answer` and
-/// sends that request's head to the receiver.
-///
-/// # Errors
-/// Returns an error if the loopback socket cannot be bound or queried.
+/// Starts a loopback server that replies to its first request with `answer` and yields the request head.
 pub fn serve_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -21,7 +16,6 @@ pub fn serve_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
     Ok((port, head_rx))
 }
 
-/// Sends the lowercased request head to the test before writing the response.
 fn capture_request_and_reply(
     listener: &TcpListener,
     response: &str,
@@ -37,11 +31,7 @@ fn capture_request_and_reply(
     stream.write_all(response.as_bytes())
 }
 
-/// Serve registry requests until the test process exits. Returns the base URL.
-/// The handler receives that URL, the request path and the authorization header.
-///
-/// # Errors
-/// Returns an error if the loopback socket cannot be bound or queried.
+/// Serves registry requests on loopback until exit and returns the base URL.
 pub fn serve_registry(
     answer: impl Fn(&str, &str, Option<&str>) -> (&'static str, Vec<u8>) + Send + 'static,
 ) -> io::Result<String> {

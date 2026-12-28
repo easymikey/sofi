@@ -34,7 +34,7 @@ deny = [
     { crate = "ureq", wrappers = ["sofi-cli"], reason = "HTTP belongs strictly in the CLI shell" },
     { crate = "ureq-proto", wrappers = ["ureq"], reason = "HTTP protocol helpers belong behind ureq" },
     { crate = "tar", wrappers = ["sofi-cli"], reason = "tarball extraction belongs strictly in the CLI shell" },
-    { crate = "flate2", wrappers = ["sofi-cli"], reason = "gzip decompression belongs strictly in the CLI shell" },
+    { crate = "flate2", wrappers = ["sofi-cli", "sofi"], reason = "gzip belongs in the CLI shell and the optional build adapter" },
     { crate = "reqwest", reason = "only ureq in sofi-cli performs HTTP" },
     { crate = "hyper", reason = "only ureq in sofi-cli performs HTTP" },
     { crate = "curl", reason = "only ureq in sofi-cli performs HTTP" },
@@ -55,7 +55,6 @@ deny = [
     { crate = "duct", reason = "the build host invokes rustfmt directly" },
     { crate = "xshell", reason = "the build host invokes rustfmt directly" },
     { crate = "subprocess", reason = "the build host invokes rustfmt directly" },
-    { crate = "sofi-fs", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and build library access the filesystem" },
     # The build adapter and CLI share the pure config reader. Neither library may depend on the CLI.
     { crate = "sofi", wrappers = ["sofi-cli"], reason = "sofi-core never depends on codegen" },
     { crate = "sofi-core", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and the optional build adapter read shared project configuration" },

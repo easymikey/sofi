@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+### Features
+
+- **config:** Support `[package.metadata.sofi]` in `Cargo.toml` with external `sofi.lock` transitive `sha512` pins and automatic `package.json` CSS/script inference
+- **auth:** Support `SOFI_REGISTRY_TOKEN`, `SOFI_REGISTRY_AUTH`, and `SOFI_REGISTRIES_<NAME>_*` environment registry authentication without `.npmrc`
+- **build:** Auto-fetch missing pinned packages during online `cargo build`, `cargo run`, and `sofi build`
+- **build,axum:** Add `sofi::build::emit_axum_bundle`, `sofi::build::sync_used_bundle_axum`, `ui::scripts_markup()`, build-time `.gz` pre-compression, and `Vary: Accept-Encoding` immutable caching in `ui::assets_router()`
+- **maud:** Add `sofi::ui!`, `sofi::ui!(pub)` / `sofi::ui!(pub htmx)` for cross-crate workspace UI modules, and `*-kit-*` / `*-ui-*` local Rust component tags in `html!`
+- **cli:** Diff resolved custom event `detail` payloads in `sofi diff` and verify vendor output ownership before pruning stale files
+
+### Changed
+
+- **architecture:** Fold internal `sofi-fs` staging, output snapshot, and watch adapters into `sofi/src/files/` (clean 6-crate workspace DAG) behind a narrow `sofi::cli_files` seam with per-module AST filesystem isolation in `tests/architecture.rs`
+
+### Performance
+
+- **bundle:** Prune unused ESM exports and annotate pure module initializers (`@__PURE__`) for `oxc_minifier` cascade dead-code elimination
+- **bundle:** Minify Lit ``css`...` `` tagged template literals via `css-tokenize` during JS bundling
+
+### Fixes
+
+- **model:** Close external CEM superclass/mixin chains, retain manifest scopes across lazy TypeScript evaluation, and bound union cross-products
+- **maud:** Preserve default slots in mixed schemas, keep callback lifetime binders, support `Cow<'_, str>` lifetimes and owned/borrowed `class` defaults on component props, and tighten `html!` attribute spans
+- **vendor,registry:** Reject symlinks at vendor output roots, incomplete stylesheet cache entries, and null npm metadata identity fields
 
 ## [0.7.0] - 2026-12-22
 
@@ -113,6 +137,9 @@
 - **cli:** Add `init`, `add`, `update`, `remove`, `prune`, `pins`, `why`, `fetch`, and `vendor` with SHA-512 pins and `.npmrc` tokens
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/easymikey/sofi/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/easymikey/sofi/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/easymikey/sofi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/easymikey/sofi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0

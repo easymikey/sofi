@@ -11,93 +11,91 @@ use alloc::{
 };
 use std::path::{Path, PathBuf};
 
-use sofi_types::codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob};
+use sofi_types::{
+    codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
+    import_base::ImportBase,
+    package_name::{PackageId, PackageName},
+    pin::Pins,
+};
 
 use crate::{
     command::{
         Command,
+        generate::libraries::{GenerationProject, PlannedJobs},
         generate::work::{
-            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations,
+            AssetSource, CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs,
+            Stylesheets,
         },
     },
+    config::VendorConfig,
     diagnostics,
     plan::{Plan, Project, answer::Generated},
     report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report, WritePolicy},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
-#[derive(Debug, Clone, clap::Args)]
+///
+/// [`crate::execute`] accepts only [config jobs](Self::uses_config_jobs). The
+/// CLI handles explicit manifests separately; passing them to the planner
+/// returns an error before any requests are made.
+///
+/// # Examples
+/// ```
+/// use sofi_core::{cli::Generate, event::Verbosity, Responses, Round, execute};
+/// let explicit = Generate { manifests: vec!["cem.json".into()], ..Generate::default() };
+/// let round = execute(explicit, &Responses::default(), Verbosity::Normal);
+/// assert!(matches!(round, Round::Done { result: Err(_), .. }));
+/// ```
+#[derive(Debug, Clone)]
 pub struct Generate {
     /// One or more custom-elements.json paths. Requires `--output`
-    #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
     pub manifests: Vec<PathBuf>,
     /// Output directory, or a `.rs` file when there is one manifest
-    #[arg(short, long, help_heading = "Output")]
     pub output: Option<PathBuf>,
-    /// What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `askama` (`askama::FastWritable` / `HtmlSafe`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
-    #[arg(long, value_enum, help_heading = "Output")]
+    /// What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
     pub backend: Option<Backend>,
     /// How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
-    #[arg(long, value_enum, help_heading = "Output")]
     pub layout: Option<Layout>,
     /// How the page loads the library: `import-map` generates import map and module script helpers, `bundle` leaves loading to the library's bundle [default: import-map]
-    #[arg(long, value_enum, help_heading = "Output")]
     pub loader: Option<Loader>,
     /// With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
-    #[arg(long, help_heading = "Output")]
     pub print_features: bool,
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
-    #[arg(long, help_heading = "Output")]
     pub types: Option<PathBuf>,
     /// Optional metadata and serialization in generated bindings.
-    #[command(flatten)]
     pub bindings: BindingOptions,
     /// CSS files whose `--*` custom properties become `pub mod tokens` constants
-    #[arg(long = "tokens", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., help_heading = "Output")]
     pub tokens: Vec<PathBuf>,
     /// Only elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
-    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
     pub only: Vec<TagGlob>,
     /// Skip elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
-    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
     pub except: Vec<TagGlob>,
     /// Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). The first rule that matches renames the tag; Rust names keep the original tag
-    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_name = "FROM=TO", help_heading = "Select elements")]
     pub rename: Vec<RenameRule>,
     /// Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
-    #[arg(long, value_name = "PREFIX", help_heading = "Select elements")]
     pub strip_prefix: Option<String>,
     /// Tree-shake generated bindings to components used in project sources
-    #[arg(long, help_heading = "Select elements")]
     pub used: bool,
     /// Read manifests from `[dependencies]` entries with an `output`. Use `version` for a registry package or `path` for a local directory. A package used only for vendoring can omit both the manifest and `output`
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml", help_heading = "Config")]
     pub config: PathBuf,
     /// Write nothing; exit 1 with a diff for each output that differs from the generated code
-    #[arg(long, conflicts_with_all = ["vscode_data", "css_data"], help_heading = "Report")]
     pub check: bool,
     /// How diagnostics and drift are printed: `text` on stderr, or `json` for one object per line on stdout
-    #[arg(long, value_enum, default_value_t = Format::Text, help_heading = "Report")]
     pub format: Format,
     /// Also write VS Code `html.customData` JSON for the elements to this file
-    #[arg(long, value_name = "PATH", help_heading = "Custom data")]
     pub vscode_data: Option<PathBuf>,
     /// Also write VS Code `css.customData` JSON (custom properties, parts as pseudo-elements) to this file
-    #[arg(long, value_name = "PATH", help_heading = "Custom data")]
     pub css_data: Option<PathBuf>,
     /// The package cache to read dependency types from; for tests
-    #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
 }
 
 /// Optional metadata and serialization in generated bindings.
-#[derive(Debug, Clone, Copy, Default, clap::Args)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct BindingOptions {
-    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
-    #[arg(long, help_heading = "Output")]
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`)
     pub meta: bool,
     /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
-    #[arg(long, help_heading = "Output")]
     pub serde: bool,
 }
 
@@ -125,16 +123,30 @@ pub struct RunOptions {
     pub format: Format,
 }
 
-/// The jobs, asked of the generator, and how to report what it says.
-#[derive(Debug)]
-pub(in crate::command) struct GenerationPlan {
-    pub(in crate::command) request: CodegenRequest,
-    pub(in crate::command) run: RunOptions,
-}
-
-impl Generations for GenerationPlan {
-    fn request(&self) -> CodegenRequest {
-        self.request.clone()
+impl Default for Generate {
+    fn default() -> Self {
+        Self {
+            manifests: Vec::new(),
+            output: None,
+            backend: None,
+            layout: None,
+            loader: None,
+            print_features: false,
+            types: None,
+            only: Vec::new(),
+            except: Vec::new(),
+            rename: Vec::new(),
+            strip_prefix: None,
+            config: "sofi.toml".into(),
+            check: false,
+            format: Format::Text,
+            vscode_data: None,
+            css_data: None,
+            cache: None,
+            bindings: BindingOptions::default(),
+            tokens: Vec::new(),
+            used: false,
+        }
     }
 }
 
@@ -147,26 +159,12 @@ impl Command for Generate {
             html: self.vscode_data.clone().filter(|_| !self.check),
             css: self.css_data.clone().filter(|_| !self.check),
         };
-        let config = self.config.clone();
         let used = self.used;
-        self.generation_jobs(project) //                  pure and effects: the jobs of the config file
-            .map(move |planned| GenerationPlan {
-                request: CodegenRequest {
-                    config,
-                    jobs: planned.jobs,
-                    custom_data,
-                    format: run.format,
-                    used: used || planned.vendor_used,
-                    skip_vendor_dir: planned.vendor_dir,
-                    scan: planned.vendor_scan,
-                    data_attributes: planned.data_attributes,
-                    bundle_url: None,
-                    stylesheet_urls: None,
-                },
-                run,
-            }) //                      pure:   the jobs, asked of the generator
-            .generate() //             effect: what each job would write
-            .map(generation_report) // pure:   Generated<GenerationPlan> -> Report
+        let mode = GenerationMode::Generate { format: run.format, custom_data };
+        self.generation_jobs(project)
+            .map(move |planned| (planned.into_request(used, mode), run))
+            .generate()
+            .map(generation_report)
             .report()
     }
 
@@ -175,22 +173,78 @@ impl Command for Generate {
     }
 }
 
-/// The report of what the generator answered.
-fn generation_report(generated: Generated<GenerationPlan>) -> Report {
-    let (generation, response) = generated.into_parts();
-    generation.report(response)
+pub(in crate::command) enum GenerationMode<'a> {
+    Generate { format: Format, custom_data: CustomDataOutputs },
+    Sync(Option<&'a crate::exchange::VendorOutcome>),
 }
 
-impl GenerationPlan {
-    pub(in crate::command) fn report(
-        self,
-        response: Result<CodegenResponse, Vec<String>>,
-    ) -> Report {
-        match response {
-            Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-            Ok(response) => self.run.report_response(response),
+fn asset_source(
+    name: &PackageName,
+    libraries: &mut BTreeMap<PackageName, PathBuf>,
+    pins: &Pins,
+) -> Option<AssetSource> {
+    if let Some(dir) = libraries.remove(name) {
+        return Some(AssetSource::Directory(dir));
+    }
+    let pin = pins.get(name)?;
+    Some(AssetSource::Registry(PackageId::from((name, pin)), pin.integrity.clone()))
+}
+
+fn configured_stylesheets(project: &mut GenerationProject) -> Stylesheets {
+    let packages = project
+        .asset_order
+        .iter()
+        .filter_map(|name| {
+            let paths = project.assets.remove(name)?;
+            let source = asset_source(name, &mut project.libraries, &project.config.pins)?;
+            Some((source, paths))
+        })
+        .collect();
+    Stylesheets::Configured { url_prefix: url_prefix(project.vendor.as_ref()), packages }
+}
+
+pub(in crate::command) fn url_prefix(vendor: Option<&VendorConfig>) -> String {
+    vendor
+        .and_then(|v| v.url_prefix.as_ref())
+        .map(ImportBase::as_str)
+        .unwrap_or("/vendor")
+        .to_owned()
+}
+
+impl PlannedJobs {
+    pub(in crate::command) fn into_request(
+        mut self,
+        used: bool,
+        mode: GenerationMode<'_>,
+    ) -> CodegenRequest {
+        let (format, custom_data, outcome) = match mode {
+            GenerationMode::Generate { format, custom_data } => (format, custom_data, None),
+            GenerationMode::Sync(outcome) => (Format::Text, CustomDataOutputs::default(), outcome),
+        };
+        let stylesheets = match outcome {
+            Some(outcome) => Stylesheets::Resolved(outcome.stylesheet_urls.clone()),
+            None => configured_stylesheets(&mut self.project),
+        };
+        let project = self.project;
+        let vendor = project.vendor;
+        CodegenRequest {
+            config: project.config.path,
+            jobs: self.jobs,
+            custom_data,
+            format,
+            used: used || vendor.as_ref().is_some_and(|v| v.used),
+            skip_vendor_dir: vendor.as_ref().map(|v| project.config.dir.join(&v.dir)),
+            scan: vendor.map(|v| v.scan).unwrap_or_default(),
+            data_attributes: project.data_attributes,
+            bundle_url: outcome.and_then(|outcome| outcome.bundle_url.clone()),
+            stylesheets,
         }
     }
+}
+
+fn generation_report(generated: Generated<RunOptions>) -> Report {
+    let (run, response) = generated.into_parts();
+    run.report_result(response)
 }
 
 /// A part that failed, for the shell to say why.
@@ -293,6 +347,16 @@ fn file_changes(run: RunOptions, changes: Cow<'_, CodegenChanges>) -> FileChange
 }
 
 impl RunOptions {
+    pub(in crate::command) fn report_result(
+        self,
+        response: Result<CodegenResponse, Vec<String>>,
+    ) -> Report {
+        match response {
+            Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
+            Ok(response) => self.report_response(response),
+        }
+    }
+
     /// What one job's `changes` write and say: under `--check` nothing is done
     /// and the changes are drift.
     pub fn report(self, changes: &CodegenChanges) -> Report {
@@ -321,9 +385,12 @@ impl RunOptions {
 
     /// Combines every job and custom data result of a [`CodegenResponse`] into
     /// one [`Report`], preserving disjoint policies and flagging collisions.
+    /// Check mode never schedules writes, even if the shell returns unsolicited
+    /// editor files. These carry full contents, not a drift comparison.
     pub fn report_response(self, response: CodegenResponse) -> Report {
         let CodegenResponse { jobs, custom_data_files, diagnostics } = response;
         let custom_data_report = match custom_data_files {
+            Ok(_) if self.check => Report::default(),
             Ok(files) => custom_data_report(files),
             Err(errors) => error_report(errors),
         };
@@ -549,6 +616,18 @@ mod tests {
         assert_eq!(report.errors.len(), 1);
         assert_eq!(report.changes.len(), 1);
         assert_eq!(report.status, ExitStatus::Error);
+    }
+
+    #[test]
+    fn check_never_commits_custom_data_returned_by_the_shell() {
+        let response = CodegenResponse {
+            jobs: vec![Ok(written())],
+            custom_data_files: Ok(vec![("editor.json".into(), "{}\n".into())]),
+            diagnostics: Vec::new(),
+        };
+        let report = RunOptions { check: true, ..RUN }.report_response(response);
+        assert_eq!(report.status, ExitStatus::Failure);
+        assert!(report.changes.is_empty());
     }
 
     #[test]

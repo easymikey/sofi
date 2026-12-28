@@ -12,9 +12,16 @@ use syn::{
     token,
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SetterKind {
+    Flag,
+    #[default]
+    Value,
+}
+
 pub(crate) struct Setter {
     pub method: Ident,
-    pub flag: bool,
+    pub kind: SetterKind,
 }
 
 type Setters = BTreeMap<String, Setter>;
@@ -25,8 +32,6 @@ pub(crate) struct ParentSlots<'a> {
     pub tag: &'a str,
     pub names: &'a Names,
 }
-
-static EMPTY_NAMES: Names = BTreeSet::new();
 
 struct Deferred<T> {
     tokens: TokenStream,
@@ -46,17 +51,23 @@ impl<T> Deferred<T> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChildrenPolicy {
+    Allowed,
+    Disallowed,
+}
+
 struct Entry {
     builder: Ident,
-    children: bool,
+    children: ChildrenPolicy,
     excluded: Deferred<Names>,
-    slots: Option<Deferred<Names>>,
+    slots: Deferred<Names>,
     attrs: Deferred<Setters>,
 }
 
 pub(crate) struct Element<'a> {
     pub builder: &'a Ident,
-    pub children: bool,
+    pub children: ChildrenPolicy,
     globals: &'a Setters,
     attrs: &'a Setters,
     excluded: &'a Names,
@@ -80,11 +91,33 @@ impl Element<'_> {
     }
 }
 
+#[cfg(feature = "htmx")]
+syn::custom_keyword!(__sofi_htmx);
+
+syn::custom_keyword!(__sofi_local);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SchemaScope {
+    Bound,
+    LocalOnly,
+}
+
+#[cfg(feature = "htmx")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HtmxChecking {
+    Lenient,
+    Strict,
+}
+
 pub(crate) struct Kit {
+    pub scope: SchemaScope,
+    #[cfg(feature = "htmx")]
+    pub htmx: HtmxChecking,
     pub path: Path,
+    pub runtime: Ident,
     globals: Deferred<Setters>,
     tags: BTreeMap<String, Entry>,
-    #[cfg(feature = "experimental-htmx")]
+    #[cfg(feature = "htmx")]
     data: Option<Deferred<Names>>,
 }
 
@@ -104,11 +137,11 @@ impl Kit {
             globals: self.globals.get(attributes)?,
             attrs: entry.attrs.get(attributes)?,
             excluded: entry.excluded.get(names)?,
-            slots: entry.slots.as_ref().map(|s| s.get(names)).transpose()?.unwrap_or(&EMPTY_NAMES),
+            slots: entry.slots.get(names)?,
         })
     }
 
-    #[cfg(feature = "experimental-htmx")]
+    #[cfg(feature = "htmx")]
     pub(crate) fn data_names(&self) -> Result<Option<&Names>> {
         self.data.as_ref().map(|data| data.get(names)).transpose()
     }
@@ -122,12 +155,14 @@ pub(crate) fn sequence<T, C: FromIterator<T>>(
 }
 
 fn attributes(input: ParseStream<'_>) -> Result<Setters> {
-    sequence(input, || {
-        let key = input.parse::<LitStr>()?.value();
-        let method = input.call(Ident::parse_any)?;
-        let flag = input.parse::<LitBool>()?.value;
-        Ok((key, Setter { method, flag }))
-    })
+    sequence(input, || parse_attribute(input))
+}
+
+fn parse_attribute(input: ParseStream<'_>) -> Result<(String, Setter)> {
+    let key = input.parse::<LitStr>()?.value();
+    let method = input.call(Ident::parse_any)?;
+    let kind = if input.parse::<LitBool>()?.value { SetterKind::Flag } else { SetterKind::Value };
+    Ok((key, Setter { method, kind }))
 }
 fn names(input: ParseStream<'_>) -> Result<Names> {
     sequence(input, || input.parse::<LitStr>().map(|s| s.value()))
@@ -135,17 +170,15 @@ fn names(input: ParseStream<'_>) -> Result<Names> {
 fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
     let name = input.parse::<LitStr>()?.value();
     let builder = input.call(Ident::parse_any)?;
-    let children = input.parse::<LitBool>()?.value;
+    let children = if input.parse::<LitBool>()?.value {
+        ChildrenPolicy::Allowed
+    } else {
+        ChildrenPolicy::Disallowed
+    };
     let excluded;
     bracketed!(excluded in input);
-    let slots = input
-        .peek(token::Bracket)
-        .then(|| {
-            let inner;
-            bracketed!(inner in input);
-            Deferred::<Names>::read(&inner)
-        })
-        .transpose()?;
+    let slots;
+    bracketed!(slots in input);
     let attrs;
     braced!(attrs in input);
     Ok((
@@ -154,7 +187,7 @@ fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
             builder,
             children,
             excluded: Deferred::read(&excluded)?,
-            slots,
+            slots: Deferred::read(&slots)?,
             attrs: Deferred::read(&attrs)?,
         },
     ))
@@ -162,6 +195,8 @@ fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
 
 pub(crate) fn parse(input: ParseStream<'_>) -> Result<Kit> {
     let path = input.parse()?;
+    input.parse::<Token![;]>()?;
+    let runtime = input.call(Ident::parse_any)?;
     input.parse::<Token![;]>()?;
     let rows;
     bracketed!(rows in input);
@@ -176,13 +211,33 @@ pub(crate) fn parse(input: ParseStream<'_>) -> Result<Kit> {
             Deferred::<Names>::read(&names)
         })
         .transpose()?;
-    #[cfg(not(feature = "experimental-htmx"))]
+    #[cfg(not(feature = "htmx"))]
     drop(data);
+    // The marker travels through the markup so existing generated schemas work unchanged.
+    #[cfg(feature = "htmx")]
+    let htmx = if input.peek(Token![@]) && input.peek2(__sofi_htmx) {
+        input.parse::<Token![@]>()?;
+        input.parse::<__sofi_htmx>()?;
+        HtmxChecking::Strict
+    } else {
+        HtmxChecking::Lenient
+    };
+    let scope = if input.peek(Token![@]) && input.peek2(__sofi_local) {
+        input.parse::<Token![@]>()?;
+        input.parse::<__sofi_local>()?;
+        SchemaScope::LocalOnly
+    } else {
+        SchemaScope::Bound
+    };
     Ok(Kit {
+        scope,
+        #[cfg(feature = "htmx")]
+        htmx,
         path,
+        runtime,
         globals: Deferred::read(&globals)?,
         tags: sequence(&rows, || entry(&rows))?,
-        #[cfg(feature = "experimental-htmx")]
+        #[cfg(feature = "htmx")]
         data,
     })
 }

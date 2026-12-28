@@ -51,9 +51,8 @@ miette = { workspace = true, features = ["fancy-no-syscall"] }
 rustls.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sofi = { workspace = true, features = ["askama", "build", "dioxus", "leptos", "maud", "pretty"] }
+sofi = { workspace = true, features = ["build", "dioxus", "leptos", "maud", "pretty"] }
 sofi-core = { workspace = true, features = ["cli"] }
-sofi-fs.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
@@ -62,8 +61,10 @@ ureq.workspace = true
 
 [dev-dependencies]
 data-encoding.workspace = true
+insta.workspace = true
 maud = "0.27"
 rstest.workspace = true
+sofi = { workspace = true, features = ["axum"] }
 sofi-test-common.workspace = true
 
 [lints]

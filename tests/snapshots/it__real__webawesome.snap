@@ -37,8 +37,6 @@ macro_rules! __sofi_globals {
         name.into(), & value.into()); self })* }
     };
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -57,7 +55,11 @@ struct ElementBuf {
 impl ElementBuf {
     #[allow(clippy::disallowed_methods)]
     fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+        if let Some(entry) = self
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+        {
             entry.1 = val;
         } else {
             self.attrs.push((name, val));
@@ -74,7 +76,7 @@ impl ElementBuf {
         }
     }
     fn remove(&mut self, name: &str) {
-        self.attrs.retain(|(k, _)| k != name);
+        self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
     }
     fn set_num(&mut self, name: &'static str, val: f64) {
         let mut out = String::new();
@@ -89,7 +91,7 @@ impl ElementBuf {
         if class.is_empty() {
             return;
         }
-        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+        match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
             Some((_, Some(existing))) if !existing.trim().is_empty() => {
                 let _ = core::fmt::Write::write_char(existing, ' ');
                 let _ = core::fmt::Write::write_str(existing, class);
@@ -121,7 +123,7 @@ impl ElementBuf {
             self.slots.push((slot, val));
         }
     }
-    fn write_to<W: core::fmt::Write + ?Sized>(
+    fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
         &self,
         f: &mut W,
         open: &str,
@@ -140,7 +142,7 @@ impl ElementBuf {
     }
 }
 #[allow(dead_code)]
-fn write_attr<W: core::fmt::Write + ?Sized>(
+fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     name: &str,
     val: Option<&str>,
@@ -166,7 +168,7 @@ impl OptStr for str {
     }
 }
 #[allow(dead_code)]
-impl<T: OptStr + ?Sized> OptStr for &T {
+impl<T: OptStr + ?core::marker::Sized> OptStr for &T {
     fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
         (**self).as_opt_cow()
     }
@@ -614,7 +616,7 @@ impl core::fmt::Display for IconCanvas {
 #[allow(dead_code)]
 impl core::str::FromStr for IconCanvas {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "fixed" => Self::Fixed,
@@ -688,7 +690,7 @@ impl core::fmt::Display for IconAnimation {
 #[allow(dead_code)]
 impl core::str::FromStr for IconAnimation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "beat" => Self::Beat,
@@ -746,7 +748,7 @@ impl core::fmt::Display for WaKnownDateAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaKnownDateAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -789,7 +791,7 @@ impl core::fmt::Display for WaTimeInputHourFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTimeInputHourFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "auto" => Self::Auto,
@@ -838,7 +840,7 @@ impl core::fmt::Display for WaTimeInputPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTimeInputPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -889,7 +891,7 @@ impl core::fmt::Display for WaRatingHoverDetailPhase {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRatingHoverDetailPhase {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -949,7 +951,7 @@ impl core::fmt::Display for WaIconFlip {
 #[allow(dead_code)]
 impl core::str::FromStr for WaIconFlip {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "x" => Self::X,
@@ -1032,7 +1034,10 @@ impl WaIcon {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaIcon.record();
         self.0.write_to(f, "<wa-icon", "</wa-icon>")
     }
@@ -1220,16 +1225,22 @@ impl WaIconStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--animation-delay`.
     ///
@@ -1719,7 +1730,10 @@ impl WaAccordionItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaAccordionItem.record();
         self.0.write_to(f, "<wa-accordion-item", "</wa-accordion-item>")
     }
@@ -1857,16 +1871,22 @@ impl WaAccordionItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--spacing`.
     ///
@@ -1969,7 +1989,10 @@ impl WaSpinner {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSpinner.record();
         self.0.write_to(f, "<wa-spinner", "</wa-spinner>")
     }
@@ -2033,16 +2056,22 @@ impl WaSpinnerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--track-width`.
     ///
@@ -2150,7 +2179,7 @@ impl core::fmt::Display for WaStepVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaStepVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "neutral" => Self::Neutral,
@@ -2196,7 +2225,7 @@ impl core::fmt::Display for WaStepAttention {
 #[allow(dead_code)]
 impl core::str::FromStr for WaStepAttention {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -2251,7 +2280,10 @@ impl WaStep {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaStep.record();
         self.0.write_to(f, "<wa-step", "</wa-step>")
     }
@@ -2442,16 +2474,22 @@ impl WaStepStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--pulse-color`.
     ///
@@ -2533,7 +2571,7 @@ impl core::fmt::Display for WaCheckboxSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCheckboxSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -2614,7 +2652,10 @@ impl WaCheckbox {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCheckbox.record();
         self.0.write_to(f, "<wa-checkbox", "</wa-checkbox>")
     }
@@ -2799,16 +2840,22 @@ impl WaCheckboxStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--checked-icon-color`.
     ///
@@ -2921,7 +2968,10 @@ impl WaTreeItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTreeItem.record();
         self.0.write_to(f, "<wa-tree-item", "</wa-tree-item>")
     }
@@ -3102,16 +3152,22 @@ impl WaTreeItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--show-duration`.
     ///
@@ -3185,7 +3241,10 @@ impl WaCarouselItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCarouselItem.record();
         self.0.write_to(f, "<wa-carousel-item", "</wa-carousel-item>")
     }
@@ -3249,16 +3308,22 @@ impl WaCarouselItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--aspect-ratio`.
     ///
@@ -3333,7 +3398,7 @@ impl core::fmt::Display for WaAccordionMode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaAccordionMode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "single" => Self::Single,
@@ -3375,7 +3440,7 @@ impl core::fmt::Display for WaAccordionIconPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaAccordionIconPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -3420,7 +3485,7 @@ impl core::fmt::Display for WaAccordionAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaAccordionAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -3464,7 +3529,10 @@ impl WaAccordion {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaAccordion.record();
         self.0.write_to(f, "<wa-accordion", "</wa-accordion>")
     }
@@ -3616,7 +3684,10 @@ impl WaAnimatedImage {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaAnimatedImage.record();
         self.0.write_to(f, "<wa-animated-image", "</wa-animated-image>")
     }
@@ -3763,16 +3834,22 @@ impl WaAnimatedImageStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--control-box-size`.
     ///
@@ -3853,7 +3930,10 @@ impl WaAnimation {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaAnimation.record();
         self.0.write_to(f, "<wa-animation", "</wa-animation>")
     }
@@ -4050,7 +4130,7 @@ impl core::fmt::Display for WaAvatarLoading {
 #[allow(dead_code)]
 impl core::str::FromStr for WaAvatarLoading {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "eager" => Self::Eager,
@@ -4093,7 +4173,7 @@ impl core::fmt::Display for WaAvatarShape {
 #[allow(dead_code)]
 impl core::str::FromStr for WaAvatarShape {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "circle" => Self::Circle,
@@ -4140,7 +4220,10 @@ impl WaAvatar {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaAvatar.record();
         self.0.write_to(f, "<wa-avatar", "</wa-avatar>")
     }
@@ -4276,16 +4359,22 @@ impl WaAvatarStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--size`.
     ///
@@ -4361,7 +4450,7 @@ impl core::fmt::Display for WaBadgeVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaBadgeVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "brand" => Self::Brand,
@@ -4409,7 +4498,7 @@ impl core::fmt::Display for WaBadgeAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaBadgeAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "accent" => Self::Accent,
@@ -4454,7 +4543,7 @@ impl core::fmt::Display for WaBadgeAttention {
 #[allow(dead_code)]
 impl core::str::FromStr for WaBadgeAttention {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -4496,7 +4585,10 @@ impl WaBadge {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaBadge.record();
         self.0.write_to(f, "<wa-badge", "</wa-badge>")
     }
@@ -4640,16 +4732,22 @@ impl WaBadgeStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--pulse-color`.
     ///
@@ -4723,7 +4821,7 @@ impl core::fmt::Display for WaBreadcrumbItemTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for WaBreadcrumbItemTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -4768,7 +4866,10 @@ impl WaBreadcrumbItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaBreadcrumbItem.record();
         self.0.write_to(f, "<wa-breadcrumb-item", "</wa-breadcrumb-item>")
     }
@@ -4944,7 +5045,10 @@ impl WaBreadcrumb {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaBreadcrumb.record();
         self.0.write_to(f, "<wa-breadcrumb", "</wa-breadcrumb>")
     }
@@ -5069,7 +5173,7 @@ impl core::fmt::Display for WaButtonVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "neutral" => Self::Neutral,
@@ -5119,7 +5223,7 @@ impl core::fmt::Display for WaButtonAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "accent" => Self::Accent,
@@ -5175,7 +5279,7 @@ impl core::fmt::Display for WaButtonSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -5225,7 +5329,7 @@ impl core::fmt::Display for WaButtonType {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "button" => Self::Button,
@@ -5271,7 +5375,7 @@ impl core::fmt::Display for WaButtonTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -5316,7 +5420,7 @@ impl core::fmt::Display for WaButtonFormenctype {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonFormenctype {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "application/x-www-form-urlencoded" => {
@@ -5360,7 +5464,7 @@ impl core::fmt::Display for WaButtonFormmethod {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonFormmethod {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "post" => Self::Post,
@@ -5451,7 +5555,10 @@ impl WaButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaButton.record();
         self.0.write_to(f, "<wa-button", "</wa-button>")
     }
@@ -5793,7 +5900,7 @@ impl core::fmt::Display for WaButtonGroupOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaButtonGroupOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -5825,7 +5932,10 @@ impl WaButtonGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaButtonGroup.record();
         self.0.write_to(f, "<wa-button-group", "</wa-button-group>")
     }
@@ -5937,7 +6047,7 @@ impl core::fmt::Display for WaCalloutVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCalloutVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "brand" => Self::Brand,
@@ -5987,7 +6097,7 @@ impl core::fmt::Display for WaCalloutAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCalloutAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "accent" => Self::Accent,
@@ -6043,7 +6153,7 @@ impl core::fmt::Display for WaCalloutSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCalloutSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -6087,7 +6197,10 @@ impl WaCallout {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCallout.record();
         self.0.write_to(f, "<wa-callout", "</wa-callout>")
     }
@@ -6227,7 +6340,7 @@ impl core::fmt::Display for WaCardAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCardAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "accent" => Self::Accent,
@@ -6271,7 +6384,7 @@ impl core::fmt::Display for WaCardOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCardOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -6317,7 +6430,10 @@ impl WaCard {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCard.record();
         self.0.write_to(f, "<wa-card", "</wa-card>")
     }
@@ -6598,16 +6714,22 @@ impl WaCardStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--spacing`.
     ///
@@ -6679,7 +6801,7 @@ impl core::fmt::Display for WaCarouselOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCarouselOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -6744,7 +6866,10 @@ impl WaCarousel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCarousel.record();
         self.0.write_to(f, "<wa-carousel", "</wa-carousel>")
     }
@@ -6967,16 +7092,22 @@ impl WaCarouselStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--aspect-ratio`.
     ///
@@ -7070,7 +7201,7 @@ impl core::fmt::Display for WaCheckboxGroupOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCheckboxGroupOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -7123,7 +7254,7 @@ impl core::fmt::Display for WaCheckboxGroupSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCheckboxGroupSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -7174,7 +7305,10 @@ impl WaCheckboxGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCheckboxGroup.record();
         self.0.write_to(f, "<wa-checkbox-group", "</wa-checkbox-group>")
     }
@@ -7352,16 +7486,22 @@ impl WaCheckboxGroupStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--gap`.
     ///
@@ -7450,7 +7590,7 @@ impl core::fmt::Display for WaInputType {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "date" => Self::Date,
@@ -7511,7 +7651,7 @@ impl core::fmt::Display for WaInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -7560,7 +7700,7 @@ impl core::fmt::Display for WaInputAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -7662,7 +7802,7 @@ impl core::fmt::Display for WaInputAutocapitalize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputAutocapitalize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -7717,7 +7857,7 @@ impl core::fmt::Display for WaInputEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -7776,7 +7916,7 @@ impl core::fmt::Display for WaInputInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaInputInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -7863,7 +8003,10 @@ impl WaInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaInput.record();
         self.0.write_to(f, "<wa-input", "</wa-input>")
     }
@@ -8440,7 +8583,7 @@ impl core::fmt::Display for WaPopupPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -8491,7 +8634,7 @@ impl core::fmt::Display for WaPopupBoundary {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupBoundary {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "viewport" => Self::Viewport,
@@ -8538,7 +8681,7 @@ impl core::fmt::Display for WaPopupArrowPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupArrowPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -8583,7 +8726,7 @@ impl core::fmt::Display for WaPopupFlipFallbackStrategy {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupFlipFallbackStrategy {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "best-fit" => Self::BestFit,
@@ -8626,7 +8769,7 @@ impl core::fmt::Display for WaPopupAutoSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupAutoSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -8670,7 +8813,7 @@ impl core::fmt::Display for WaPopupSync {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopupSync {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "width" => Self::Width,
@@ -8724,7 +8867,10 @@ impl WaPopup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaPopup.record();
         self.0.write_to(f, "<wa-popup", "</wa-popup>")
     }
@@ -9040,16 +9186,22 @@ impl WaPopupStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--arrow-size`.
     ///
@@ -9192,7 +9344,7 @@ impl core::fmt::Display for WaColorPickerFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for WaColorPickerFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "hex" => Self::Hex,
@@ -9247,7 +9399,7 @@ impl core::fmt::Display for WaColorPickerSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaColorPickerSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -9315,7 +9467,7 @@ impl core::fmt::Display for WaColorPickerPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaColorPickerPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -9441,7 +9593,10 @@ impl WaColorPicker {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaColorPicker.record();
         self.0.write_to(f, "<wa-color-picker", "</wa-color-picker>")
     }
@@ -9714,16 +9869,22 @@ impl WaColorPickerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--grid-width`.
     ///
@@ -9844,7 +10005,10 @@ impl WaComparison {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaComparison.record();
         self.0.write_to(f, "<wa-comparison", "</wa-comparison>")
     }
@@ -9996,16 +10160,22 @@ impl WaComparisonStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--divider-width`.
     ///
@@ -10106,7 +10276,7 @@ impl core::fmt::Display for WaTooltipPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTooltipPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -10171,7 +10341,10 @@ impl WaTooltip {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTooltip.record();
         self.0.write_to(f, "<wa-tooltip", "</wa-tooltip>")
     }
@@ -10335,16 +10508,22 @@ impl WaTooltipStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--max-width`.
     ///
@@ -10418,7 +10597,7 @@ impl core::fmt::Display for WaCopyButtonTooltipPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCopyButtonTooltipPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -10465,7 +10644,7 @@ impl core::fmt::Display for WaCopyButtonTooltip {
 #[allow(dead_code)]
 impl core::str::FromStr for WaCopyButtonTooltip {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "full" => Self::Full,
@@ -10517,7 +10696,10 @@ impl WaCopyButton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaCopyButton.record();
         self.0.write_to(f, "<wa-copy-button", "</wa-copy-button>")
     }
@@ -10783,7 +10965,7 @@ impl core::fmt::Display for WaDetailsAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDetailsAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -10826,7 +11008,7 @@ impl core::fmt::Display for WaDetailsIconPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDetailsIconPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -10885,7 +11067,10 @@ impl WaDetails {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDetails.record();
         self.0.write_to(f, "<wa-details", "</wa-details>")
     }
@@ -11099,16 +11284,22 @@ impl WaDetailsStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--spacing`.
     ///
@@ -11222,7 +11413,10 @@ impl WaDialog {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDialog.record();
         self.0.write_to(f, "<wa-dialog", "</wa-dialog>")
     }
@@ -11433,16 +11627,22 @@ impl WaDialogStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--spacing`.
     ///
@@ -11558,7 +11758,7 @@ impl core::fmt::Display for WaDividerOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDividerOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -11601,7 +11801,7 @@ impl core::fmt::Display for WaDividerLabelPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDividerLabelPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -11646,7 +11846,10 @@ impl WaDivider {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDivider.record();
         self.0.write_to(f, "<wa-divider", "</wa-divider>")
     }
@@ -11741,16 +11944,22 @@ impl WaDividerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--color`.
     ///
@@ -11864,7 +12073,7 @@ impl core::fmt::Display for WaDrawerPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDrawerPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -11927,7 +12136,10 @@ impl WaDrawer {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDrawer.record();
         self.0.write_to(f, "<wa-drawer", "</wa-drawer>")
     }
@@ -12146,16 +12358,22 @@ impl WaDrawerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--spacing`.
     ///
@@ -12271,7 +12489,7 @@ impl core::fmt::Display for WaDropdownItemVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDropdownItemVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "danger" => Self::Danger,
@@ -12312,7 +12530,7 @@ impl core::fmt::Display for WaDropdownItemType {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDropdownItemType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "normal" => Self::Normal,
@@ -12357,7 +12575,7 @@ impl core::fmt::Display for WaDropdownItemTarget {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDropdownItemTarget {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "_blank" => Self::Blank,
@@ -12410,7 +12628,10 @@ impl WaDropdownItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDropdownItem.record();
         self.0.write_to(f, "<wa-dropdown-item", "</wa-dropdown-item>")
     }
@@ -12680,7 +12901,7 @@ impl core::fmt::Display for WaDropdownSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDropdownSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -12748,7 +12969,7 @@ impl core::fmt::Display for WaDropdownPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaDropdownPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -12809,7 +13030,10 @@ impl WaDropdown {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaDropdown.record();
         self.0.write_to(f, "<wa-dropdown", "</wa-dropdown>")
     }
@@ -12956,16 +13180,22 @@ impl WaDropdownStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--show-duration`.
     ///
@@ -13045,7 +13275,7 @@ impl core::fmt::Display for WaFormatBytesUnit {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatBytesUnit {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "byte" => Self::Byte,
@@ -13088,7 +13318,7 @@ impl core::fmt::Display for WaFormatBytesDisplay {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatBytesDisplay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "long" => Self::Long,
@@ -13111,7 +13341,10 @@ impl WaFormatBytes {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaFormatBytes.record();
         self.0.write_to(f, "<wa-format-bytes", "</wa-format-bytes>")
     }
@@ -13223,7 +13456,7 @@ impl core::fmt::Display for WaFormatDateWeekday {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateWeekday {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "narrow" => Self::Narrow,
@@ -13267,7 +13500,7 @@ impl core::fmt::Display for WaFormatDateEra {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateEra {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "narrow" => Self::Narrow,
@@ -13309,7 +13542,7 @@ impl core::fmt::Display for WaFormatDateYear {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateYear {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13356,7 +13589,7 @@ impl core::fmt::Display for WaFormatDateMonth {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateMonth {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13400,7 +13633,7 @@ impl core::fmt::Display for WaFormatDateDay {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateDay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13441,7 +13674,7 @@ impl core::fmt::Display for WaFormatDateHour {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateHour {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13482,7 +13715,7 @@ impl core::fmt::Display for WaFormatDateMinute {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateMinute {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13523,7 +13756,7 @@ impl core::fmt::Display for WaFormatDateSecond {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateSecond {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -13564,7 +13797,7 @@ impl core::fmt::Display for WaFormatDateTimeZoneName {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateTimeZoneName {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "short" => Self::Short,
@@ -13607,7 +13840,7 @@ impl core::fmt::Display for WaFormatDateHourFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatDateHourFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "auto" => Self::Auto,
@@ -13630,7 +13863,10 @@ impl WaFormatDate {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaFormatDate.record();
         self.0.write_to(f, "<wa-format-date", "</wa-format-date>")
     }
@@ -13822,7 +14058,7 @@ impl core::fmt::Display for WaFormatNumberType {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatNumberType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "currency" => Self::Currency,
@@ -13868,7 +14104,7 @@ impl core::fmt::Display for WaFormatNumberCurrencyDisplay {
 #[allow(dead_code)]
 impl core::str::FromStr for WaFormatNumberCurrencyDisplay {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "symbol" => Self::Symbol,
@@ -13892,7 +14128,10 @@ impl WaFormatNumber {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaFormatNumber.record();
         self.0.write_to(f, "<wa-format-number", "</wa-format-number>")
     }
@@ -14069,7 +14308,7 @@ impl core::fmt::Display for WaIncludeMode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaIncludeMode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "cors" => Self::Cors,
@@ -14103,7 +14342,10 @@ impl WaInclude {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaInclude.record();
         self.0.write_to(f, "<wa-include", "</wa-include>")
     }
@@ -14232,7 +14474,10 @@ impl WaIntersectionObserver {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaIntersectionObserver.record();
         self.0.write_to(f, "<wa-intersection-observer", "</wa-intersection-observer>")
     }
@@ -14401,7 +14646,7 @@ impl core::fmt::Display for WaKnownDateSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaKnownDateSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -14481,7 +14726,10 @@ impl WaKnownDate {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaKnownDate.record();
         self.0.write_to(f, "<wa-known-date", "</wa-known-date>")
     }
@@ -14752,7 +15000,10 @@ impl WaMarkdown {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaMarkdown.record();
         self.0.write_to(f, "<wa-markdown", "</wa-markdown>")
     }
@@ -14842,7 +15093,10 @@ impl WaMutationObserver {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaMutationObserver.record();
         self.0.write_to(f, "<wa-mutation-observer", "</wa-mutation-observer>")
     }
@@ -15014,7 +15268,7 @@ impl core::fmt::Display for WaNumberInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaNumberInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -15063,7 +15317,7 @@ impl core::fmt::Display for WaNumberInputAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaNumberInputAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -15133,7 +15387,7 @@ impl core::fmt::Display for WaNumberInputEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for WaNumberInputEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -15180,7 +15434,7 @@ impl core::fmt::Display for WaNumberInputInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaNumberInputInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -15258,7 +15512,10 @@ impl WaNumberInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaNumberInput.record();
         self.0.write_to(f, "<wa-number-input", "</wa-number-input>")
     }
@@ -15705,7 +15962,7 @@ impl core::fmt::Display for WaTagVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "brand" => Self::Brand,
@@ -15753,7 +16010,7 @@ impl core::fmt::Display for WaTagAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "accent" => Self::Accent,
@@ -15808,7 +16065,7 @@ impl core::fmt::Display for WaTagSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -15857,7 +16114,10 @@ impl WaTag {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTag.record();
         self.0.write_to(f, "<wa-tag", "</wa-tag>")
     }
@@ -16013,7 +16273,7 @@ impl core::fmt::Display for WaSelectSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSelectSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -16062,7 +16322,7 @@ impl core::fmt::Display for WaSelectAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSelectAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -16105,7 +16365,7 @@ impl core::fmt::Display for WaSelectPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSelectPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -16203,7 +16463,10 @@ impl WaSelect {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSelect.record();
         self.0.write_to(f, "<wa-select", "</wa-select>")
     }
@@ -16585,16 +16848,22 @@ impl WaSelectStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--show-duration`.
     ///
@@ -16694,7 +16963,10 @@ impl WaOption {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaOption.record();
         self.0.write_to(f, "<wa-option", "</wa-option>")
     }
@@ -16841,16 +17113,22 @@ impl WaOptionStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--current-text-color`.
     ///
@@ -16924,7 +17202,7 @@ impl core::fmt::Display for WaOtpInputAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaOtpInputAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "outlined" => Self::Outlined,
@@ -16969,7 +17247,7 @@ impl core::fmt::Display for WaOtpInputType {
 #[allow(dead_code)]
 impl core::str::FromStr for WaOtpInputType {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "numeric" => Self::Numeric,
@@ -17013,7 +17291,7 @@ impl core::fmt::Display for WaOtpInputCase {
 #[allow(dead_code)]
 impl core::str::FromStr for WaOtpInputCase {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "preserve" => Self::Preserve,
@@ -17067,7 +17345,7 @@ impl core::fmt::Display for WaOtpInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaOtpInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -17147,7 +17425,10 @@ impl WaOtpInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaOtpInput.record();
         self.0.write_to(f, "<wa-otp-input", "</wa-otp-input>")
     }
@@ -17424,16 +17705,22 @@ impl WaOtpInputStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--segment-size`.
     ///
@@ -17544,7 +17831,7 @@ impl core::fmt::Display for WaPageView {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPageView {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "mobile" => Self::Mobile,
@@ -17585,7 +17872,7 @@ impl core::fmt::Display for WaPageNavigationPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPageNavigationPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -17667,7 +17954,10 @@ impl WaPage {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaPage.record();
         self.0.write_to(f, "<wa-page", "</wa-page>")
     }
@@ -18174,16 +18464,22 @@ impl WaPageStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--menu-width`.
     ///
@@ -18317,7 +18613,7 @@ impl core::fmt::Display for WaPaginationFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPaginationFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "standard" => Self::Standard,
@@ -18360,7 +18656,7 @@ impl core::fmt::Display for WaPaginationAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPaginationAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "outlined" => Self::Outlined,
@@ -18417,7 +18713,10 @@ impl WaPagination {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaPagination.record();
         self.0.write_to(f, "<wa-pagination", "</wa-pagination>")
     }
@@ -18755,7 +19054,7 @@ impl core::fmt::Display for WaPopoverPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaPopoverPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -18823,7 +19122,10 @@ impl WaPopover {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaPopover.record();
         self.0.write_to(f, "<wa-popover", "</wa-popover>")
     }
@@ -18954,16 +19256,22 @@ impl WaPopoverStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--arrow-size`.
     ///
@@ -19071,7 +19379,10 @@ impl WaProgressBar {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaProgressBar.record();
         self.0.write_to(f, "<wa-progress-bar", "</wa-progress-bar>")
     }
@@ -19159,16 +19470,22 @@ impl WaProgressBarStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--track-height`.
     ///
@@ -19268,7 +19585,10 @@ impl WaProgressRing {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaProgressRing.record();
         self.0.write_to(f, "<wa-progress-ring", "</wa-progress-ring>")
     }
@@ -19348,16 +19668,22 @@ impl WaProgressRingStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--size`.
     ///
@@ -19484,7 +19810,7 @@ impl core::fmt::Display for WaQrCodeErrorCorrection {
 #[allow(dead_code)]
 impl core::str::FromStr for WaQrCodeErrorCorrection {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "L" => Self::L,
@@ -19519,7 +19845,10 @@ impl WaQrCode {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaQrCode.record();
         self.0.write_to(f, "<wa-qr-code", "</wa-qr-code>")
     }
@@ -19696,7 +20025,7 @@ impl core::fmt::Display for WaRadioAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRadioAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "default" => Self::Default,
@@ -19750,7 +20079,7 @@ impl core::fmt::Display for WaRadioSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRadioSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -19816,7 +20145,10 @@ impl WaRadio {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaRadio.record();
         self.0.write_to(f, "<wa-radio", "</wa-radio>")
     }
@@ -19946,16 +20278,22 @@ impl WaRadioStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--checked-icon-color`.
     ///
@@ -20035,7 +20373,7 @@ impl core::fmt::Display for WaRadioGroupOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRadioGroupOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -20088,7 +20426,7 @@ impl core::fmt::Display for WaRadioGroupSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRadioGroupSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -20154,7 +20492,10 @@ impl WaRadioGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaRadioGroup.record();
         self.0.write_to(f, "<wa-radio-group", "</wa-radio-group>")
     }
@@ -20403,7 +20744,7 @@ impl core::fmt::Display for WaRandomContentMode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRandomContentMode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "random" => Self::Random,
@@ -20453,7 +20794,7 @@ impl core::fmt::Display for WaRandomContentAnimation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRandomContentAnimation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -20501,7 +20842,10 @@ impl WaRandomContent {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaRandomContent.record();
         self.0.write_to(f, "<wa-random-content", "</wa-random-content>")
     }
@@ -20626,16 +20970,22 @@ impl WaRandomContentStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--animation-duration`.
     ///
@@ -20737,7 +21087,7 @@ impl core::fmt::Display for WaRatingSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRatingSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -20802,7 +21152,10 @@ impl WaRating {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaRating.record();
         self.0.write_to(f, "<wa-rating", "</wa-rating>")
     }
@@ -20989,16 +21342,22 @@ impl WaRatingStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--symbol-color`.
     ///
@@ -21090,7 +21449,7 @@ impl core::fmt::Display for WaRelativeTimeFormat {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRelativeTimeFormat {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "long" => Self::Long,
@@ -21133,7 +21492,7 @@ impl core::fmt::Display for WaRelativeTimeNumeric {
 #[allow(dead_code)]
 impl core::str::FromStr for WaRelativeTimeNumeric {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "always" => Self::Always,
@@ -21155,7 +21514,10 @@ impl WaRelativeTime {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaRelativeTime.record();
         self.0.write_to(f, "<wa-relative-time", "</wa-relative-time>")
     }
@@ -21271,7 +21633,10 @@ impl WaResizeObserver {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaResizeObserver.record();
         self.0.write_to(f, "<wa-resize-observer", "</wa-resize-observer>")
     }
@@ -21383,7 +21748,7 @@ impl core::fmt::Display for WaScrollerOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaScrollerOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -21422,7 +21787,10 @@ impl WaScroller {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaScroller.record();
         self.0.write_to(f, "<wa-scroller", "</wa-scroller>")
     }
@@ -21513,16 +21881,22 @@ impl WaScrollerStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--shadow-color`.
     ///
@@ -21608,7 +21982,7 @@ impl core::fmt::Display for WaSkeletonEffect {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSkeletonEffect {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "pulse" => Self::Pulse,
@@ -21642,7 +22016,10 @@ impl WaSkeleton {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSkeleton.record();
         self.0.write_to(f, "<wa-skeleton", "</wa-skeleton>")
     }
@@ -21714,16 +22091,22 @@ impl WaSkeletonStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--color`.
     ///
@@ -21803,7 +22186,7 @@ impl core::fmt::Display for WaSliderOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSliderOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -21856,7 +22239,7 @@ impl core::fmt::Display for WaSliderSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSliderSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -21907,7 +22290,7 @@ impl core::fmt::Display for WaSliderTooltipPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSliderTooltipPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -21992,7 +22375,10 @@ impl WaSlider {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSlider.record();
         self.0.write_to(f, "<wa-slider", "</wa-slider>")
     }
@@ -22328,16 +22714,22 @@ impl WaSliderStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--track-size`.
     ///
@@ -22457,7 +22849,7 @@ impl core::fmt::Display for WaSplitPanelOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSplitPanelOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -22500,7 +22892,7 @@ impl core::fmt::Display for WaSplitPanelPrimary {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSplitPanelPrimary {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "start" => Self::Start,
@@ -22554,7 +22946,10 @@ impl WaSplitPanel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSplitPanel.record();
         self.0.write_to(f, "<wa-split-panel", "</wa-split-panel>")
     }
@@ -22761,16 +23156,22 @@ impl WaSplitPanelStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--divider-width`.
     ///
@@ -22883,7 +23284,7 @@ impl core::fmt::Display for WaStepperOrientation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaStepperOrientation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "horizontal" => Self::Horizontal,
@@ -22940,7 +23341,10 @@ impl WaStepper {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaStepper.record();
         self.0.write_to(f, "<wa-stepper", "</wa-stepper>")
     }
@@ -23072,16 +23476,22 @@ impl WaStepperStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--gap`.
     ///
@@ -23223,7 +23633,7 @@ impl core::fmt::Display for WaSwitchSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaSwitchSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -23303,7 +23713,10 @@ impl WaSwitch {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaSwitch.record();
         self.0.write_to(f, "<wa-switch", "</wa-switch>")
     }
@@ -23488,16 +23901,22 @@ impl WaSwitchStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--width`.
     ///
@@ -23585,7 +24004,10 @@ impl WaTabPanel {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTabPanel.record();
         self.0.write_to(f, "<wa-tab-panel", "</wa-tab-panel>")
     }
@@ -23672,16 +24094,22 @@ impl WaTabPanelStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--padding`.
     ///
@@ -23747,7 +24175,10 @@ impl WaTab {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTab.record();
         self.0.write_to(f, "<wa-tab", "</wa-tab>")
     }
@@ -23860,7 +24291,7 @@ impl core::fmt::Display for WaTabGroupPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTabGroupPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top" => Self::Top,
@@ -23904,7 +24335,7 @@ impl core::fmt::Display for WaTabGroupActivation {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTabGroupActivation {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "auto" => Self::Auto,
@@ -23961,7 +24392,10 @@ impl WaTabGroup {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTabGroup.record();
         self.0.write_to(f, "<wa-tab-group", "</wa-tab-group>")
     }
@@ -24106,16 +24540,22 @@ impl WaTabGroupStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--indicator-color`.
     ///
@@ -24217,7 +24657,7 @@ impl core::fmt::Display for WaTagInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -24266,7 +24706,7 @@ impl core::fmt::Display for WaTagInputAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagInputAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -24316,7 +24756,7 @@ impl core::fmt::Display for WaTagInputAutocapitalize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagInputAutocapitalize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -24371,7 +24811,7 @@ impl core::fmt::Display for WaTagInputEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagInputEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -24430,7 +24870,7 @@ impl core::fmt::Display for WaTagInputInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTagInputInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -24511,7 +24951,10 @@ impl WaTagInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTagInput.record();
         self.0.write_to(f, "<wa-tag-input", "</wa-tag-input>")
     }
@@ -24958,7 +25401,7 @@ impl core::fmt::Display for WaTextareaSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -25007,7 +25450,7 @@ impl core::fmt::Display for WaTextareaAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -25055,7 +25498,7 @@ impl core::fmt::Display for WaTextareaResize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaResize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -25107,7 +25550,7 @@ impl core::fmt::Display for WaTextareaAutocapitalize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaAutocapitalize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "off" => Self::Off,
@@ -25162,7 +25605,7 @@ impl core::fmt::Display for WaTextareaEnterkeyhint {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaEnterkeyhint {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "enter" => Self::Enter,
@@ -25221,7 +25664,7 @@ impl core::fmt::Display for WaTextareaInputmode {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTextareaInputmode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "none" => Self::None,
@@ -25298,7 +25741,10 @@ impl WaTextarea {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTextarea.record();
         self.0.write_to(f, "<wa-textarea", "</wa-textarea>")
     }
@@ -25673,7 +26119,7 @@ impl core::fmt::Display for WaTimeInputSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTimeInputSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -25722,7 +26168,7 @@ impl core::fmt::Display for WaTimeInputAppearance {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTimeInputAppearance {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "filled" => Self::Filled,
@@ -25842,7 +26288,10 @@ impl WaTimeInput {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTimeInput.record();
         self.0.write_to(f, "<wa-time-input", "</wa-time-input>")
     }
@@ -26281,16 +26730,22 @@ impl WaTimeInputStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--show-duration`.
     ///
@@ -26404,7 +26859,7 @@ impl core::fmt::Display for WaToastItemVariant {
 #[allow(dead_code)]
 impl core::str::FromStr for WaToastItemVariant {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "brand" => Self::Brand,
@@ -26460,7 +26915,7 @@ impl core::fmt::Display for WaToastItemSize {
 #[allow(dead_code)]
 impl core::str::FromStr for WaToastItemSize {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "xs" => Self::Xs,
@@ -26528,7 +26983,10 @@ impl WaToastItem {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaToastItem.record();
         self.0.write_to(f, "<wa-toast-item", "</wa-toast-item>")
     }
@@ -26668,16 +27126,22 @@ impl WaToastItemStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--accent-width`.
     ///
@@ -26789,7 +27253,7 @@ impl core::fmt::Display for WaToastPlacement {
 #[allow(dead_code)]
 impl core::str::FromStr for WaToastPlacement {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "top-start" => Self::TopStart,
@@ -26833,7 +27297,10 @@ impl WaToast {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaToast.record();
         self.0.write_to(f, "<wa-toast", "</wa-toast>")
     }
@@ -26905,16 +27372,22 @@ impl WaToastStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--gap`.
     ///
@@ -27004,7 +27477,7 @@ impl core::fmt::Display for WaTreeSelection {
 #[allow(dead_code)]
 impl core::str::FromStr for WaTreeSelection {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "single" => Self::Single,
@@ -27058,7 +27531,10 @@ impl WaTree {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaTree.record();
         self.0.write_to(f, "<wa-tree", "</wa-tree>")
     }
@@ -27217,16 +27693,22 @@ impl WaTreeStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--indent-size`.
     ///
@@ -27346,7 +27828,7 @@ impl core::fmt::Display for WaZoomableFrameLoading {
 #[allow(dead_code)]
 impl core::str::FromStr for WaZoomableFrameLoading {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "eager" => Self::Eager,
@@ -27391,7 +27873,10 @@ impl WaZoomableFrame {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::WaZoomableFrame.record();
         self.0.write_to(f, "<wa-zoomable-frame", "</wa-zoomable-frame>")
     }
@@ -30631,7 +31116,7 @@ pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
     (result, head_tags(&used))
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

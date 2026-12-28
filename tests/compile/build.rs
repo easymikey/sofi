@@ -141,11 +141,16 @@ const HTML: &[BindingFixture] = &[
     BindingFixture::new("details_split", "fixtures/details.json").modules(),
     BindingFixture::new("colliding_features", "fixtures/colliding-tags.json").features(),
     BindingFixture::new("colliding_modules", "fixtures/colliding-tags.json").modules(),
+    BindingFixture::new("colliding_traits", "fixtures/colliding-traits.json")
+        .types("fixtures/colliding-traits")
+        .strip_prefix("ui-")
+        .serde(),
     BindingFixture::new("css", "fixtures/css.json").meta(),
     BindingFixture::new("deprecated", "fixtures/deprecated.json"),
     BindingFixture::new("escaping", "fixtures/escaping.json"),
     BindingFixture::new("events", "fixtures/events.json").types("fixtures/events").meta(),
     BindingFixture::new("json", "fixtures/json.json"),
+    BindingFixture::new("numeric_json", "fixtures/numeric-json.json").serde(),
     BindingFixture::new("keyword_features", "fixtures/keyword-tags.json").features(),
     BindingFixture::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
     #[cfg(feature = "real-kits")]
@@ -186,13 +191,6 @@ const MAUD: &[BindingFixture] = &[
     BindingFixture::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
 ];
 
-#[cfg(feature = "askama")]
-const ASKAMA: &[BindingFixture] = &[
-    BindingFixture::new("button", "fixtures/button.json"),
-    #[cfg(feature = "real-kits")]
-    BindingFixture::new("shoelace", "fixtures/shoelace-2.20.1.json"),
-];
-
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 const CLIENT: &[BindingFixture] = &[
     BindingFixture::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
@@ -221,13 +219,11 @@ const CLIENT: &[BindingFixture] = &[
 
 fn main() -> Result<(), BuildError> {
     #[cfg(feature = "bundle-assets")]
-    sofi::build::sync_used_bundle()?;
+    sofi::build::sync_used_bundle_axum()?;
     [
         generate_fixtures::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]
         generate_fixtures::<sofi::maud::Maud>("for_maud", MAUD)?,
-        #[cfg(feature = "askama")]
-        generate_fixtures::<sofi::askama::Askama>("for_askama", ASKAMA)?,
         #[cfg(feature = "leptos")]
         generate_fixtures::<sofi::leptos::Leptos>("for_leptos", CLIENT)?,
         #[cfg(feature = "dioxus")]

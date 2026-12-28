@@ -1,6 +1,6 @@
 //! Command errors and error bounds for plan steps.
 
-use miette::Diagnostic;
+use crate::diagnostics::Diagnostic;
 
 use crate::{advisory, command, config, elements, fetch, file, npmrc, registry, resolve};
 
@@ -14,73 +14,59 @@ use crate::{advisory, command, config, elements, fetch, file, npmrc, registry, r
 /// let error = Error::from(file::Error::Missing { path: "sofi.toml".into() });
 /// assert_eq!(error.to_string(), "cannot use the files of the project");
 /// ```
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A file or a directory.
     #[error("cannot use the files of the project")]
-    File(
-        #[from]
-        #[diagnostic_source]
-        file::Error,
-    ),
+    File(#[from] file::Error),
     /// The config file, every problem of it.
     #[error("cannot use the config file")]
-    #[diagnostic(code(SOFI0221))]
     Config {
         /// Everything wrong with the text.
-        #[related]
         problems: Vec<config::Problem>,
     },
     /// An `.npmrc`.
     #[error("cannot registry the packages")]
-    Npmrc(
-        #[from]
-        #[diagnostic_source]
-        npmrc::Error,
-    ),
+    Npmrc(#[from] npmrc::Error),
     /// The search for versions.
     #[error("cannot resolve the dependencies")]
-    Resolve(
-        #[from]
-        #[diagnostic_source]
-        resolve::Error,
-    ),
+    Resolve(#[from] resolve::Error),
     /// A registry that did not hand a packument over.
     #[error("cannot ask the registry")]
-    Registry(
-        #[from]
-        #[diagnostic_source]
-        fetch::RegistryError,
-    ),
+    Registry(#[from] fetch::RegistryError),
     /// What a registry sent is no packument.
     #[error("cannot read what the registry sent")]
-    Packument(
-        #[from]
-        #[diagnostic_source]
-        registry::Error,
-    ),
+    Packument(#[from] registry::Error),
     /// The advisories.
     #[error("cannot audit the packages")]
-    Audit(
-        #[from]
-        #[diagnostic_source]
-        advisory::Error,
-    ),
+    Audit(#[from] advisory::Error),
     /// A package that did not get into the cache.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Fetch(#[from] fetch::Error),
     /// The elements of a manifest.
     #[error("cannot describe the elements")]
-    Elements(
-        #[from]
-        #[diagnostic_source]
-        elements::Error,
-    ),
+    Elements(#[from] elements::Error),
     /// The error of a command's own steps, under its own head line.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Command(command::Error),
+}
+
+impl Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::File(inner) => Details::default().caused_by(inner),
+            Self::Config { problems } => Details::coded("SOFI0221").with_related(problems),
+            Self::Npmrc(inner) => Details::default().caused_by(inner),
+            Self::Resolve(inner) => Details::default().caused_by(inner),
+            Self::Registry(inner) => Details::default().caused_by(inner),
+            Self::Packument(inner) => Details::default().caused_by(inner),
+            Self::Audit(inner) => Details::default().caused_by(inner),
+            Self::Fetch(inner) => inner.details(),
+            Self::Elements(inner) => Details::default().caused_by(inner),
+            Self::Command(inner) => inner.details(),
+        }
+    }
 }
 
 impl From<Vec<config::Problem>> for Error {

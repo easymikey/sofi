@@ -13,12 +13,20 @@ use std::{
 use crate::{
     element::TagName,
     reconcile::{FeatureConflict, ForeignFileConflict},
+    validated::NonEmptyVec,
 };
 
-/// A foreign error kept as the source of an [`Error`] without naming its type.
+/// Boxes a foreign error cause without exposing its concrete type.
 pub type Source = Box<dyn error::Error + Send + Sync>;
 
-/// Everything that can stop a `sofi gen` run.
+/// Represents a fatal failure that stops a `sofi gen` run.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::Error;
+/// assert_eq!(Error::OutDir.diagnostic_code(), "SOFI0507");
+/// ```
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -156,7 +164,14 @@ pub enum Error {
 }
 
 impl Error {
-    /// Stable diagnostic code of the underlying generation failure.
+    /// Returns the stable diagnostic code of the underlying generation failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::codegen::Error;
+    /// assert_eq!(Error::OutDir.diagnostic_code(), "SOFI0507");
+    /// ```
     #[must_use]
     pub fn diagnostic_code(&self) -> &'static str {
         match self {
@@ -178,7 +193,16 @@ impl Error {
         }
     }
 
-    /// Primary path named by this diagnostic, preserving the manifest context.
+    /// Returns the primary path named by this diagnostic, if any.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use sofi_types::codegen::Error;
+    /// let err = Error::NoElements { manifest: "cem.json".into() };
+    /// assert_eq!(err.diagnostic_path(), Some(Path::new("cem.json")));
+    /// ```
     #[must_use]
     pub fn diagnostic_path(&self) -> Option<&Path> {
         match self {
@@ -209,7 +233,14 @@ fn write_error_code(source: &io::Error) -> &'static str {
     }
 }
 
-/// What is wrong with a path of a plan.
+/// Describes why a module placement path cannot sit under the output root.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::PlacementProblem;
+/// assert_eq!(PlacementProblem::Empty.diagnostic_code(), "SOFI0516");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PlacementProblem {
@@ -236,7 +267,14 @@ pub enum PlacementProblem {
 }
 
 impl PlacementProblem {
-    /// Stable diagnostic code for this placement failure.
+    /// Returns the stable diagnostic code for this placement failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::codegen::PlacementProblem;
+    /// assert_eq!(PlacementProblem::Parent.diagnostic_code(), "SOFI0515");
+    /// ```
     #[must_use]
     pub const fn diagnostic_code(&self) -> &'static str {
         match self {
@@ -250,12 +288,15 @@ impl PlacementProblem {
     }
 }
 
-/// One or more [`Error`]s, never none: what a run that can fail in several
-/// independent ways returns, so the user fixes them together.
+/// Accumulates one or more fatal [`Error`]s from a generation run.
 ///
-/// `Display` writes one line per error with its causes joined by `: `, an
-/// identical line once. `Debug` shows the same text, so
-/// `fn main() -> Result<(), Errors>` prints readably.
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::{Error, Errors};
+/// let errors = Errors::from(Error::OutDir);
+/// assert_eq!(errors.iter().count(), 1);
+/// ```
 #[must_use]
 #[derive(thiserror::Error)]
 #[error("{}", format_errors(.first, .rest))]
@@ -320,6 +361,13 @@ impl From<Error> for Errors {
     }
 }
 
+impl From<NonEmptyVec<Error>> for Errors {
+    fn from(errors: NonEmptyVec<Error>) -> Self {
+        let (first, rest) = errors.into_parts();
+        Self { first, rest }
+    }
+}
+
 impl IntoIterator for Errors {
     type Item = Error;
     type IntoIter = Chain<Once<Error>, IntoIter<Error>>;
@@ -329,7 +377,6 @@ impl IntoIterator for Errors {
     }
 }
 
-/// `error` and its sources, joined by `: `.
 fn format_chain(error: &Error) -> String {
     let first: &(dyn error::Error + 'static) = error;
     successors(Some(first), |cause| (*cause).source())
@@ -338,7 +385,6 @@ fn format_chain(error: &Error) -> String {
         .join(": ")
 }
 
-/// `lines` deduplicated in first-seen order.
 fn distinct_lines(lines: impl Iterator<Item = String>) -> Vec<String> {
     let seen = lines.enumerate().fold(BTreeMap::new(), |mut seen, (seq, line)| {
         seen.entry(line).or_insert(seq);
@@ -350,9 +396,6 @@ fn distinct_lines(lines: impl Iterator<Item = String>) -> Vec<String> {
     ordered.into_iter().map(|(_, line)| line).collect()
 }
 
-/// `first` and `rest` as one line for a single error, else as a count and an
-/// indented line per error; each line holds the error with its sources, and an
-/// identical line comes once.
 fn format_errors(first: &Error, rest: &[Error]) -> String {
     let lines = distinct_lines(once(first).chain(rest).map(format_chain));
     let [line] = lines.as_slice() else {
@@ -377,9 +420,9 @@ mod tests {
     use serde::de::Error as _;
 
     use crate::{
-        element::TagName,
         error::{Error, Errors, PlacementProblem},
         reconcile::FeatureConflict,
+        validated::NonEmptyVec,
     };
 
     fn io() -> std::io::Error {
@@ -387,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn feature_conflict_survives_write_context_without_classifying_by_message() {
+    fn preserves_typed_feature_conflict_code() {
         let conflict = FeatureConflict {
             feature: "ui-card".to_owned(),
             existing: Vec::new(),
@@ -456,28 +499,17 @@ mod tests {
         Error::NothingSelected { manifest: "a.json".into(), hint: Some("x-a".into()) },
         "nothing to generate, no element of \"a.json\" is left after only and except, did you mean \"x-a\"?"
     )]
-    fn an_error_says_what_stopped_the_run(#[case] error: Error, #[case] text: &str) {
-        assert_eq!(error.to_string(), text);
-    }
-
-    fn renamed(tag: TagName) -> Error {
+    #[case::renamed_tag(
         Error::RenamedTag {
-            tag,
+            tag: "x-a".parse().unwrap(),
             from: "x-*".to_owned(),
             to: "y-*".to_owned(),
             renamed: "y".to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_renamed_tag_says_which_rule_gave_it() {
-        let text = "x-a".parse::<TagName>().map(|tag| renamed(tag).to_string()).ok();
-        assert_eq!(
-            text.as_deref(),
-            Some(
-                "renaming <x-a> with \"x-*\" = \"y-*\" gives \"y\", which is not a custom element name"
-            )
-        );
+        },
+        "renaming <x-a> with \"x-*\" = \"y-*\" gives \"y\", which is not a custom element name"
+    )]
+    fn formats_generation_error_messages(#[case] error: Error, #[case] text: &str) {
+        assert_eq!(error.to_string(), text);
     }
 
     #[rstest]
@@ -493,10 +525,7 @@ mod tests {
         PlacementProblem::NotGenerated("a.rs".into()),
         "a.rs exists and was not written by sofi; move it or pick another path"
     )]
-    fn a_placement_problem_says_what_is_wrong_with_the_path(
-        #[case] problem: PlacementProblem,
-        #[case] text: &str,
-    ) {
+    fn formats_placement_problem_messages(#[case] problem: PlacementProblem, #[case] text: &str) {
         assert_eq!(problem.to_string(), text);
     }
 
@@ -521,12 +550,22 @@ mod tests {
         Errors::from(Error::OutDir).combine(Errors::from(Error::OutDir)),
         "OUT_DIR is not set, run from a build script"
     )]
-    fn errors_show_a_line_each_with_the_reason(#[case] errors: Errors, #[case] text: &str) {
+    fn formats_error_chains_and_deduplicates(#[case] errors: Errors, #[case] text: &str) {
         assert_eq!((errors.to_string(), format!("{errors:?}")), (text.to_owned(), text.to_owned()));
     }
 
     #[test]
-    fn distinct_preserves_first_seen_order() {
+    fn preserves_error_order_in_iterator() {
+        let paths = ["b", "a", "b"].map(std::path::Path::new);
+        let errors =
+            NonEmptyVec::try_from_iter(paths.map(|link| Error::Symlink { link: link.into() }))
+                .unwrap();
+
+        assert!(Errors::from(errors).iter().map(Error::diagnostic_path).eq(paths.map(Some)));
+    }
+
+    #[test]
+    fn deduplicates_displayed_lines_by_first_appearance() {
         let link = |name: &str| Errors::from(Error::Symlink { link: name.into() });
         let errors = link("b")
             .combine(link("a"))
@@ -545,7 +584,7 @@ mod tests {
     #[case::all_equal(1)]
     #[case::many_repeats(1_000)]
     #[case::all_distinct(2_000)]
-    fn deduplicates_two_thousand_errors_preserving_order(#[case] unique: usize) {
+    fn deduplicates_large_error_batches(#[case] unique: usize) {
         let link = |idx: usize| Error::Symlink { link: format!("link-{:04}", idx % unique).into() };
         let first = link(0);
         let rest = (1..2_000).map(link).collect();

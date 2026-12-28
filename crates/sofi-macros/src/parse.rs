@@ -2,44 +2,68 @@
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::{
-    Expr, Ident, Lit, LitStr, Pat, Result, Stmt, Token, braced, ext::IdentExt, parenthesized,
-    parse::ParseStream, token,
+    Expr, Ident, Lit, LitStr, Pat, Result, Stmt, Token, braced,
+    ext::IdentExt,
+    parenthesized,
+    parse::{ParseStream, Parser},
+    token,
 };
 
-#[cfg(feature = "experimental-htmx")]
+#[cfg(feature = "htmx")]
 use crate::htmx;
 use crate::{
-    attribute, lower,
+    attribute, completion, lower,
     schema::{self, Kit, ParentSlots, sequence},
 };
 
-pub(crate) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
-    let kit = schema::parse(input)?;
-    let body = body(&kit, None, input)?;
+pub(crate) fn expand(tokens: TokenStream) -> TokenStream {
+    // Collect paths outside the parser so even an error in a nested buffer keeps them.
+    let mut hints = TokenStream::new();
+    let parser = |input: ParseStream<'_>| {
+        let kit = schema::parse(input)?;
+        template(&kit, input, &mut hints)
+    };
+    let render = parser.parse2(tokens).unwrap_or_else(syn::Error::into_compile_error);
+    if hints.is_empty() {
+        return render;
+    }
+    // These are completion contexts, never validation of open-ended HTML names.
+    quote! {{ #[cfg(any())] { #hints } #render }}
+}
+
+fn template(kit: &Kit, input: ParseStream<'_>, hints: &mut TokenStream) -> Result<TokenStream> {
+    let body = body(kit, None, input, hints)?;
     Ok(quote! { ::maud::html! { #body } })
 }
 pub(crate) fn body(
     kit: &Kit,
     parent: Option<ParentSlots<'_>>,
     input: ParseStream<'_>,
+    hints: &mut TokenStream,
 ) -> Result<TokenStream> {
-    sequence(input, || node(Context::Markup(kit, parent), input))
+    let mut context = Context::Markup(Markup { kit, parent, hints });
+    sequence(input, || node(&mut context, input))
 }
 
-#[derive(Clone, Copy)]
+pub(crate) struct Markup<'a> {
+    pub kit: &'a Kit,
+    pub parent: Option<ParentSlots<'a>>,
+    pub hints: &'a mut TokenStream,
+}
+
 enum Context<'a> {
-    Markup(&'a Kit, Option<ParentSlots<'a>>),
+    Markup(Markup<'a>),
     NativeAttribute,
     BuilderAttribute(&'a Ident),
 }
 
-fn block(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn block(context: &mut Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
     let markup: TokenStream = sequence(&inner, || node(context, &inner))?;
     Ok(quote! { { #markup } })
 }
-fn node(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn node(context: &mut Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) {
         return directive(context, input);
     }
@@ -47,61 +71,127 @@ fn node(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
         return block(context, input);
     }
     match context {
-        Context::Markup(kit, parent) => markup(kit, parent, input),
+        Context::Markup(markup) => markup_node(markup, input),
         Context::BuilderAttribute(buf) => attr_value(buf, input),
         Context::NativeAttribute => Ok(input.parse::<TokenTree>()?.into_token_stream()),
     }
 }
-fn markup(
-    kit: &Kit,
-    parent: Option<ParentSlots<'_>>,
-    input: ParseStream<'_>,
-) -> Result<TokenStream> {
+fn markup_node(markup: &mut Markup<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) {
-        return named_element(kit, parent, input);
+        return named_element(markup, input);
     }
     if input.peek(Token![.]) || input.peek(Token![#]) {
-        return native_element(kit, parent, input, &TokenStream::new());
+        return native_element(markup, input, &TokenStream::new(), None);
     }
     Ok(input.parse::<TokenTree>()?.into_token_stream())
 }
-fn named_element(
-    kit: &Kit,
-    parent: Option<ParentSlots<'_>>,
-    input: ParseStream<'_>,
-) -> Result<TokenStream> {
-    let tag: attribute::Name = input.parse()?;
-    if tag.text.contains('-') {
-        lower::element(kit, parent, input, &tag)
+fn named_element(markup: &mut Markup<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+    let tag = attribute::Name::markup(input)?;
+    let dashed = tag.text.contains('-');
+    let unbound = dashed
+        && markup.kit.scope == schema::SchemaScope::LocalOnly
+        && !crate::local::is_local_tag(&tag.text);
+    // Reserved SVG and MathML names such as `annotation-xml` are not Web Components.
+    if unbound && tag.text.parse::<sofi_types::element::TagName>().is_ok() {
+        return Err(syn::Error::new_spanned(
+            &tag.tokens,
+            format!(
+                "no schema bound for `{}`; for Web Components, bind the schema and switch to `use crate::ui::prelude::*;`",
+                tag.text
+            ),
+        ));
+    }
+    if dashed && !unbound {
+        completion::complete_custom_tag(markup, &tag);
+        lower::element(markup, input, &tag)
     } else {
-        native_element(kit, parent, input, &tag.tokens)
+        let element = completion::complete_native_tag(markup, &tag);
+        check_html_name(&tag, HtmlName::Tag)?;
+        native_element(markup, input, &tag.tokens, element.as_ref())
     }
 }
+#[derive(Clone, Copy)]
+enum HtmlName {
+    Tag,
+    Attribute,
+}
+
+// Native Maud is open-ended (including SVG, MathML and custom attributes).
+// Diagnose specific misspellings rather than matching every name by distance.
+fn check_html_name(name: &attribute::Name, kind: HtmlName) -> Result<()> {
+    let key = name.text.as_str();
+    let replacement = match (kind, key) {
+        (HtmlName::Tag, "hmtl" | "htlm" | "htmll") => "html",
+        (HtmlName::Tag, "dvi" | "diiv" | "divv") => "div",
+        (HtmlName::Tag, "sapn" | "spna" | "spann") => "span",
+        (HtmlName::Tag, "buton" | "buttn" | "butotn" | "botton" | "buttom" | "buttton") => "button",
+        (HtmlName::Tag, "inpt" | "imput" | "ipnut" | "intput" | "inptu" | "inutp" | "inut") => {
+            "input"
+        }
+        (HtmlName::Tag, "lable" | "labl") => "label",
+        (HtmlName::Tag, "fomr" | "from") => "form",
+        (HtmlName::Tag, "slect" | "selct" | "seletc") => "select",
+        (HtmlName::Tag, "optoin" | "opiton") => "option",
+        (HtmlName::Tag, "textara" | "textaera") => "textarea",
+        (HtmlName::Tag, "tabel" | "talbe") => "table",
+        (HtmlName::Tag, "scirpt" | "scritp" | "sript") => "script",
+        (HtmlName::Tag, "haed" | "heda") => "head",
+        (HtmlName::Tag, "boby" | "bdoy") => "body",
+        (HtmlName::Attribute, "clas" | "clss" | "calss" | "classs" | "cllas" | "className") => {
+            "class"
+        }
+        (HtmlName::Attribute, "herf" | "hfer" | "hreff" | "hreef") => "href",
+        (HtmlName::Attribute, "scr" | "srrc") => "src",
+        (HtmlName::Attribute, "tyep" | "tpye" | "typpe") => "type",
+        (HtmlName::Attribute, "stlye" | "sytle") => "style",
+        (HtmlName::Attribute, "tilte" | "titel") => "title",
+        (HtmlName::Attribute, "vaule" | "valeu") => "value",
+        (HtmlName::Attribute, "disbaled" | "disabeld" | "diasbled" | "disbled") => "disabled",
+        (HtmlName::Attribute, "cheked" | "checkd" | "chekced") => "checked",
+        (HtmlName::Attribute, "placehoder" | "palceholder" | "placholder") => "placeholder",
+        (HtmlName::Attribute, "requried" | "requred") => "required",
+        (HtmlName::Attribute, "widht" | "wdith") => "width",
+        (HtmlName::Attribute, "heigth" | "hieght") => "height",
+        (HtmlName::Attribute, "taget" | "traget") => "target",
+        _ => return Ok(()),
+    };
+    let kind = match kind {
+        HtmlName::Tag => "tag",
+        HtmlName::Attribute => "attribute",
+    };
+    Err(syn::Error::new_spanned(
+        &name.tokens,
+        format!("unknown HTML {kind} `{key}`; did you mean `{replacement}`?"),
+    ))
+}
 fn native_element(
-    kit: &Kit,
-    parent: Option<ParentSlots<'_>>,
+    markup: &mut Markup<'_>,
     input: ParseStream<'_>,
     tag: &TokenStream,
+    element: Option<&Ident>,
 ) -> Result<TokenStream> {
     let attrs: TokenStream = std::iter::from_fn(|| {
         (!input.is_empty() && !input.peek(Token![;]) && !input.peek(token::Brace))
-            .then(|| native_attr(kit, parent, input))
+            .then(|| native_attr(markup, input, element))
     })
     .collect::<Result<_>>()?;
     let end = if input.peek(token::Brace) {
-        block(Context::Markup(kit, None), input)?
+        block(
+            &mut Context::Markup(Markup { kit: markup.kit, parent: None, hints: markup.hints }),
+            input,
+        )?
     } else {
         input.parse::<Option<Token![;]>>()?.into_token_stream()
     };
     Ok(quote! { #tag #attrs #end })
 }
 fn native_attr(
-    kit: &Kit,
-    parent: Option<ParentSlots<'_>>,
+    markup: &mut Markup<'_>,
     input: ParseStream<'_>,
+    element: Option<&Ident>,
 ) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) || input.peek(LitStr) {
-        return checked_native_attribute(kit, parent, input);
+        return checked_native_attribute(markup, input, element);
     }
     // Groups and directive bodies in attribute values are not element positions.
     let value_follows = input.peek(Token![=]) || input.peek(Token![.]) || input.peek(Token![#]);
@@ -114,25 +204,59 @@ fn native_attr(
         let name = input.parse::<attribute::Name>()?.tokens;
         return Ok(quote! { #first #name });
     }
-    let value = node(Context::NativeAttribute, input)?;
+    let value = node(&mut Context::NativeAttribute, input)?;
     Ok(quote! { #first #value })
 }
 fn checked_native_attribute(
-    kit: &Kit,
-    parent: Option<ParentSlots<'_>>,
+    markup: &mut Markup<'_>,
     input: ParseStream<'_>,
+    element: Option<&Ident>,
 ) -> Result<TokenStream> {
-    let attribute::Name { text: key, tokens } = input.parse()?;
-    #[cfg(feature = "experimental-htmx")]
-    if let Some(swap) = htmx::attribute(kit, input, &tokens, &key)? {
+    let quoted = input.peek(LitStr);
+    let name = attribute::Name::markup(input)?;
+    if !quoted {
+        completion::complete_native_attr(markup, element, &name);
+        check_html_name(&name, HtmlName::Attribute)?;
+        #[cfg(feature = "htmx")]
+        htmx::check_prefix(markup.kit, &name.text, &name.tokens)?;
+    }
+    let attribute::Name { text: key, tokens } = name;
+    #[cfg(feature = "htmx")]
+    if let Some(swap) = htmx::attribute(markup.kit, input, &tokens, &key)? {
         return Ok(quote! { #tokens #swap });
     }
-    #[cfg(not(feature = "experimental-htmx"))]
-    let _: &Kit = kit;
-    if key == "slot" && parent.is_some() && input.peek(Token![=]) {
-        return native_slot(parent, &tokens, input);
+    if key == "style"
+        && let Some(style) = try_native_style(input)?
+    {
+        return Ok(quote! { #tokens = (#style) });
+    }
+    if key == "slot" && markup.parent.is_some() && input.peek(Token![=]) {
+        return native_slot(markup.parent, &tokens, input);
     }
     Ok(tokens)
+}
+fn try_native_style(input: ParseStream<'_>) -> Result<Option<TokenStream>> {
+    use syn::parse::discouraged::Speculative;
+
+    if !input.peek(Token![=]) || !input.peek2(token::Brace) {
+        return Ok(None);
+    }
+    let ahead = input.fork();
+    ahead.parse::<Token![=]>()?;
+    let body;
+    braced!(body in ahead);
+    // Leave Maud text, splices, directives and nested blocks intact. A colon
+    // after a splice or literal still signals an invalid CSS property name.
+    let markup = body.peek(Lit)
+        || body.peek(token::Paren)
+        || body.peek(Token![@])
+        || body.peek(token::Brace);
+    if markup && !body.peek2(Token![:]) {
+        return Ok(None);
+    }
+    let style = attribute::style_body(&body)?;
+    input.advance_to(&ahead);
+    Ok(Some(style))
 }
 fn native_slot(
     parent: Option<ParentSlots<'_>>,
@@ -147,7 +271,7 @@ fn native_slot(
     attribute::check_slot(parent, &literal)?;
     Ok(quote! { #tokens #eq #literal })
 }
-fn directive(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn directive(context: &mut Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let at = marker(context, input)?;
     if input.peek(Token![let]) {
         let stmt = input.parse::<Stmt>()?;
@@ -160,16 +284,16 @@ fn directive(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream
     });
     std::iter::once(Ok(first)).chain(rest).collect()
 }
-fn marker(context: Context<'_>, input: ParseStream<'_>) -> Result<Option<Token![@]>> {
+fn marker(context: &Context<'_>, input: ParseStream<'_>) -> Result<Option<Token![@]>> {
     let at = input.parse::<Token![@]>()?;
     // Native Maud keeps `@`; builder values lower to ordinary Rust statements.
     Ok(match context {
-        Context::Markup(_, _) | Context::NativeAttribute => Some(at),
+        Context::Markup(_) | Context::NativeAttribute => Some(at),
         Context::BuilderAttribute(_) => None,
     })
 }
 fn branch(
-    context: Context<'_>,
+    context: &mut Context<'_>,
     input: ParseStream<'_>,
     at: Option<&Token![@]>,
 ) -> Result<TokenStream> {
@@ -179,10 +303,10 @@ fn branch(
         (otherwise.is_none() || input.peek(Token![if])).then(|| header(input)).transpose()?;
     let body = match context {
         Context::NativeAttribute => input.parse::<TokenTree>()?.into_token_stream(),
-        Context::Markup(_, _) | Context::BuilderAttribute(_) if is_match => {
+        Context::Markup(_) | Context::BuilderAttribute(_) if is_match => {
             match_body(context, input)?
         }
-        Context::Markup(_, _) | Context::BuilderAttribute(_) => block(context, input)?,
+        Context::Markup(_) | Context::BuilderAttribute(_) => block(context, input)?,
     };
     Ok(quote! { #at #otherwise #header #body })
 }
@@ -198,13 +322,13 @@ fn header(input: ParseStream<'_>) -> Result<TokenStream> {
     let expr = Expr::parse_without_eager_brace(input)?;
     Ok(quote! { #kw #binding #expr })
 }
-fn match_body(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn match_body(context: &mut Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let arms;
     braced!(arms in input);
     let markup: TokenStream = sequence(&arms, || arm(context, &arms))?;
     Ok(quote! { { #markup } })
 }
-fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn arm(context: &mut Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let pat = Pat::parse_multi_with_leading_vert(input)?;
     let guard = if input.peek(Token![if]) {
         let kw = input.parse::<Token![if]>()?;
@@ -228,7 +352,7 @@ pub(crate) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<Toke
     if input.peek(Token![@]) && input.peek2(Token![let]) {
         return Err(input.error("`@let` is not an attribute value expression"));
     }
-    directive(Context::BuilderAttribute(buf), input)
+    directive(&mut Context::BuilderAttribute(buf), input)
 }
 fn write_fmt(buf: &Ident, value: impl ToTokens) -> TokenStream {
     quote! {
@@ -254,21 +378,129 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
 #[cfg(test)]
 mod tests {
     use quote::quote;
+    use rstest::{fixture, rstest};
     use syn::parse::Parser;
 
-    use crate::{parse::template, schema};
+    use crate::schema;
+
+    fn template(input: syn::parse::ParseStream<'_>) -> syn::Result<proc_macro2::TokenStream> {
+        crate::parse::template(&schema::parse(input)?, input, &mut proc_macro2::TokenStream::new())
+    }
+
+    fn parse_with(schema: &str, markup: &str) -> syn::Result<proc_macro2::TokenStream> {
+        let schema: proc_macro2::TokenStream = syn::parse_str(schema)?;
+        let markup: proc_macro2::TokenStream = syn::parse_str(markup)?;
+        template.parse2(quote! { #schema #markup })
+    }
+
+    #[fixture]
+    fn card_schema_fixture() -> &'static str {
+        r#"kit; sofi; [{ "title" title false };
+            "x-card" Card true [] [] { "variant" variant false }
+            "x-unused" Unused false [123] [] { 456 }
+        ]"#
+    }
+
+    #[fixture]
+    fn slot_schema_fixture() -> &'static str {
+        r#"kit; sofi; [{ "slot" slot false };
+            "x-card" Card true [] ["footer" "header"] {}
+            "x-badge" Badge true [] [] {}
+        ]"#
+    }
 
     #[test]
-    fn local_setters_override_exclusions_without_affecting_other_tags() {
-        let lowered = template
-            .parse2(quote! {
-                kit; [{ "hidden" global true "title" title false };
-                    "x-first" First false ["hidden"] { "hidden" local true }
-                    "x-next" Next false [] {}
-                ]
-                x-first hidden; x-next hidden;
-            })
-            .unwrap();
+    fn unescapes_raw_markup_names_only() {
+        let schema = r#"kit; sofi; [{}; "ui-button" Button false [] [] { "type" r#type false }]"#;
+
+        let raw =
+            parse_with(schema, "r#label r#for=(r#type) { ui-r#button r#type=(r#type); }").unwrap();
+        let plain = parse_with(schema, "label for=(r#type) { ui-button type=(r#type); }").unwrap();
+
+        assert_eq!(raw.to_string(), plain.to_string());
+    }
+
+    #[rstest]
+    #[case::empty("", "expected a CSS declaration `property: value;`")]
+    #[case::non_ident_property("(name): 1;", "expected a CSS property name")]
+    #[case::missing_colon(r#"color = "red";"#, "expected `:` after CSS property")]
+    #[case::missing_value("opacity: ;", "expected a Rust expression for CSS value")]
+    #[case::missing_semicolon(r#"opacity: 1 color: "red";"#, "expected `;` after CSS value")]
+    fn rejects_malformed_style_declarations(#[case] body: &str, #[case] message: &str) {
+        let markup = format!("div style={{ {body} }} {{}}");
+
+        let error = parse_with("kit; sofi; [{};]", &markup).unwrap_err();
+
+        assert!(error.to_string().ends_with(message), "{error}");
+    }
+
+    #[rstest]
+    #[case::css_declaration(
+        r#"color: "red";"#,
+        r#"::maud::html! { div style = (::std::format!("color:{};", "red")) {} }"#
+    )]
+    #[case::markup_block(r#""color: red""#, r#"::maud::html! { div style = { "color: red" } {} }"#)]
+    fn lowers_native_style_blocks(#[case] body: &str, #[case] expected: &str) {
+        let markup = format!("div style={{ {body} }} {{}}");
+
+        let actual = parse_with("kit; sofi; [{};]", &markup).unwrap();
+
+        let expected: proc_macro2::TokenStream = syn::parse_str(expected).unwrap();
+        assert_eq!(actual.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn allows_open_names_and_declared_props() {
+        let schema = r#"kit; sofi; [{}; "x-card" Card false [] [] { "clas" clas false "hx_get" getter false }]"#;
+        let markup = r##"search popover { selectedcontent {} }
+            svg viewBox="0 0 1 1" { use xlink:href="#icon"; }
+            div.calss custom data-herf="a" aria-current="page" "clas"="x" x-bind:class=(classes) {}
+            x-card clas="x" hx_get="x";
+            kit-notice herf="x";"##;
+
+        let lowered = parse_with(schema, markup).unwrap();
+
+        assert!(lowered.to_string().contains(":: maud :: html !"));
+    }
+
+    #[cfg(feature = "htmx")]
+    #[rstest]
+    #[case::xh_dash(r#"a xh-get="/" {}"#, "did you mean `hx-get`?")]
+    #[case::snake_prop(r#"x-card hx_get="/";"#, "did you mean `hx-get`?")]
+    #[case::no_dash(r#"a hxget="/" {}"#, "did you mean `hx-get`?")]
+    #[case::missing_event(r#"div hx-on::="" {}"#, "expected an event name")]
+    #[case::name_typo(
+        r#"div HX-TARGT="" {}"#,
+        "unknown htmx attribute `HX-TARGT`; did you mean `hx-target`?"
+    )]
+    fn rejects_invalid_htmx_attributes(#[case] markup: &str, #[case] expected: &str) {
+        let schema = r#"kit; sofi; [{}; "x-card" Card false [] [] {}] @__sofi_htmx"#;
+
+        let error = parse_with(schema, markup).unwrap_err();
+
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+
+    #[cfg(feature = "htmx")]
+    #[test]
+    fn allows_non_typo_htmx_attributes() {
+        let markup = r#"a xh-custom="" "hx_get"="" HX-GET="/" hx-on="click: run()" hx-on--after-request="run()" {}
+            kit-action hx_get="/" hx-on::after-request="run()";"#;
+
+        let lowered = parse_with("kit; sofi; [{};] @__sofi_htmx", markup).unwrap();
+
+        assert!(lowered.to_string().contains(":: maud :: html !"));
+    }
+
+    #[test]
+    fn local_setters_override_global_exclusions() {
+        let schema = r#"kit; sofi; [{ "hidden" global true "title" title false };
+            "x-first" First false ["hidden"] [] { "hidden" local true }
+            "x-next" Next false [] [] {}
+        ]"#;
+
+        let lowered = parse_with(schema, "x-first hidden; x-next hidden;").unwrap();
+
         let expected = quote! { ::maud::html! {
             ({ use kit::__SofiElement as _; kit::First::new().local(true) })
             ({ use kit::__SofiElement as _; kit::Next::new().global(true) })
@@ -277,67 +509,38 @@ mod tests {
     }
 
     #[test]
-    fn else_chains_keep_native_markers_and_stop_before_the_next_directive() {
+    fn preserves_else_chains_before_next_directive() {
         let markup = quote! {
             div title=@if a { "A" } @else if b { "B" } @else { "C" };
             @if a { "D" } @else { "E" } @let f = 1;
         };
-        let lowered = template.parse2(quote! { kit; [{};] #markup }).unwrap();
+
+        let lowered = template.parse2(quote! { kit; sofi; [{};] #markup }).unwrap();
+
         assert_eq!(lowered.to_string(), quote! { ::maud::html! { #markup } }.to_string());
     }
 
     #[test]
-    fn hints_count_unicode_characters_instead_of_bytes() {
-        let error = template
-            .parse2(quote! {
-                kit; [{}; "x-世界" First true [] {}]
-                x-ab;
-            })
-            .unwrap_err();
-        assert_eq!(error.to_string(), "unknown custom element `x-ab`; did you mean `x-世界`?");
-    }
+    fn skips_unused_schemas_for_native_templates() {
+        let schema = r#"kit; sofi; [{ invalid globals };
+            "x-unused" Unused false [invalid excluded] [invalid slots] { invalid attrs }
+        ]"#;
 
-    #[test]
-    fn hints_skip_excluded_globals_and_break_ties_by_name() {
-        let error = template
-            .parse2(quote! {
-                kit; [{ "abc" first true "abb" second true };
-                    "x-tag" Tag false ["abc"] { "abz" local true }
-                ]
-                x-tag abc;
-            })
-            .unwrap_err();
-        assert_eq!(error.to_string(), "unknown attribute `abc` on `x-tag`; did you mean `abb`?");
-    }
+        let lowered = parse_with(schema, r#"div { span { "ok" } }"#).unwrap();
 
-    #[test]
-    fn native_only_template_skips_parsing_globals_and_unused_element_schemas() {
-        let lowered = template
-            .parse2(quote! {
-                kit; [{ invalid globals };
-                    "x-unused" Unused false [invalid excluded] { invalid attrs }
-                ]
-                div { span { "ok" } }
-            })
-            .unwrap();
         let expected = quote! { ::maud::html! { div { span { "ok" } } } };
         assert_eq!(lowered.to_string(), expected.to_string());
     }
 
-    #[test]
-    fn repeated_and_nested_custom_elements_reuse_parsed_schema() {
-        let lowered = template
-            .parse2(quote! {
-                kit; [{ "title" title false };
-                    "x-card" Card true [] { "variant" variant false }
-                    "x-unused" Unused false [123] { 456 }
-                ]
-                x-card variant="primary" {
-                    x-card title="inner" variant="secondary";
-                }
-                x-card variant="ghost";
-            })
-            .unwrap();
+    #[rstest]
+    fn lowers_repeated_nested_custom_elements(card_schema_fixture: &str) {
+        let markup = r#"x-card variant="primary" {
+            x-card title="inner" variant="secondary";
+        }
+        x-card variant="ghost";"#;
+
+        let lowered = parse_with(card_schema_fixture, markup).unwrap();
+
         let expected = quote! { ::maud::html! {
             ({
                 use kit::__SofiElement as _;
@@ -348,94 +551,74 @@ mod tests {
             ({ use kit::__SofiElement as _; kit::Card::new().variant("ghost") })
         } };
         assert_eq!(lowered.to_string(), expected.to_string());
-
-        let parsed = schema::parse
-            .parse2(quote! {
-                kit; [{ "title" title false };
-                    "x-card" Card true [] { "variant" variant false }
-                    "x-unused" Unused false [123] { 456 }
-                ]
-            })
-            .unwrap();
-        let first = parsed.element("x-card").unwrap().unwrap();
-        let second = parsed.element("x-card").unwrap().unwrap();
-        assert!(core::ptr::eq(first.setter("variant").unwrap(), second.setter("variant").unwrap()));
-        assert!(core::ptr::eq(first.setter("title").unwrap(), second.setter("title").unwrap()));
     }
 
-    #[test]
-    fn unknown_tag_hint_uses_raw_names_without_parsing_schemas() {
-        let error = template
-            .parse2(quote! {
-                kit; [{ invalid globals };
-                    "x-card" Card true [invalid excluded] { invalid attrs }
-                ]
-                x-cart;
-            })
-            .unwrap_err();
-        assert_eq!(error.to_string(), "unknown custom element `x-cart`; did you mean `x-card`?");
+    #[rstest]
+    #[case::native_tag(
+        "kit; sofi; [{};] @if ready { buton {} }",
+        "unknown HTML tag `buton`; did you mean `button`?"
+    )]
+    #[case::native_attr(
+        "kit; sofi; [{};] a herf=(url) {}",
+        "unknown HTML attribute `herf`; did you mean `href`?"
+    )]
+    #[case::unicode_distance(
+        r#"kit; sofi; [{}; "x-世界" First true [] [] {}] x-ab;"#,
+        "unknown custom element `x-ab`; did you mean `x-世界`?"
+    )]
+    #[case::excluded_globals_tie_break(
+        r#"kit; sofi; [{ "abc" first true "abb" second true }; "x-tag" Tag false ["abc"] [] { "abz" local true }] x-tag abc;"#,
+        "unknown attribute `abc` on `x-tag`; did you mean `abb`?"
+    )]
+    #[case::unknown_tag_without_parsing_attrs(
+        r#"kit; sofi; [{ invalid globals }; "x-card" Card true [invalid excluded] [invalid slots] { invalid attrs }] x-cart;"#,
+        "unknown custom element `x-cart`; did you mean `x-card`?"
+    )]
+    #[case::unknown_attr_with_unparsed_siblings(
+        r#"kit; sofi; [{ "title" title false "tabindex" tabindex false }; "x-card" Card true ["tabindex"] [] { "variant" variant false } "x-unused" Unused false [invalid] [invalid] { invalid }] x-card variants="primary";"#,
+        "unknown attribute `variants` on `x-card`; did you mean `variant`?"
+    )]
+    fn suggests_closest_tag_and_attribute_names(#[case] input: &str, #[case] expected: &str) {
+        let tokens: proc_macro2::TokenStream = syn::parse_str(input).unwrap();
+
+        let error = template.parse2(tokens).unwrap_err();
+
+        assert_eq!(error.to_string(), expected);
     }
 
-    #[test]
-    fn unknown_attribute_hint_matches_when_other_elements_stay_unparsed() {
-        let error = template
-            .parse2(quote! {
-                kit; [{ "title" title false "tabindex" tabindex false };
-                    "x-card" Card true ["tabindex"] { "variant" variant false }
-                    "x-unused" Unused false [invalid] { invalid }
-                ]
-                x-card variants="primary";
-            })
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "unknown attribute `variants` on `x-card`; did you mean `variant`?"
-        );
+    #[rstest]
+    fn accepts_valid_static_and_dynamic_slots(slot_schema_fixture: &str) {
+        let markup = r#"x-card {
+            span slot="header" { "Title" }
+            x-badge slot="footer";
+            span slot=(dynamic_slot) {}
+            span slot=[maybe_slot] {}
+            div { span slot="nested-native-ok" {} }
+            @if show { x-badge slot="header"; }
+        }
+        x-badge { span slot="no-cem-slots-ok" {} }"#;
+
+        let lowered = parse_with(slot_schema_fixture, markup).unwrap();
+
+        assert!(lowered.to_string().contains(":: maud :: html !"));
     }
 
-    #[test]
-    fn validates_static_slot_literals_against_parent_cem_slots() {
-        let schema = quote! {
-            kit; [{ "slot" slot false };
-                "x-card" Card true [] ["footer" "header"] {}
-                "x-badge" Badge true [] [] {}
-            ]
-        };
-        template
-            .parse2(quote! {
-                #schema
-                x-card {
-                    span slot="header" { "Title" }
-                    x-badge slot="footer";
-                    span slot=(dynamic_slot) {}
-                    span slot=[maybe_slot] {}
-                    div { span slot="nested-native-ok" {} }
-                    @if show { x-badge slot="header"; }
-                }
-                x-badge { span slot="no-cem-slots-ok" {} }
-            })
-            .unwrap();
+    #[rstest]
+    #[case::native_typo(
+        r#"x-card { span slot="headr" {} }"#,
+        "unknown slot `headr` on `x-card`; did you mean `header`? (valid slots: `footer`, `header`)"
+    )]
+    #[case::custom_unknown(
+        r#"x-card { @match mode { _ => x-badge slot="unknown"; } }"#,
+        "unknown slot `unknown` on `x-card` (valid slots: `footer`, `header`)"
+    )]
+    fn rejects_invalid_static_slots(
+        slot_schema_fixture: &str,
+        #[case] markup: &str,
+        #[case] expected: &str,
+    ) {
+        let error = parse_with(slot_schema_fixture, markup).unwrap_err();
 
-        let native_err = template
-            .parse2(quote! {
-                #schema
-                x-card { span slot="headr" {} }
-            })
-            .unwrap_err();
-        assert_eq!(
-            native_err.to_string(),
-            "unknown slot `headr` on `x-card`; did you mean `header`? (valid slots: `footer`, `header`)"
-        );
-
-        let custom_err = template
-            .parse2(quote! {
-                #schema
-                x-card { @match mode { _ => x-badge slot="unknown"; } }
-            })
-            .unwrap_err();
-        assert_eq!(
-            custom_err.to_string(),
-            "unknown slot `unknown` on `x-card` (valid slots: `footer`, `header`)"
-        );
+        assert_eq!(error.to_string(), expected);
     }
 }

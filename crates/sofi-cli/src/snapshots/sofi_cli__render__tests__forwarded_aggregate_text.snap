@@ -1,0 +1,21 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: "render(&error, format).join(\"\\n\")"
+---
+  × cannot use the project
+  ╰─▶   × cannot use the config file
+        help: Fix the reported configuration problems together, then rerun the command.
+              Run `sofi explain SOFI0221` for details.
+
+      Error:
+        × sofi.toml: the entry a cannot be used
+        ╰─▶   × it has neither path nor version
+              help: Set path to a library directory or version to an npm range.
+                    Run `sofi explain SOFI0211` for details.
+
+
+      Error:
+        × sofi.toml: the entry b cannot be used
+        ╰─▶   × it has neither path nor version
+              help: Set path to a library directory or version to an npm range.
+                    Run `sofi explain SOFI0211` for details.

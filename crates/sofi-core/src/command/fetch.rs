@@ -5,10 +5,10 @@
 use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use sofi_types::{package_name::PackageName, pin::Pins};
+use sofi_types::{package_name::PackageName, pin::Pins, validated::NonEmptyVec};
 
 use crate::{
-    command::{Command, add},
+    command::{Command, Lockfile, add},
     config, error,
     fetch::{FetchStatus, Package, Packages, pinned_packages},
     file::{self, File, Paths},
@@ -23,26 +23,21 @@ use crate::{
 };
 
 /// Downloads the pinned packages into the cache.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Fetch {
     /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
-    #[arg(long, value_name = "PATH")]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// The cache to fill; for tests.
-    #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
 }
 
 impl Command for Fetch {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let fetched = match &self.manifest {
-            Some(manifest) => resolve_manifest_dependencies(project, manifest)
-                .map(FetchList::from_manifest)
-                .fetch(),
-            None => config_packages(project, self).read().map(FetchList::from_config).fetch(),
+            Some(path) => resolve_manifest_dependencies(project, path).map(FetchList::from).fetch(),
+            None => config_packages(project, self).read().map(FetchList::from).fetch(),
         };
         fetched.map(|result| FetchList::report_downloads(&result)).report()
     }
@@ -218,19 +213,16 @@ pub(in crate::command) fn packages_from_resolution(
 }
 
 /// What is wrong with one path library of the config file.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 enum Problem {
     /// Its package.json is missing or is not text.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     File(#[from] file::Error),
     /// Its package.json is not JSON, or lacks `name` or `customElements`.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Package(#[from] add::Error),
     /// The dependency key is not the package.json `name`.
     #[error("{} names {found}, not {name}", path.display())]
-    #[diagnostic(code(SOFI0527))]
     NameMismatch {
         /// The dependency key.
         name: String,
@@ -241,28 +233,53 @@ enum Problem {
     },
 }
 
+impl crate::diagnostics::Diagnostic for Problem {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::File(inner) => inner.details(),
+            Self::Package(inner) => inner.details(),
+            Self::NameMismatch { .. } => Details::coded("SOFI0527"),
+        }
+    }
+}
+
 /// A path library that cannot be used, and its entry in the config file.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 #[error("cannot use the entry {name} of {}", config.display())]
 pub struct EntryError {
     config: PathBuf,
     name: String,
     #[source]
-    #[diagnostic_source]
     problem: Problem,
 }
 
+impl crate::diagnostics::Diagnostic for EntryError {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        let Self { problem, .. } = self;
+        Details::default().caused_by(problem)
+    }
+}
+
 /// Why the packages cannot be fetched.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Path libraries that are not what their entries say.
     #[error("cannot use the path libraries of the config file")]
-    #[diagnostic(code(SOFI0906))]
     Libraries {
         /// Every library that is wrong.
-        #[related]
-        problems: Vec<EntryError>,
+        problems: NonEmptyVec<EntryError>,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::Libraries { problems } => Details::coded("SOFI0906").with_related(problems),
+        }
+    }
 }
 
 impl Paths for Fetch {
@@ -274,10 +291,11 @@ impl Paths for Fetch {
 impl Fetch {
     /// The config file read: its path libraries and its pins.
     fn read_config(read: Read<Self>) -> Result<Libraries, error::Error> {
-        let (command, config, _, _) = read.into_config_parts();
+        let (command, config, lockfile, _, _) = read.into_config_and_lock_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
-        let (entries, dependencies) = config::fetch_inputs(&path, &text)?;
+        let (mut entries, dependencies) = config::fetch_inputs(&path, &text)?;
+        entries.pins = Lockfile::read_pins(lockfile)?.unwrap_or(entries.pins);
         Ok(Libraries { config: path, entries, dependencies })
     }
 }
@@ -296,10 +314,17 @@ impl Paths for Libraries {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum PackagePackaging {
+    #[default]
+    ModuleLibrary,
+    Bundled,
+}
+
 impl EntryError {
     /// The entry `name` of `config`, if the package.json `file` of its library is wrong.
-    fn check(config: &Path, name: &str, bundle: bool, file: File) -> Option<Self> {
-        let problem = check_library(name, bundle, file).err()?;
+    fn check(config: &Path, name: &str, packaging: PackagePackaging, file: File) -> Option<Self> {
+        let problem = check_library(name, packaging, file).err()?;
         Some(Self { config: config.to_path_buf(), name: name.to_owned(), problem })
     }
 }
@@ -309,40 +334,51 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
     let (Libraries { config, entries, dependencies }, files) = read.into_parts();
     let config::FetchEntries { libraries, assets, bundles, dependency_order, vendor, pins, routes } =
         entries;
-    let problems: Vec<EntryError> = libraries
+    let problems = libraries
         .iter()
         .zip(files)
-        .filter_map(|((name, _), file)| {
-            EntryError::check(&config, name.as_str(), bundles.files.contains_key(name), file)
-        })
-        .collect();
-    let source = PackageSource::Config(config);
+        .filter_map(|((name, _), file)| check_library_entry(&config, &bundles, name, file));
+    if let Some(problems) = NonEmptyVec::try_from_iter(problems) {
+        return Err(Error::Libraries { problems });
+    }
     let libraries = libraries.into_iter().map(|(_, library)| library).collect();
-    problems
-        .is_empty()
-        .then_some(ProjectPackages {
-            source,
-            libraries,
-            dependencies,
-            dependency_order,
-            assets,
-            bundles,
-            vendor,
-            pins,
-            routes,
-        })
-        .ok_or(Error::Libraries { problems })
+    Ok(ProjectPackages {
+        source: PackageSource::Config(config),
+        libraries,
+        dependencies,
+        dependency_order,
+        assets,
+        bundles,
+        vendor,
+        pins,
+        routes,
+    })
+}
+
+fn check_library_entry(
+    config: &Path,
+    bundles: &config::Bundles,
+    name: &PackageName,
+    file: File,
+) -> Option<EntryError> {
+    let packaging = if bundles.files.contains_key(name) {
+        PackagePackaging::Bundled
+    } else {
+        PackagePackaging::ModuleLibrary
+    };
+    EntryError::check(config, name.as_str(), packaging, file)
 }
 
 /// Whether the package.json `file` of the library under the entry `name`
 /// names itself `name` and has `customElements`.
-fn check_library(name: &str, bundled: bool, file: File) -> Result<(), Problem> {
+fn check_library(name: &str, packaging: PackagePackaging, file: File) -> Result<(), Problem> {
     let (path, text) = file.into_text()?;
     let package = add::package_json(&path, &text)?;
-    let found = if bundled {
-        package.name.as_ref().ok_or_else(|| add::Error::NoName { path: path.clone() })?
-    } else {
-        add::manifest_library_name(&path, &package)?
+    let found = match packaging {
+        PackagePackaging::Bundled => {
+            package.name.as_ref().ok_or_else(|| add::Error::NoName { path: path.clone() })?
+        }
+        PackagePackaging::ModuleLibrary => add::manifest_library_name(&path, &package)?,
     }
     .to_string();
     (found == name).then_some(()).ok_or(Problem::NameMismatch {
@@ -360,21 +396,25 @@ pub(in crate::command) struct FetchList {
     packages: Vec<Package>,
 }
 
-impl FetchList {
+impl From<Read<ProjectPackages>> for FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
-    pub(in crate::command) fn from_config(read: Read<ProjectPackages>) -> Self {
+    fn from(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
         let packages = pinned_packages(&pinned.pins, &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
     }
+}
 
+impl From<Resolved<ManifestPackage>> for FetchList {
     /// The search of a library folder done: each pin with the registry that serves it.
-    fn from_manifest(resolved: Resolved<ManifestPackage>) -> Self {
+    fn from(resolved: Resolved<ManifestPackage>) -> Self {
         let (ManifestPackage { dir, registries, .. }, resolution) = resolved.into_parts();
         let packages = pinned_packages(&Pins::from(&resolution), &registries);
         Self { package_json_path: Some(dir.join("package.json")), packages }
     }
+}
 
+impl FetchList {
     /// The packages are in the cache: a line for each one downloaded, then the
     /// summary: `[pins]: 1 fetched, 2 already cached`, none for no pins; for a
     /// library folder, the path of its package.json.
@@ -405,33 +445,50 @@ impl Packages for FetchList {
 mod tests {
     use std::path::Path;
 
-    use miette::Diagnostic as _;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use sofi_types::{pin::Pin, range::Version};
 
     use crate::{
         TestResult,
-        command::fetch::{EntryError, Error, Problem, ProjectPackages, check_library},
+        command::fetch::{EntryError, Error, PackagePackaging, ProjectPackages, check_library},
+        diagnostics::Diagnostic as _,
         error,
-        file::{self, File},
+        file::File,
     };
 
     fn package_json(text: &str) -> File {
         File::Found { path: "kit/package.json".into(), bytes: text.as_bytes().to_vec(), mode: None }
     }
 
+    #[fixture]
+    fn kit_pin() -> Pin {
+        Pin {
+            version: Version::parse("1.0.0").unwrap(),
+            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap(),
+        }
+    }
+
     #[rstest]
-    #[case::same_name(r#"{"name": "kit", "customElements": "c.json"}"#, None)]
+    #[case::same_name(package_json(r#"{"name": "kit", "customElements": "c.json"}"#), None)]
     #[case::other_name(
-        r#"{"name": "other", "customElements": "c.json"}"#,
-        Some("kit/package.json names other, not kit")
+        package_json(r#"{"name": "other", "customElements": "c.json"}"#),
+        Some(("SOFI0527", "kit/package.json names other, not kit"))
     )]
-    fn a_library_named_as_its_entry_passes_and_otherwise_names_both(
-        #[case] json: &str,
-        #[case] expected: Option<&str>,
+    #[case::missing_package_json(
+        File::Missing { path: "kit/package.json".into() },
+        Some(("SOFI0105", "kit/package.json does not exist"))
+    )]
+    fn check_library_reports_mismatches_and_missing_files(
+        #[case] file: File,
+        #[case] expected: Option<(&str, &str)>,
     ) {
-        let problem = check_library("kit", false, package_json(json)).err();
-        assert_eq!(problem.map(|error| error.to_string()).as_deref(), expected);
+        let error = check_library("kit", PackagePackaging::ModuleLibrary, file).err();
+        let actual = error.as_ref().map(|err| (err.code().unwrap(), err.to_string()));
+        assert_eq!(actual, expected.map(|(code, msg)| (code, msg.to_owned())));
+    }
+
+    fn check_module_entry(path: &Path, text: &str) -> EntryError {
+        EntryError::check(path, "kit", PackagePackaging::ModuleLibrary, package_json(text)).unwrap()
     }
 
     #[test]
@@ -443,37 +500,25 @@ mod tests {
             "{}",
             "!",
         ]
-        .map(|text| EntryError::check(path, "kit", false, package_json(text)).unwrap());
-        let error = error::Error::from(Error::Libraries { problems: problems.into() });
-        assert_eq!(error.code().unwrap().to_string(), "SOFI0906");
+        .map(|text| check_module_entry(path, text));
+        let problems = sofi_types::validated::NonEmptyVec::try_from_iter(problems).unwrap();
+        let error = error::Error::from(Error::Libraries { problems });
+        assert_eq!(error.code().unwrap(), "SOFI0906");
         assert!(error.related().unwrap().all(|entry| entry.code().is_none()));
         let codes = error
             .related()
             .unwrap()
-            .map(|entry| entry.diagnostic_source().unwrap().code().unwrap().to_string())
+            .map(|entry| entry.diagnostic_source().unwrap().code().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(codes, ["SOFI0527", "SOFI0902", "SOFI0528", "SOFI0526"]);
     }
 
-    #[test]
-    fn a_library_without_package_json_does_not_exist() {
-        let missing = File::Missing { path: "kit/package.json".into() };
-        assert!(matches!(
-            check_library("kit", false, missing).err(),
-            Some(Problem::File(file::Error::Missing { .. }))
-        ));
-    }
-
-    #[test]
-    fn every_pin_is_a_package_to_fetch() -> TestResult {
-        let pin = Pin {
-            version: Version::parse("1.0.0")?,
-            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
-        };
+    #[rstest]
+    fn every_pin_is_a_package_to_fetch(kit_pin: Pin) -> TestResult {
         let pinned = ProjectPackages::from_manifest(
             "app/custom-elements.json".into(),
             Vec::new(),
-            [("kit".parse()?, pin)].into_iter().collect(),
+            [("kit".parse()?, kit_pin)].into_iter().collect(),
         );
         assert_eq!(pinned.pins.iter().count(), 1);
         Ok(())

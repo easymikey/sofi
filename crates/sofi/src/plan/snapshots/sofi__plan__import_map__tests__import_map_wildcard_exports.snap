@@ -1,0 +1,13 @@
+---
+source: crates/sofi/src/plan/import_map.rs
+expression: mapped
+---
+{
+    "kit": "/vendor/kit@1.0.0/entry",
+    "kit/": "/vendor/kit@1.0.0/",
+    "kit/alias/alt": "/vendor/kit@1.0.0/dist/alt.js",
+    "kit/alias/button": "/vendor/kit@1.0.0/dist/button.js",
+    "kit/alias/hidden": "/vendor/kit@1.0.0/dist/hidden.js",
+    "kit/button": "/vendor/kit@1.0.0/dist/button.js",
+    "kit/pair/card": "/vendor/kit@1.0.0/paired/card/index-card.js",
+}

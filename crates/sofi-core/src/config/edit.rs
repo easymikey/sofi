@@ -5,12 +5,12 @@ mod scope;
 
 use std::path::{Path, PathBuf};
 
+use serde::de::IntoDeserializer as _;
+
 use sofi_types::{
     codegen::Backend,
-    integrity::Integrity,
     package_name::PackageName,
     pin::{Pin, Pins},
-    range::Version,
     validated::{self, NonEmptyVec, Validated},
 };
 #[cfg(feature = "cli")]
@@ -86,13 +86,16 @@ struct SettingsTable<'a> {
     path: &'a Path,
 }
 
+#[cfg(feature = "cli")]
+use crate::npmrc::TlsVerification;
+
 /// A named registry to add or replace in a config document.
 #[cfg(feature = "cli")]
 pub(crate) struct NamedRegistryEdit<'a> {
     pub(crate) name: &'a str,
     pub(crate) url: &'a RegistryUrl,
     pub(crate) scopes: &'a [String],
-    pub(crate) strict_ssl: bool,
+    pub(crate) tls: TlsVerification,
 }
 
 impl ConfigDocument {
@@ -149,6 +152,11 @@ impl ConfigDocument {
     #[cfg(feature = "cli")]
     pub(crate) fn into_edit(self) -> (PathBuf, String) {
         (self.path, self.doc.to_string())
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn has_settings(&self) -> bool {
+        self.settings().is_some()
     }
 
     fn dependency(&self, name: &str) -> Option<&Item> {
@@ -246,9 +254,9 @@ impl ConfigDocument {
         self,
         scope: &str,
         url: &RegistryUrl,
-        no_strict_ssl: bool,
+        tls: TlsVerification,
     ) -> Result<Self, Error> {
-        self.edit_settings(|settings| scope::set_scope(settings, scope, url, no_strict_ssl))
+        self.edit_settings(|settings| scope::set_scope(settings, scope, url, tls))
     }
 
     /// The doc with the named registry updated, leaving other tables in place.
@@ -320,6 +328,19 @@ impl ConfigDocument {
     }
 }
 
+// `TableLike::insert` converts a Table to a value for inline parents.
+// `entry().or_insert()` instead leaves an invalid non-value inside them.
+fn child_table<'a>(
+    parent: &'a mut dyn TableLike,
+    key: &str,
+    initial: Table,
+) -> Option<&'a mut dyn TableLike> {
+    if !parent.contains_key(key) {
+        drop(parent.insert(key, Item::Table(initial)));
+    }
+    parent.get_mut(key)?.as_table_like_mut()
+}
+
 /// Get or create the registry tables under the selected Sofi settings.
 #[cfg(feature = "cli")]
 fn registry_tables<'a>(
@@ -328,10 +349,7 @@ fn registry_tables<'a>(
 ) -> Result<&'a mut dyn TableLike, Error> {
     let mut implicit = Table::new(); // mut: implicit parents omit empty headers.
     implicit.set_implicit(true);
-    settings
-        .entry("registries")
-        .or_insert(Item::Table(implicit))
-        .as_table_like_mut()
+    child_table(settings, "registries", implicit)
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
 }
 
@@ -357,10 +375,7 @@ fn registry_table<'a>(
     name: &str,
     path: &Path,
 ) -> Result<&'a mut dyn TableLike, Error> {
-    entries
-        .entry(name)
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
+    child_table(entries, name, Table::new())
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
 }
 
@@ -374,10 +389,9 @@ fn set_named_registry(
     let scopes = edit.scopes.iter().map(String::as_str).collect::<toml_edit::Array>();
     drop(table.insert("url", value(edit.url.as_str())));
     drop(table.insert("scopes", value(scopes)));
-    if edit.strict_ssl {
-        drop(table.remove("strict-ssl"));
-    } else {
-        drop(table.insert("strict-ssl", value(false)));
+    match edit.tls {
+        TlsVerification::Required => drop(table.remove("strict-ssl")),
+        TlsVerification::Relaxed => drop(table.insert("strict-ssl", value(false))),
     }
     Ok(())
 }
@@ -399,10 +413,7 @@ fn set_build_backend(
     SettingsTable { table, path }: SettingsTable<'_>,
     backend: Backend,
 ) -> Result<(), Error> {
-    let build = table
-        .entry("build")
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
+    let build = child_table(table, "build", Table::new())
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "build" })?;
     set(build, "backend", backend.name());
     Ok(())
@@ -413,10 +424,7 @@ fn set_vendor_dir(
     dir: &Path,
 ) -> Result<(), Error> {
     let text = dir.to_str().ok_or_else(|| Error::VendorDirNotUtf8 { path: dir.to_owned() })?;
-    let vendor_table = settings
-        .entry(VENDOR)
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
+    let vendor_table = child_table(settings, VENDOR, Table::new())
         .ok_or_else(|| Error::VendorNotATable { path: path.to_owned() })?;
     set(vendor_table, "dir", text);
     Ok(())
@@ -427,10 +435,7 @@ fn set_dependency(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
     edit: &DependencyEdit,
 ) -> Result<(), Error> {
-    let entries = settings
-        .entry(DEPENDENCIES)
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
+    let entries = child_table(settings, DEPENDENCIES, Table::new())
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
     let state = entries
         .get(edit.name.as_str())
@@ -440,7 +445,10 @@ fn set_dependency(
         drop(entries.insert(edit.name.as_str(), value(range)));
         return Ok(());
     }
-    let new_table = !matches!(state, ExistingEntry::Table);
+    let origin = match state {
+        ExistingEntry::Table => TableOrigin::Existing,
+        ExistingEntry::Missing | ExistingEntry::Bare(_) => TableOrigin::NewlyCreated,
+    };
     if let ExistingEntry::Bare(range) = state {
         let table: InlineTable = [(VERSION, range)].into_iter().collect();
         drop(entries.insert(edit.name.as_str(), Item::Value(Value::InlineTable(table))));
@@ -450,7 +458,13 @@ fn set_dependency(
         .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
         .as_table_like_mut()
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_path_buf() })?;
-    apply_dependency_edit(entry, edit, new_table)
+    apply_dependency_edit(entry, edit, origin)
+}
+
+#[derive(Clone, Copy)]
+enum TableOrigin {
+    NewlyCreated,
+    Existing,
 }
 
 /// What a `[dependencies]` entry is before an edit.
@@ -525,13 +539,28 @@ fn replace_pins(mut doc: ConfigDocument, pins: &Pins) -> ConfigDocument {
         return doc;
     }
     doc.apply_to_settings(|settings| {
-        let table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
+        let mut table: Table =
+            pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
+        copy_nonempty_pin_decor(settings.table, &mut table);
         let position = [PINS, DEPENDENCIES]
             .into_iter()
             .find_map(|key| settings.table.get(key)?.as_table()?.position());
         drop(settings.table.insert(PINS, Item::Table(placed(table, position))));
     });
     ConfigDocument { pins: pins.clone(), ..doc }
+}
+
+fn copy_nonempty_pin_decor(settings: &dyn TableLike, table: &mut Table) {
+    let has_prefix = |existing: &Table| {
+        existing
+            .decor()
+            .prefix()
+            .and_then(toml_edit::RawString::as_str)
+            .is_some_and(|prefix| !prefix.is_empty())
+    };
+    if let Some(existing) = settings.get(PINS).and_then(Item::as_table).filter(|t| has_prefix(t)) {
+        *table.decor_mut() = existing.decor().clone();
+    }
 }
 
 /// Semver equality ignores build metadata, which the pin records verbatim.
@@ -552,32 +581,25 @@ fn parse_pins(doc: &DocumentMut, location: ConfigLocation, path: &Path) -> Resul
     let Some(pins_item) = settings.and_then(|table| table.get(PINS)) else {
         return Ok(Pins::default());
     };
-    let toml_err = |msg: String| Error::Toml {
-        path: path.to_path_buf(),
-        source: Box::new(<toml_edit::de::Error as serde::de::Error>::custom(msg)),
-    };
-    let pins_table =
-        pins_item.as_table_like().ok_or_else(|| toml_err(format!("{PINS} must be a table")))?;
-    pins_table.iter().map(|(name, item)| parse_pin_entry(name, item).map_err(toml_err)).collect()
+    // Decode just the pins so remove can still repair a malformed dependency.
+    let value = pins_item.clone().into_value().map_err(|_| Error::Toml {
+        path: path.to_owned(),
+        source: Box::new(serde::de::Error::custom("pins must be a table")),
+    })?;
+    serde::Deserialize::deserialize(value.into_deserializer()).map_err(|source| Error::Toml {
+        path: path.to_owned(),
+        source: Box::new(missing_pin_field(pins_item, &source).unwrap_or(source)),
+    })
 }
 
-fn parse_pin_entry(name: &str, item: &Item) -> Result<(PackageName, Pin), String> {
-    let package = name.parse::<PackageName>().map_err(|err| err.to_string())?;
-    let table = item.as_table_like().ok_or_else(|| format!("pin {name} must be a table"))?;
-    if let Some((unknown, _)) = table.iter().find(|(key, _)| !matches!(*key, VERSION | INTEGRITY)) {
-        return Err(format!("unknown field `{unknown}`, expected `{VERSION}` or `{INTEGRITY}`"));
-    }
-    let version = table
-        .get(VERSION)
-        .and_then(Item::as_str)
-        .ok_or_else(|| format!("pin {name} is missing string field `{VERSION}`"))
-        .and_then(|text| Version::parse(text).map_err(|err| err.to_string()))?;
-    let integrity = table
-        .get(INTEGRITY)
-        .and_then(Item::as_str)
-        .ok_or_else(|| format!("pin {name} is missing string field `{INTEGRITY}`"))
-        .and_then(|text| text.parse::<Integrity>().map_err(|err| err.to_string()))?;
-    Ok((package, Pin { version, integrity }))
+// The editor loses spans, and Serde's missing-field message omits the package name.
+fn missing_pin_field(pins: &Item, source: &toml_edit::de::Error) -> Option<toml_edit::de::Error> {
+    let field = [VERSION, INTEGRITY].into_iter().find(|field| {
+        let missing: toml_edit::de::Error = serde::de::Error::missing_field(field);
+        source.message() == missing.message()
+    })?;
+    let (name, _) = pins.as_table_like()?.iter().find(|(_, pin)| pin.get(field).is_none())?;
+    Some(serde::de::Error::custom(format!("pin {name} is missing string field `{field}`")))
 }
 
 /// Serde also accepts positional arrays for structs. An editable Cargo metadata path
@@ -628,7 +650,7 @@ fn pin_item(pin: &Pin) -> Item {
 fn apply_dependency_edit(
     entry: &mut dyn TableLike,
     edit: &DependencyEdit,
-    new_table: bool,
+    origin: TableOrigin,
 ) -> Result<(), Error> {
     // An entry has one source: the new one replaces the other key.
     match &edit.source {
@@ -668,7 +690,10 @@ fn apply_dependency_edit(
     if let Some(backend) = backend {
         set(entry, BACKEND, backend.name());
     }
-    let needs_default_output = new_table || (backend.is_some() && !entry.contains_key(OUTPUT));
+    let needs_default_output = match origin {
+        TableOrigin::NewlyCreated => true,
+        TableOrigin::Existing => backend.is_some() && !entry.contains_key(OUTPUT),
+    };
     output
         .clone()
         .or_else(|| needs_default_output.then(|| default_output(&edit.name)))

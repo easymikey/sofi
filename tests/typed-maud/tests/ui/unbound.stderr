@@ -1,0 +1,5 @@
+error: no schema bound for `ui-button`; for Web Components, bind the schema and switch to `use crate::ui::prelude::*;`
+ --> tests/ui/unbound.rs:4:28
+  |
+4 |     let _ = html! { main { ui-button; } };
+  |                            ^^^^^^^^^

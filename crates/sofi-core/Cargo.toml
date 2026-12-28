@@ -15,23 +15,19 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 [features]
 default = ["cli"]
 config = [
-    "dep:miette",
     "dep:serde",
     "dep:sofi-types",
     "dep:thiserror",
     "dep:toml_edit",
     "sofi-types/config",
 ]
-cli = ["config", "dep:clap", "dep:clap_complete", "dep:serde_json", "dep:similar", "sofi-types/cli"]
+cli = ["config", "dep:serde_json", "dep:similar"]
 
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]
-clap = { workspace = true, optional = true }
-clap_complete = { workspace = true, optional = true }
-miette = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["raw_value"], optional = true }
-similar = { workspace = true, optional = true }
+similar = { workspace = true, features = ["text"], optional = true }
 sofi-types = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 toml_edit = { workspace = true, features = ["display"], optional = true }

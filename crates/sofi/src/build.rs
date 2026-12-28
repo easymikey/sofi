@@ -6,28 +6,25 @@ mod digests;
 mod emit;
 mod error;
 pub use error::BuildError;
-mod project;
+pub(crate) mod project;
 
 use std::{
-    collections::BTreeSet,
-    io::{self, Write as _},
+    collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_codegen::{Backend, OutputMode};
-use sofi_fs::is_file;
+use sofi_codegen::Backend;
+pub use sofi_codegen::OutputMode;
+use sofi_core::config::BudgetError;
 
 use crate::{
     build_host, files::write::link_under, packages::Cache, plan::elements::Elements,
     used::UsedMentions,
 };
-
-const fn output_mode() -> OutputMode {
-    if cfg!(feature = "axum") { OutputMode::Axum } else { OutputMode::Plain }
-}
 
 /// Applies a library's configured selection, names, types and backend options to an element plan.
 /// Paths in `settings` must already be resolved against the configuration directory.
@@ -56,6 +53,14 @@ pub fn configured_elements<B: Backend + Default>(
 
 /// Builds the project's used JS bundle, embedded assets and bindings under Cargo's `OUT_DIR`.
 ///
+/// Always generates plain assets. The `axum` feature is an alias for `build`:
+/// Cargo can enable it for unrelated build dependencies. To generate a router,
+/// migrate to [`sync_used_bundle_axum`].
+///
+/// When pinned npm packages are missing from the local cache and neither
+/// `CARGO_NET_OFFLINE` nor `SOFI_OFFLINE` is enabled, this invokes `sofi fetch`
+/// automatically (honoring `SOFI_BIN`) before retrying the build.
+///
 /// # Errors
 /// Returns a diagnostic for invalid configuration, missing pins, code generation, bundling or I/O.
 ///
@@ -66,61 +71,163 @@ pub fn configured_elements<B: Backend + Default>(
 /// }
 /// ```
 pub fn sync_used_bundle() -> Result<(), BuildError> {
-    let root = build_host::env_path("CARGO_MANIFEST_DIR")
-        .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
-    let out = build_host::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = build_host::cargo_output();
-    let (cache, inputs) = cache_inputs(build_host::env_path);
-    inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
-    let result = sync_project(&root, &out, cache.as_ref())?;
-    for warning in result.warnings {
-        writeln!(cargo, "cargo:warning={warning}")?;
-    }
-    result.watches.into_iter().try_for_each(|path| {
-        let value = path
-            .to_str()
-            .filter(|s| !s.contains(['\n', '\r']))
-            .ok_or_else(|| invalid("Cargo watch paths must be single-line UTF-8"))?;
-        writeln!(cargo, "cargo:rerun-if-changed={value}")
-    })?;
-    Ok(())
+    sync_cargo(OutputMode::Plain)
 }
 
-/// Synchronizes a project's used bundle into a dedicated output directory and returns its Cargo watch paths.
-/// The cache is read-only. Registry pins are checked even on a fingerprint hit.
+/// Builds the same bundle as [`sync_used_bundle`] with an `assets_router()`.
+///
+/// Add `axum` 0.8 to the application's dependencies. The reload route and
+/// browser script are enabled only in builds with debug assertions.
+/// Automatically invokes `sofi fetch` for missing cached pins when online.
 ///
 /// # Errors
-/// Returns a diagnostic if required inputs cannot be resolved, or outputs cannot be produced.
+/// Returns a diagnostic for invalid configuration, missing pins, code generation, bundling or I/O.
 ///
 /// # Examples
 /// ```no_run
-/// # use std::path::Path;
-/// let inputs = sofi::build::sync_used_bundle_to_out_dir(Path::new("app"), Path::new("out"), sofi::Cache::user().as_ref())?;
-/// # Ok::<(), sofi::build::BuildError>(())
+/// fn main() -> Result<(), sofi::build::BuildError> {
+///     sofi::build::sync_used_bundle_axum()
+/// }
 /// ```
-pub fn sync_used_bundle_to_out_dir(
-    root: &Path,
-    out: &Path,
-    cache: Option<&Cache>,
-) -> Result<BTreeSet<PathBuf>, BuildError> {
-    Ok(sync_project(root, out, cache)?.watches)
+pub fn sync_used_bundle_axum() -> Result<(), BuildError> {
+    sync_cargo(OutputMode::Axum)
 }
 
+fn sync_cargo(mode: OutputMode) -> Result<(), BuildError> {
+    let root = build_host::env_path("CARGO_MANIFEST_DIR")
+        .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
+    sync_cargo_at(&root, mode)
+}
+
+fn sync_cargo_at(root: &Path, mode: OutputMode) -> Result<(), BuildError> {
+    let out = build_host::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
+    let mut cargo = build_host::cargo_output();
+    sync_cargo_to(root, &out, mode, &mut cargo)
+}
+
+fn sync_cargo_to(
+    root: &Path,
+    out: &Path,
+    mode: OutputMode,
+    cargo: &mut impl io::Write,
+) -> Result<(), BuildError> {
+    match sync_bundle(root, out, mode, Some(cargo)) {
+        Err(BuildError::MissingPackage(missing)) => {
+            retry_cargo_after_fetch((root, out), mode, cargo, missing)
+        }
+        result => result,
+    }
+}
+
+fn retry_cargo_after_fetch(
+    (root, out): (&Path, &Path),
+    mode: OutputMode,
+    cargo: &mut impl io::Write,
+    missing: sofi_types::package_name::PackageId,
+) -> Result<(), BuildError> {
+    let config = project::preferred_config_path(root);
+    match build_host::fetch_pinned_packages(root, &config)? {
+        build_host::FetchAttempt::Fetched => sync_bundle(root, out, mode, Some(cargo)),
+        build_host::FetchAttempt::Failed(detail) if !detail.is_empty() => {
+            Err(BuildError::InvalidInput(format!(
+                "Package {missing} not in cache and `sofi fetch` failed: {detail}"
+            )))
+        }
+        build_host::FetchAttempt::Offline
+        | build_host::FetchAttempt::MissingCli
+        | build_host::FetchAttempt::Failed(_) => Err(BuildError::MissingPackage(missing)),
+    }
+}
+
+/// Builds into `out` using the user cache and an explicit serving mode.
+///
+/// Both the CLI and embedded builds use this entry point. Pass a writer to emit
+/// Cargo watches and warnings, including on fingerprint hits.
+///
+/// # Errors
+/// Returns a build diagnostic for invalid inputs, generation failures or I/O errors.
+///
+/// # Examples
+/// ```no_run
+/// use std::{io, path::Path};
+/// use sofi::build::{OutputMode, sync_bundle};
+/// sync_bundle(Path::new("."), Path::new("target/ui"), OutputMode::Plain, None::<&mut io::Sink>)?;
+/// # Ok::<(), sofi::build::BuildError>(())
+/// ```
+pub fn sync_bundle<W: io::Write>(
+    root: &Path,
+    out: &Path,
+    mode: OutputMode,
+    cargo: Option<&mut W>,
+) -> Result<(), BuildError> {
+    let (cache, inputs) = cache_inputs(build_host::env_path);
+    let result = sync_project(root, out, cache.as_ref(), mode)?;
+    let Some(cargo) = cargo else { return Ok(()) };
+    inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
+    for warning in result.warnings {
+        writeln!(cargo, "cargo:warning={}", warning.replace(['\r', '\n'], " "))?;
+    }
+    write_cargo_watches(cargo, &result.watches)?;
+    Ok(())
+}
+
+fn write_cargo_watches(cargo: &mut impl io::Write, watches: &BTreeSet<PathBuf>) -> io::Result<()> {
+    // A missing directory makes Cargo dirty forever. Watch its parent until it appears.
+    let watches = watches
+        .iter()
+        .map(|path| {
+            path.ancestors()
+                .find(|ancestor| crate::files::bounded::exists(ancestor))
+                .unwrap_or(path)
+        })
+        .collect::<BTreeSet<_>>();
+    watches.into_iter().try_for_each(|path| {
+        let value = crate::cli_build::watch_path(path)?;
+        writeln!(cargo, "cargo:rerun-if-changed={value}")
+    })
+}
+
+/// Builds the project's used bundle with an `assets_router()` into Cargo's `OUT_DIR`
+/// and prints the corresponding `cargo:rerun-if-*` directives.
+///
+/// Use this as a one-line `build.rs` entry point when `sofi.toml` or source templates
+/// live at `workspace_root` (for example in a Cargo workspace).
+///
+/// # Errors
+/// Returns a diagnostic if `OUT_DIR` is missing/empty or if building or writing directives fails.
+///
+/// # Examples
+/// ```no_run
+/// fn main() -> Result<(), sofi::build::BuildError> {
+///     sofi::build::emit_axum_bundle(std::path::Path::new("."))
+/// }
+/// ```
+#[cfg(feature = "axum")]
+pub fn emit_axum_bundle(workspace_root: &Path) -> Result<(), BuildError> {
+    sync_cargo_at(workspace_root, OutputMode::Axum)
+}
+
+#[derive(Debug)]
 struct SyncResult {
     watches: BTreeSet<PathBuf>,
     warnings: Vec<String>,
 }
 
-fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncResult, BuildError> {
+fn sync_project(
+    root: &Path,
+    out: &Path,
+    cache: Option<&Cache>,
+    mode: OutputMode,
+) -> Result<SyncResult, BuildError> {
     let at = |path: &Path, source| BuildError::Path { path: path.into(), source };
-    sofi_fs::create_dir_all(out).map_err(|e| at(out, e))?;
-    let out = sofi_fs::canonicalize(out).map_err(|e| at(out, e))?;
-    let root = sofi_fs::canonicalize(root).map_err(|e| at(root, e))?;
+    crate::files::bounded::create_dir_all(out).map_err(|e| at(out, e))?;
+    let out = crate::files::bounded::canonicalize(out).map_err(|e| at(out, e))?;
+    let root = crate::files::bounded::canonicalize(root).map_err(|e| at(root, e))?;
     let (mut project, fingerprint) =
-        project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
+        project::load(&root, &out, cache, &project::ToolIdentity::current(mode)?)?;
     let mentions = project::mentions(&project)?;
     let state_path = safe_destination(&out, Path::new("sofi-fingerprint.txt"))?;
-    let mut previous: Option<BundleState> = match sofi_fs::read_text_bytes(&state_path) {
+    let previous: Option<BundleState> = match crate::files::bounded::read_text_bytes(&state_path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         result => serde_json::from_slice(&result.map_err(|e| at(&state_path, e))?).ok(),
     };
@@ -129,38 +236,51 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         bindings_module: Path::new(&project.module),
         mentions: &mentions,
         artifacts: artifact_state(previous.as_ref(), &out),
+        bundle_inputs: bundle_inputs_state(previous.as_ref(), &fingerprint.facts),
     };
-    if bundle_decision(previous.as_ref(), inputs) == BundleDecision::Reuse {
+    if let BundleDecision::Reuse(BundleSizes { js, css }) =
+        bundle_decision(previous.as_ref(), inputs)
+    {
+        project.budget.check(js, css)?;
         let warnings =
             previous.as_ref().map(|state| state.warnings(&project, &mentions)).unwrap_or_default();
-        return Ok(SyncResult { watches: fingerprint.watches, warnings });
+        let watches = previous
+            .iter()
+            .flat_map(|state| state.bundle_inputs.keys().cloned())
+            .chain(fingerprint.watches)
+            .collect();
+        return Ok(SyncResult { watches, warnings });
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
-    let js = {
+    let (js, bundle_inputs) = {
         let registry = bundle::registry::preloaded(
             std::mem::take(&mut project.cached),
             std::mem::take(&mut project.packages),
             std::mem::take(&mut project.entry_files),
         )
         .map_err(preload_error)?;
-        let mut entries: Vec<_> = selected.iter().map(catalog::Selected::module).collect();
-        entries.sort_unstable();
-        entries.dedup();
-        bundle::link::bundle_entries(&registry, entries.into_iter())?
+        let entries: BTreeSet<_> = selected.iter().map(catalog::Selected::module).collect();
+        bundle::link::bundle_entries_with_inputs(&registry, entries.into_iter())?
     };
+    // Publish exactly the stylesheet bytes that passed the budget.
+    let styles = emit::styles(&project)?;
+    let css = styles.values().try_fold(0usize, |total, style| {
+        total.checked_add(style.len()).ok_or(BudgetError::Overflow)
+    })?;
+    project.budget.check(js.code.len(), css)?;
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
-    if let Some(old) = &mut previous {
-        old.inputs.clear();
-        write_changed(&state_path, &serde_json::to_vec(old)?)?;
+    if let Some(old) = &previous {
+        write_changed(&state_path, &serde_json::to_vec(&old.invalidated())?)?;
     }
-    let outputs = emit::write(&out, &project, &generated, &js)?;
-    let warnings = sync_warnings(selected.is_empty(), &generated.components, &project, &mentions);
+    let outputs = emit::write(&out, &project, &generated, (&js, styles))?;
+    let warnings = sync_warnings(&selected, &generated.components, &project, &mentions);
     let state = BundleState {
         inputs: fingerprint.key,
         components: generated.components,
         selected,
         outputs,
+        bundle_inputs,
     };
     previous
         .iter()
@@ -168,7 +288,9 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         .filter(|p| p.starts_with("sofi-assets"))
         .try_for_each(|path| remove_stale(&out, path))?;
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
-    Ok(SyncResult { watches: fingerprint.watches, warnings })
+    let watches =
+        fingerprint.watches.into_iter().chain(state.bundle_inputs.keys().cloned()).collect();
+    Ok(SyncResult { watches, warnings })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -177,28 +299,94 @@ struct BundleState {
     components: Vec<Component>,
     selected: BTreeSet<catalog::Selected>,
     outputs: BTreeSet<PathBuf>,
+    #[serde(default)]
+    bundle_inputs: BTreeMap<PathBuf, String>,
+}
+
+#[derive(Serialize)]
+struct InvalidatedState<'a> {
+    inputs: &'static str,
+    components: &'a [Component],
+    selected: &'a BTreeSet<catalog::Selected>,
+    outputs: &'a BTreeSet<PathBuf>,
+    bundle_inputs: &'a BTreeMap<PathBuf, String>,
 }
 
 impl BundleState {
+    fn invalidated(&self) -> InvalidatedState<'_> {
+        InvalidatedState {
+            inputs: "",
+            components: &self.components,
+            selected: &self.selected,
+            outputs: &self.outputs,
+            bundle_inputs: &self.bundle_inputs,
+        }
+    }
+
     fn warnings(&self, project: &project::Project, mentions: &UsedMentions) -> Vec<String> {
-        sync_warnings(self.selected.is_empty(), &self.components, project, mentions)
+        sync_warnings(&self.selected, &self.components, project, mentions)
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ArtifactState {
-    Complete,
-    Incomplete,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BundleSizes {
+    js: usize,
+    css: usize,
 }
 
-fn artifact_state(previous: Option<&BundleState>, out: &Path) -> ArtifactState {
-    let complete = previous.is_some_and(|state| {
-        state
-            .outputs
-            .iter()
-            .all(|relative| safe_destination(out, relative).is_ok_and(|path| is_file(&path)))
-    });
-    if complete { ArtifactState::Complete } else { ArtifactState::Incomplete }
+fn artifact_state(previous: Option<&BundleState>, out: &Path) -> Option<BundleSizes> {
+    previous?
+        .outputs
+        .iter()
+        .try_fold(BundleSizes::default(), |sizes, relative| add_artifact(sizes, out, relative))
+}
+
+fn add_artifact(sizes: BundleSizes, out: &Path, relative: &Path) -> Option<BundleSizes> {
+    let metadata =
+        safe_destination(out, relative).and_then(crate::files::bounded::metadata).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let len = usize::try_from(metadata.len()).ok()?;
+    // Only the generated entry lives directly under sofi-assets; package JS is a copy.
+    match relative.extension().and_then(|ext| ext.to_str()) {
+        Some("js") if relative.parent() == Some(Path::new("sofi-assets")) => {
+            Some(BundleSizes { js: sizes.js.checked_add(len)?, ..sizes })
+        }
+        Some("css") => Some(BundleSizes { css: sizes.css.checked_add(len)?, ..sizes }),
+        _ => Some(sizes),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleInputsState {
+    Current,
+    Stale,
+}
+
+fn bundle_inputs_state(
+    previous: Option<&BundleState>,
+    facts: &BTreeMap<PathBuf, String>,
+) -> BundleInputsState {
+    let Some(state) = previous else {
+        return BundleInputsState::Stale;
+    };
+    if state
+        .bundle_inputs
+        .iter()
+        .all(|(path, expected)| bundle_input_matches(path, expected, facts))
+    {
+        BundleInputsState::Current
+    } else {
+        BundleInputsState::Stale
+    }
+}
+
+fn bundle_input_matches(path: &Path, expected: &str, facts: &BTreeMap<PathBuf, String>) -> bool {
+    if let Some(actual) = facts.get(path) {
+        return actual == expected;
+    }
+    crate::files::bounded::read_text_bytes(path).is_ok_and(|bytes| digest(&bytes) == expected)
 }
 
 #[derive(Clone, Copy)]
@@ -206,35 +394,39 @@ struct ReuseInputs<'a> {
     fingerprint_key: &'a str,
     bindings_module: &'a Path,
     mentions: &'a UsedMentions,
-    artifacts: ArtifactState,
+    artifacts: Option<BundleSizes>,
+    bundle_inputs: BundleInputsState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum BundleDecision {
-    Reuse,
+    Reuse(BundleSizes),
     Rebuild,
 }
 
 fn bundle_decision(previous: Option<&BundleState>, inputs: ReuseInputs<'_>) -> BundleDecision {
-    if previous.is_some_and(|state| {
-        state.inputs == inputs.fingerprint_key
-            && state.outputs.contains(inputs.bindings_module)
-            && inputs.artifacts == ArtifactState::Complete
-            && state.selected == catalog::select(&state.components, inputs.mentions)
-    }) {
-        BundleDecision::Reuse
+    if let Some(sizes) = inputs.artifacts
+        && inputs.bundle_inputs == BundleInputsState::Current
+        && previous.is_some_and(|state| {
+            state.inputs == inputs.fingerprint_key
+                && state.outputs.contains(inputs.bindings_module)
+                && state.selected == catalog::select(&state.components, inputs.mentions)
+        })
+    {
+        BundleDecision::Reuse(sizes)
     } else {
         BundleDecision::Rebuild
     }
 }
 
 fn sync_warnings(
-    empty: bool,
+    selected: &BTreeSet<catalog::Selected>,
     components: &[Component],
     project: &project::Project,
     mentions: &UsedMentions,
 ) -> Vec<String> {
-    let unknown = empty
+    let unknown = selected
+        .is_empty()
         .then(|| catalog::unknown_warning(components, mentions))
         .flatten()
         .map(|warning| format!("[SOFI0701] {warning}"));
@@ -249,13 +441,18 @@ fn sync_warnings(
         })
         .into_iter()
         .flatten();
-    unknown.into_iter().chain(unused_data).collect()
+    let css = project.minify_css.then(|| {
+        "build.minify_css is ignored for Cargo builds; CSS is copied and budgeted unchanged. \
+         Use `sofi sync --bundle` or `sofi vendor --bundle` for CSS minification."
+            .to_owned()
+    });
+    unknown.into_iter().chain(unused_data).chain(css).collect()
 }
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
     let dest = safe_destination(out, path)?;
-    if is_file(&dest) {
-        sofi_fs::remove_file(dest)?;
+    if crate::files::bounded::is_file(&dest) {
+        crate::files::bounded::remove_file(dest)?;
     }
     Ok(())
 }
@@ -283,14 +480,14 @@ fn at_path(path: &Path, err: &io::Error) -> io::Error {
 }
 
 fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    sofi_fs::read_text_bytes(path).map_err(|err| at_path(path, &err))
+    crate::files::bounded::read_text_bytes(path).map_err(|err| at_path(path, &err))
 }
 
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    match sofi_fs::unchanged(path, bytes) {
+    match crate::files::output::unchanged(path, bytes) {
         Ok(true) => Ok(()),
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        Ok(false) | Err(_) => sofi_fs::replace(path, bytes),
+        Ok(false) | Err(_) => crate::files::bounded::replace(path, bytes),
     }
 }
 
@@ -341,7 +538,7 @@ mod warning_tests {
 
     use sofi_test_common::fixture;
 
-    use crate::build::sync_project;
+    use crate::build::{OutputMode, sync_project};
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -355,16 +552,25 @@ mod warning_tests {
         fixture::create_dir(root.join("src")).unwrap();
         let source = root.join("src/lib.rs");
         fixture::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
-        let cold = sync_project(root, &out, None).unwrap().warnings;
+        let cold = sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings;
         assert_eq!(cold.len(), 1, "{cold:?}");
         assert!(cold[0].contains("<other-notice>") && cold[0].contains("Check the tag spelling"));
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, cold);
+        assert_eq!(sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings, cold);
         fixture::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+        assert_eq!(
+            sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings,
+            Vec::<String>::new()
+        );
         fixture::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+        assert_eq!(
+            sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings,
+            Vec::<String>::new()
+        );
         fixture::write(source, "").unwrap();
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+        assert_eq!(
+            sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings,
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -387,7 +593,10 @@ mod warning_tests {
             project.to_str().unwrap()
         );
         fixture::write(root.join("sofi.toml"), without_scan).unwrap();
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+        assert_eq!(
+            sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings,
+            Vec::<String>::new()
+        );
 
         // With [vendor].scan, unused data-attributes emit SOFI0622 on cold and warm builds.
         let with_scan = format!(
@@ -397,19 +606,19 @@ mod warning_tests {
             project.to_str().unwrap()
         );
         fixture::write(root.join("sofi.toml"), with_scan).unwrap();
-        let cold = sync_project(root, &out, None).unwrap().warnings;
+        let cold = sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings;
         assert_eq!(
             cold,
             vec!["[SOFI0622] data-attribute \"data-unused\" in [build].data-attributes is unused"]
         );
-        assert_eq!(sync_project(root, &out, None).unwrap().warnings, cold);
+        assert_eq!(sync_project(root, &out, None, OutputMode::Plain).unwrap().warnings, cold);
     }
 }
 
 #[cfg(test)]
 mod plan_tests {
     use std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         io,
         path::{Path, PathBuf},
     };
@@ -420,8 +629,8 @@ mod plan_tests {
     use crate::build::write_changed;
     use crate::{
         build::{
-            ArtifactState, BuildError, BundleDecision, BundleState, ReuseInputs, bundle_decision,
-            sync_used_bundle_to_out_dir,
+            BuildError, BundleDecision, BundleInputsState, BundleSizes, BundleState, OutputMode,
+            ReuseInputs, bundle_decision, sync_project,
         },
         packages::Cache,
         used::UsedMentions,
@@ -443,6 +652,49 @@ mod plan_tests {
 
     fn unpack_base(dir: &Path) -> io::Result<()> {
         fixture::write(dir.join("package.json"), r#"{"name":"base","version":"1.0.0"}"#)
+    }
+
+    #[cfg(feature = "maud")]
+    #[rstest::rstest]
+    #[case::none("html", "requires a typed Maud schema")]
+    #[case::multiple("maud", "multiple Maud schemas")]
+    fn default_binding_diagnoses_non_unique_schemas(
+        #[case] backend: &str,
+        #[case] diagnostic: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        fixture::create_dir(root.join("ui")).unwrap();
+        fixture::create_dir(root.join("other")).unwrap();
+        unpack_ui(&root.join("ui")).unwrap();
+        fixture::write(
+            root.join("other/package.json"),
+            r#"{"name":"other","customElements":"cem.json"}"#,
+        )
+        .unwrap();
+        fixture::write(
+            root.join("other/cem.json"),
+            r#"{"modules":[{"path":"card.js","declarations":[
+                {"name":"Card","customElement":true,"tagName":"x-card"}
+            ]}]}"#,
+        )
+        .unwrap();
+        fixture::write(
+            root.join("sofi.toml"),
+            format!(
+                "[build]\nbackend='maud'\n[dependencies]\n\
+                ui={{path='ui',backend='{backend}'}}\n\
+                other={{path='other',backend='{backend}'}}\n"
+            ),
+        )
+        .unwrap();
+        sync_project(root, &out, None, OutputMode::Plain).unwrap();
+        let code = fixture::read_text(out.join("ui.rs")).unwrap();
+        assert!(code.contains(diagnostic));
+        if backend == "maud" {
+            assert!(code.contains("sofi::include_ui!"));
+        }
     }
 
     #[test]
@@ -469,8 +721,8 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             ),
         )
         .unwrap();
-        let sync = || sync_used_bundle_to_out_dir(root, &out, Some(&cache));
-        drop(sync().unwrap());
+        let sync = || sync_project(root, &out, Some(&cache), OutputMode::Plain);
+        sync().unwrap();
         fixture::create_dir(root.join("src")).unwrap();
         fixture::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }").unwrap();
         let error = sync().unwrap_err();
@@ -480,7 +732,99 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             "{error}"
         );
         fixture::write(package.path().join("index.js"), "globalThis.loaded();").unwrap();
-        drop(sync().unwrap());
+        sync().unwrap();
+    }
+
+    #[test]
+    fn changing_serving_mode_replaces_the_router_even_on_a_warm_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        fixture::create_dir(root.join("kit")).unwrap();
+        fixture::write(root.join("kit/package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(root.join("sofi.toml"), "[dependencies]\nkit={path='kit'}\n").unwrap();
+        let has_router =
+            || fixture::read_text(out.join("ui.rs")).unwrap().contains("assets_router");
+        sync_project(root, &out, None, OutputMode::Plain).unwrap();
+        assert!(!has_router());
+        sync_project(root, &out, None, OutputMode::Axum).unwrap();
+        assert!(has_router());
+        sync_project(root, &out, None, OutputMode::Plain).unwrap();
+        assert!(!has_router());
+    }
+
+    fn budget_config(root: &Path, limits: &str) {
+        let config = format!(
+            "[dependencies]
+ui={{path='kit', assets=['styles', 'styles/a.css', 'extra.js']}}
+[build]
+minify_css=true
+[build.budget]
+{limits}
+"
+        );
+        fixture::write(root.join("sofi.toml"), config).unwrap();
+    }
+
+    fn cargo_sync(root: &Path, out: &Path) -> Result<String, BuildError> {
+        use crate::build::sync_bundle;
+
+        let mut directives = Vec::new();
+        sync_bundle(root, out, OutputMode::Plain, Some(&mut directives))?;
+        Ok(String::from_utf8(directives).unwrap())
+    }
+
+    #[test]
+    fn budget_checks_distinct_styles_and_actual_cached_bytes_before_publication() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        let kit = root.join("kit");
+        fixture::create_dir(kit.join("styles")).unwrap();
+        unpack_ui(&kit).unwrap();
+        fixture::write(kit.join("button.js"), "globalThis.loaded();").unwrap();
+        fixture::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }").unwrap();
+        fixture::write(kit.join("styles/a.css"), "a { }").unwrap();
+        fixture::write(kit.join("styles/b.css"), "b{}").unwrap();
+        fixture::write(kit.join("extra.js"), "globalThis.extra();").unwrap();
+        let configure = |limits: &str| budget_config(root, limits);
+        let sync = || cargo_sync(root, &out);
+        configure("css=7");
+        assert!(sync().unwrap_err().to_string().contains("got 8 bytes"));
+        let assets = out.join("sofi-assets");
+        assert_eq!(
+            crate::files::bounded::metadata(&assets).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        configure("css=8");
+        let directives = sync().unwrap();
+        assert!(directives.contains("cargo:warning=build.minify_css"));
+        assert!(directives.contains("sofi sync --bundle"));
+        assert_eq!(directives, sync().unwrap());
+        let published = assets.join("ui@1.0.0/styles/a.css");
+        assert_eq!(fixture::read_text(&published).unwrap(), "a { }");
+        fixture::write(&published, "a {  }").unwrap();
+        assert!(sync().unwrap_err().to_string().contains("got 9 bytes"));
+        fixture::write(&published, "a { }").unwrap();
+        let js = crate::files::bounded::read_dir(&assets)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "js"))
+            .unwrap();
+        let bytes = crate::files::bounded::metadata(&js).unwrap().len();
+        assert!(bytes > 0);
+        configure(&format!("js={bytes}\ntotal={}", bytes + 8));
+        assert_eq!(directives, sync().unwrap());
+        let original = crate::files::bounded::read(&js).unwrap();
+        fixture::write(&js, vec![b' '; original.len() + 1]).unwrap();
+        assert!(sync().unwrap_err().to_string().contains("build.budget.js"));
+        fixture::write(&js, original).unwrap();
+        configure(&format!("total={}", bytes + 7));
+        assert!(sync().unwrap_err().to_string().contains("build.budget.total"));
+        fixture::write(kit.join("styles/a.css"), "a { color: red }").unwrap();
+        assert!(sync().unwrap_err().to_string().contains("build.budget.total"));
+        assert_eq!(fixture::read_text(published).unwrap(), "a { }");
     }
 
     #[test]
@@ -495,23 +839,23 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         let original = "[dependencies]\nkit={path='kit', assets=['icon.svg']}\n";
         let source = kit.join("icon.svg");
         let published = out.join("sofi-assets/kit/icon.svg");
-        let sync = || sync_used_bundle_to_out_dir(root, &out, None);
+        let sync = || sync_project(root, &out, None, OutputMode::Plain).map(|r| r.watches);
         fixture::write(&config, original).unwrap();
         fixture::write(&source, "original").unwrap();
         let watches = sync().unwrap();
-        assert_eq!(sofi_fs::read(&published).unwrap(), b"original");
+        assert_eq!(crate::files::bounded::read(&published).unwrap(), b"original");
 
         // Fail after replacing the asset, leaving every original output present.
         fixture::create_dir(out.join("blocked.rs")).unwrap();
         fixture::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
         fixture::write(&source, "replacement").unwrap();
         assert!(matches!(sync(), Err(BuildError::Io(_))));
-        assert_eq!(sofi_fs::read(&published).unwrap(), b"replacement");
+        assert_eq!(crate::files::bounded::read(&published).unwrap(), b"replacement");
 
         fixture::write(config, original).unwrap();
         fixture::write(source, "original").unwrap();
         assert_eq!(sync().unwrap(), watches);
-        assert_eq!(sofi_fs::read(published).unwrap(), b"original");
+        assert_eq!(crate::files::bounded::read(published).unwrap(), b"original");
     }
 
     #[cfg(unix)]
@@ -520,10 +864,10 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         let tmp = tempfile::tempdir().unwrap();
         let output = tmp.path().join("ui.rs");
         fixture::symlink("ui.rs", &output).unwrap();
-        let error = sofi_fs::open(&output).unwrap_err();
+        let error = crate::files::bounded::open(&output).unwrap_err();
         let failed = write_changed(&output, b"new").unwrap_err();
         assert_eq!(failed.raw_os_error(), error.raw_os_error());
-        assert!(sofi_fs::is_symlink(&output));
+        assert!(crate::files::bounded::symlink_metadata(&output).unwrap().is_symlink());
     }
 
     #[test]
@@ -533,16 +877,28 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             fingerprint_key: "key",
             bindings_module: Path::new("ui.rs"),
             mentions: &mentions,
-            artifacts: ArtifactState::Complete,
+            artifacts: Some(BundleSizes::default()),
+            bundle_inputs: BundleInputsState::Current,
         };
         let state = BundleState {
             inputs: "key".into(),
             components: Vec::new(),
             selected: BTreeSet::new(),
             outputs: [PathBuf::from("ui.rs")].into(),
+            bundle_inputs: BTreeMap::new(),
         };
-        assert_eq!(bundle_decision(Some(&state), inputs()), BundleDecision::Reuse);
+        assert_eq!(
+            bundle_decision(Some(&state), inputs()),
+            BundleDecision::Reuse(BundleSizes::default())
+        );
         assert_eq!(bundle_decision(None, inputs()), BundleDecision::Rebuild);
+        assert_eq!(
+            bundle_decision(
+                Some(&state),
+                ReuseInputs { bundle_inputs: BundleInputsState::Stale, ..inputs() }
+            ),
+            BundleDecision::Rebuild
+        );
         assert_eq!(
             bundle_decision(Some(&state), ReuseInputs { fingerprint_key: "other", ..inputs() }),
             BundleDecision::Rebuild
@@ -555,10 +911,7 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             BundleDecision::Rebuild
         );
         assert_eq!(
-            bundle_decision(
-                Some(&state),
-                ReuseInputs { artifacts: ArtifactState::Incomplete, ..inputs() }
-            ),
+            bundle_decision(Some(&state), ReuseInputs { artifacts: None, ..inputs() }),
             BundleDecision::Rebuild
         );
         let changed = BundleState {
@@ -566,5 +919,45 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             ..state
         };
         assert_eq!(bundle_decision(Some(&changed), inputs()), BundleDecision::Rebuild);
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "axum")]
+mod emit_axum_bundle_tests {
+    use std::path::Path;
+
+    use sofi_test_common::fixture;
+
+    use crate::build::{OutputMode, sync_cargo_to};
+
+    #[test]
+    fn emit_axum_bundle_writes_axum_router_gz_sidecars_and_cargo_directives() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let out = root.join("out");
+        let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
+        fixture::write(
+            root.join("sofi.toml"),
+            format!(
+                "[dependencies]\n'@acme/kit'={{path={:?}, assets=['dist/theme.css']}}\n",
+                kit.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        fixture::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }").unwrap();
+
+        let mut cargo = Vec::new();
+        sync_cargo_to(root, &out, OutputMode::Axum, &mut cargo).unwrap();
+        let directives = String::from_utf8(cargo).unwrap();
+        assert!(directives.contains("cargo:rerun-if-env-changed=XDG_CACHE_HOME\n"), "{directives}");
+        assert!(directives.contains("cargo:rerun-if-changed="), "{directives}");
+
+        let ui = fixture::read_text(out.join("ui.rs")).unwrap();
+        assert!(ui.contains("fn assets_router"), "{ui}");
+        assert!(crate::files::bounded::is_file(
+            &out.join("sofi-assets/@acme/kit@1.0.0/dist/theme.css.gz")
+        ));
     }
 }

@@ -1,0 +1,9 @@
+---
+source: crates/sofi-types/src/reconcile.rs
+expression: left.unwrap().to_string()
+---
+[features]
+"sl-button" = ["sl-icon"]
+"sl-card" = ["sl-button"]
+"sl-dialog" = ["sl-button", "sl-icon"]
+"sl-icon" = []

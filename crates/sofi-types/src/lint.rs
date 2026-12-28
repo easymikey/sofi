@@ -5,7 +5,14 @@ use std::path::Path;
 
 use crate::element::TagName;
 
-/// The markup language of a linted source.
+/// Identifies the markup syntax of a linted source file.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::lint::Syntax;
+/// assert_eq!(Syntax::of("view.rs".as_ref()), Syntax::Maud);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Syntax {
     /// Plain HTML.
@@ -174,7 +181,6 @@ impl MarkupFinding {
     }
 }
 
-/// ` (did you mean {open}{suggestion}{close}?)`, or nothing without a suggestion.
 fn did_you_mean(suggestion: Option<&str>, open: char, close: char) -> impl fmt::Display {
     fmt::from_fn(move |f| match suggestion {
         Some(s) => write!(f, " (did you mean {open}{s}{close}?)"),
@@ -182,16 +188,15 @@ fn did_you_mean(suggestion: Option<&str>, open: char, close: char) -> impl fmt::
     })
 }
 
-/// The values as `"a" | "b"`.
 fn quoted(allowed: &[String]) -> impl fmt::Display {
     fmt::from_fn(move |f| write_quoted(f, allowed))
 }
 
 fn write_quoted(f: &mut fmt::Formatter<'_>, allowed: &[String]) -> fmt::Result {
-    let mut prefix = "";
-    for value in allowed {
-        write!(f, "{prefix}\"{value}\"")?;
-        prefix = " | ";
+    let Some((first, rest)) = allowed.split_first() else { return Ok(()) };
+    write!(f, "\"{first}\"")?;
+    for value in rest {
+        write!(f, " | \"{value}\"")?;
     }
     Ok(())
 }
@@ -261,7 +266,7 @@ mod tests {
         "<sl-button> unknown slot \"icn\"",
         "SOFI0704"
     )]
-    fn a_markup_finding_displays_its_diagnostic(
+    fn formats_markup_finding_diagnostics(
         #[case] finding: MarkupFinding,
         #[case] expected: &str,
         #[case] code: &str,
@@ -271,9 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn a_markup_finding_identifies_its_line_and_tag() {
+    fn exposes_finding_line_and_tag() {
         let finding =
             MarkupFinding::UnknownSlot { line: 4, tag: tag(), slot: "a".into(), suggestion: None };
+
         assert_eq!((finding.line(), finding.tag()), (4, &tag()));
     }
 
@@ -282,7 +288,7 @@ mod tests {
     #[case::html("page.html", Syntax::Html)]
     #[case::no_extension("page", Syntax::Html)]
     #[case::double_extension("a.rs.html", Syntax::Html)]
-    fn the_syntax_follows_the_extension(#[case] path: &str, #[case] syntax: Syntax) {
+    fn classifies_syntax_by_file_extension(#[case] path: &str, #[case] syntax: Syntax) {
         assert_eq!(Syntax::of(path.as_ref()), syntax);
     }
 }

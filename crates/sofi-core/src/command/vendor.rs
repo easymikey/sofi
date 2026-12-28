@@ -18,10 +18,15 @@ use crate::{
     command::{
         Command,
         fetch::{self, Fetch, PackageSource},
-        generate::libraries::GenerationJob,
+        generate::{
+            self,
+            libraries::{GenerationJob, resolve_paths},
+        },
     },
-    config::{AssetPath, Assets, Bundles, Dependency, LibraryGeneration, Source, displayed_value},
-    diagnostics,
+    config::{
+        AssetPath, Assets, BundleBudget, Bundles, Dependency, LibraryGeneration, Source,
+        displayed_value,
+    },
     exchange::{CacheKeys, InCache},
     file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
     plan::{
@@ -83,11 +88,23 @@ pub struct VendorRequest {
     pub asset_order: Vec<PackageName>,
     /// Optional relative directories or glob patterns from `[vendor].scan`.
     pub scan: Vec<String>,
-    /// Configured pre-built package bundles.
+    /// Package bundle inputs and final output policy.
     pub(crate) bundles: Bundles,
 }
 
 impl VendorRequest {
+    /// Returns whether to minify the concatenated stylesheet before hashing.
+    #[must_use]
+    pub const fn minify_css(&self) -> bool {
+        self.bundles.minify_css
+    }
+
+    /// Returns the configured limits for final bundled bytes.
+    #[must_use]
+    pub const fn budget(&self) -> BundleBudget {
+        self.bundles.budget
+    }
+
     /// Returns the configured standalone bundle path for `name`, if any.
     #[must_use]
     pub fn bundle_file(&self, name: &PackageName) -> Option<&Path> {
@@ -123,57 +140,46 @@ pub trait VendorPlans {
 }
 
 /// Copies the JavaScript of the libraries into a directory a server serves.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Vendor {
     /// The directory to write `<name>@<version>/...` into, for example `static/vendor` [default: `[vendor].dir` in `sofi.toml`]
     pub dir: Option<PathBuf>,
     /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
-    #[arg(long, value_name = "PATH")]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// Tree-shake vendored JS files to the ESM import graph of components used in project sources
-    #[arg(long)]
     pub used: bool,
     /// Bundle and minify reachable ESM modules into a single content-hashed file
-    #[arg(long)]
     pub bundle: bool,
     /// The cache to read packages from; for tests.
-    #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
 }
 
 /// Why the files cannot be vendored.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Neither `<DIR>` nor `[vendor] dir` was provided.
     #[error("no vendor directory given")]
-    #[diagnostic(code(SOFI0800), help("{}", diagnostics::native_help(self)))]
     MissingDir,
     /// A file to copy is gone, or cannot be used.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     File(#[from] file::Error),
     /// A package is pinned and there is no cache directory to find it in.
     #[error("there is no cache directory")]
-    #[diagnostic(code(SOFI0322), help("{}", diagnostics::native_help(self)))]
     NoCache,
     /// The name of the library's package.json, which names its vendor
     /// directory, is not a package name.
     #[error("cannot vendor the library at {}", path.display())]
-    #[diagnostic(forward(source))]
     Library {
         /// The library folder.
         path: PathBuf,
         /// Why the name is not one.
         #[source]
-        #[diagnostic_source]
         source: ParseError,
     },
     /// The `version` of a package.json is not a version.
     #[error("{} in {} is not a version", displayed_value(.text), path.display())]
-    #[diagnostic(code(SOFI0801))]
     NotAVersion {
         /// The package.json.
         path: PathBuf,
@@ -182,7 +188,6 @@ pub enum Error {
     },
     /// An entry lists an asset the package does not have.
     #[error("{name} lists the asset {} and the package has no such file", path.display())]
-    #[diagnostic(code(SOFI0802))]
     NoAsset {
         /// The entry.
         name: PackageName,
@@ -191,11 +196,9 @@ pub enum Error {
     },
     /// Strict vendoring cannot identify the requested library and version.
     #[error("cannot locate the package or version for bundle {0}")]
-    #[diagnostic(code(SOFI0803))]
     BundlePackage(PackageName),
     /// The package does not contain its configured bundle as a regular file.
     #[error("{name} does not contain the configured bundle {}", path.display())]
-    #[diagnostic(code(SOFI0804))]
     MissingBundle {
         /// The configured dependency.
         name: PackageName,
@@ -204,14 +207,12 @@ pub enum Error {
     },
     /// An earlier publication or a user file would remain beside a strict bundle.
     #[error("unexpected existing vendor file {}", path.display())]
-    #[diagnostic(code(SOFI0805), help("{}", diagnostics::native_help(self)))]
     Stale {
         /// The existing file.
         path: PathBuf,
     },
     /// Another package needs the original modules from a bundle-only dependency.
     #[error("{from} needs modules from {bundle}, which is configured to publish only its bundle")]
-    #[diagnostic(code(SOFI0806))]
     BundleRequired {
         /// The ordinary module package.
         from: PackageName,
@@ -220,7 +221,6 @@ pub enum Error {
     },
     /// An ordinary package lacks readable metadata for selecting its dependencies.
     #[error("cannot read dependencies from {}", path.display())]
-    #[diagnostic(code(SOFI0807))]
     DependencyMetadata {
         /// The package manifest.
         path: PathBuf,
@@ -234,13 +234,32 @@ pub enum Error {
         first.display(),
         second.display()
     )]
-    #[diagnostic(code(SOFI0808), help("{}", diagnostics::native_help(self)))]
     CaseCollision {
         /// The first destination path.
         first: PathBuf,
         /// The colliding destination path.
         second: PathBuf,
     },
+}
+
+impl crate::diagnostics::Diagnostic for Error {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::MissingDir => Details::registered("SOFI0800"),
+            Self::File(inner) => inner.details(),
+            Self::NoCache => Details::registered("SOFI0322"),
+            Self::Library { source, .. } => source.details().caused_by(source),
+            Self::NotAVersion { .. } => Details::coded("SOFI0801"),
+            Self::NoAsset { .. } => Details::coded("SOFI0802"),
+            Self::BundlePackage(_) => Details::coded("SOFI0803"),
+            Self::MissingBundle { .. } => Details::coded("SOFI0804"),
+            Self::Stale { .. } => Details::registered("SOFI0805"),
+            Self::BundleRequired { .. } => Details::coded("SOFI0806"),
+            Self::DependencyMetadata { .. } => Details::coded("SOFI0807"),
+            Self::CaseCollision { .. } => Details::registered("SOFI0808"),
+        }
+    }
 }
 
 /// Key identifying which summary group a copied file belongs to.
@@ -254,13 +273,13 @@ enum GroupKey {
 
 impl Command for Vendor {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        let flags = (self.used, self.bundle);
+        let cli_mode = VendorMode::from((self.used, self.bundle));
         match self.manifest {
             Some(path) => dispatch_vendor(
                 fetch::resolve_manifest_dependencies(project, &path)
                     .map(|resolved| fetch::packages_from_resolution(resolved, path)),
                 self.dir,
-                flags,
+                cli_mode,
             ),
             None => dispatch_vendor(
                 fetch::config_packages(
@@ -268,7 +287,7 @@ impl Command for Vendor {
                     Fetch { manifest: None, config: self.config, cache: None },
                 ),
                 self.dir,
-                flags,
+                cli_mode,
             ),
         }
     }
@@ -277,32 +296,76 @@ impl Command for Vendor {
 fn dispatch_vendor<S: Stage<Settled = S> + Settled>(
     packages: Plan<'_, fetch::ProjectPackages, S>,
     out: Option<PathBuf>,
-    flags: (bool, bool),
+    cli_mode: VendorMode,
 ) -> Plan<'_, Report> {
     packages
         .try_map(|project| VendorInputs::resolve(project, out))
-        .and_then(|sources, rest| plan_sources(sources, rest, flags))
+        .and_then(|sources, rest| plan_sources(sources, rest, cli_mode))
 }
 
 fn plan_sources<S: Stage<Settled = S> + Settled>(
     sources: VendorInputs,
     rest: Plan<'_, (), S>,
-    (used, bundle): (bool, bool),
+    cli_mode: VendorMode,
 ) -> Plan<'_, Report> {
     let vendor = sources.project_packages.vendor.as_ref();
-    let used = used || vendor.is_some_and(|v| v.used);
-    let bundle = bundle || vendor.is_some_and(|v| v.bundle);
-    if used || bundle {
-        plan_vendor_oxc(rest.map(|()| PendingOxcVendor { sources, used, bundle }))
-    } else {
-        plan_vendor(rest.map(|()| sources))
+    let config_mode =
+        VendorMode::from((vendor.is_some_and(|v| v.used), vendor.is_some_and(|v| v.bundle)));
+    match cli_mode.merge(config_mode) {
+        VendorMode::Oxc(mode) => plan_vendor_oxc(rest.map(|()| PendingOxcVendor { sources, mode })),
+        VendorMode::CopyAll => plan_vendor(rest.map(|()| sources)),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OxcVendorMode {
+    UsedOnly,
+    BundleOnly,
+    UsedAndBundle,
+}
+
+impl OxcVendorMode {
+    const fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::UsedOnly, Self::UsedOnly) => Self::UsedOnly,
+            (Self::BundleOnly, Self::BundleOnly) => Self::BundleOnly,
+            (Self::UsedOnly | Self::UsedAndBundle, Self::BundleOnly | Self::UsedAndBundle)
+            | (Self::BundleOnly | Self::UsedAndBundle, Self::UsedOnly)
+            | (Self::BundleOnly, Self::UsedAndBundle) => Self::UsedAndBundle,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VendorMode {
+    CopyAll,
+    Oxc(OxcVendorMode),
+}
+
+impl VendorMode {
+    const fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::CopyAll, other) => other,
+            (this, Self::CopyAll) => this,
+            (Self::Oxc(left), Self::Oxc(right)) => Self::Oxc(left.merge(right)),
+        }
+    }
+}
+
+impl From<(bool, bool)> for VendorMode {
+    fn from((used, bundle): (bool, bool)) -> Self {
+        match (used, bundle) {
+            (false, false) => Self::CopyAll,
+            (true, false) => Self::Oxc(OxcVendorMode::UsedOnly),
+            (false, true) => Self::Oxc(OxcVendorMode::BundleOnly),
+            (true, true) => Self::Oxc(OxcVendorMode::UsedAndBundle),
+        }
     }
 }
 
 struct PendingOxcVendor {
     sources: VendorInputs,
-    used: bool,
-    bundle: bool,
+    mode: OxcVendorMode,
 }
 
 impl CacheKeys for PendingOxcVendor {
@@ -365,19 +428,20 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
             };
             let packages = collect_cached_packages(&project.pins, found)?;
             let outputs = vendor_outputs(&config, project.dependencies, &packages);
-            let vendor = project.vendor.as_ref();
-            let url_prefix = vendor
-                .and_then(|v| v.url_prefix.as_ref())
-                .map(|b| b.as_str().to_owned())
-                .unwrap_or_else(|| "/vendor".to_owned());
+            let url_prefix = generate::url_prefix(project.vendor.as_ref());
             let scan = project.vendor.map(|v| v.scan).unwrap_or_default();
+            let (used, bundle) = match pending.mode {
+                OxcVendorMode::UsedOnly => (true, false),
+                OxcVendorMode::BundleOnly => (false, true),
+                OxcVendorMode::UsedAndBundle => (true, true),
+            };
             let request = VendorRequest {
                 config,
                 manifest,
                 dir: out,
                 url_prefix,
-                used: pending.used,
-                bundle: pending.bundle,
+                used,
+                bundle,
                 check: false,
                 jobs: Vec::new(),
                 libraries: project.libraries,
@@ -414,12 +478,7 @@ fn vendor_outputs(
                 Source::Path(path) => root.join(path),
                 Source::Registry(_) => (*cached.get(&name)?).clone(),
             };
-            let settings = CodegenSettings {
-                output: root.join(settings.output),
-                types: settings.types.map(|path| root.join(path)),
-                tokens: settings.tokens.into_iter().map(|path| root.join(path)).collect(),
-                ..settings
-            };
+            let settings = resolve_paths(root, settings);
             Some((name, (dir, settings)))
         })
         .collect()
@@ -763,14 +822,10 @@ fn visit_required(
     let name = pending.pop_first()?;
     let result =
         ordinary.get_mut(&name).map(|package| dependencies(package, &name, bundles)).transpose();
-    match result {
-        Ok(Some(deps)) => {
-            schedule_fresh_dependencies(&deps, seen, pending);
-            Some(Ok(()))
-        }
-        Ok(None) => Some(Ok(())),
-        Err(err) => Some(Err(err)),
+    if let Ok(Some(deps)) = &result {
+        schedule_fresh_dependencies(deps, seen, pending);
     }
+    Some(result.map(drop))
 }
 
 /// Ordinary roots need their transitive modules. A standalone bundle needs only itself.
@@ -1170,7 +1225,7 @@ mod tests {
     use alloc::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use sofi_types::{
         integrity::Integrity,
         package_json::{PackageJson, shipped_browser_plan},
@@ -1180,7 +1235,7 @@ mod tests {
     };
 
     use crate::{
-        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        cli::{Round, pending_requests, round_error, round_report, run, sofi_toml_only},
         command::vendor::{
             FolderOrigin, Vendor, library_label, parse_package_json, read_vendor_package,
             required_packages,
@@ -1190,14 +1245,16 @@ mod tests {
         exchange::{InCache, Request, Requests, Responses},
         file::{self, CopyPair, CopyStatus, Dir, File},
         npmrc::{Registry, Tokens},
-        report::FileOp,
+        report::{FileOp, Report},
         secret::Text,
     };
 
     const CONFIG: &str = "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+    const ASSET_CONFIG: &str = "[dependencies]\nkit = { version = \"^1\", assets = [\"dist/assets\"] }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
     const CACHED: &str = "cache/kit@1.0.0";
 
-    fn vendor() -> Vendor {
+    #[fixture]
+    fn default_vendor() -> Vendor {
         Vendor {
             dir: Some("static".into()),
             manifest: None,
@@ -1208,12 +1265,15 @@ mod tests {
         }
     }
 
-    fn found(path: &str, text: &str, mode: Option<u32>) -> (PathBuf, Result<File, file::Error>) {
-        (path.into(), Ok(File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode }))
+    #[fixture]
+    fn kit_cache_key() -> Integrity {
+        "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            .parse()
+            .unwrap()
     }
 
-    fn cache_key() -> Integrity {
-        "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap()
+    fn found(path: &str, text: &str, mode: Option<u32>) -> (PathBuf, Result<File, file::Error>) {
+        (path.into(), Ok(File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode }))
     }
 
     fn copy_pair(
@@ -1229,7 +1289,8 @@ mod tests {
     }
 
     /// The answers of a run whose pinned `kit` is in the cache with these files.
-    fn responses(
+    fn responses_with(
+        config: &str,
         package_json: &str,
         files: &[&str],
         copy_checks: &[(&str, &str, CopyStatus)],
@@ -1238,49 +1299,68 @@ mod tests {
         let checks = copy_checks.iter().map(|&(from, to, status)| copy_pair(from, to, status));
         Responses {
             read: sofi_toml_only([
-                found("sofi.toml", CONFIG, None),
+                found("sofi.toml", config, None),
                 found("cache/kit@1.0.0/package.json", package_json, None),
             ]),
             copy_check: checks.collect(),
-            cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
+            cached: [(kit_cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [(source(CACHED, None), Ok(listed))].into_iter().collect(),
             ..Responses::default()
         }
     }
 
-    const ASSET_CONFIG: &str = "[dependencies]\nkit = { version = \"^1\", assets = [\"dist/assets\"] }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+    fn vendor_report_snapshot(report: &Report) -> String {
+        let ops = report
+            .changes
+            .ops()
+            .iter()
+            .map(|(path, op)| format!("{path:?} => {op:?}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{}\n---\n{ops}", report.lines.join("\n"))
+    }
 
-    /// `answers` of a run whose config file lists `dist/assets` for `kit`.
-    fn with_assets(answers: Responses) -> Responses {
-        let config = found("sofi.toml", ASSET_CONFIG, None);
-        Responses { read: answers.read.into_iter().chain([config]).collect(), ..answers }
+    fn report_change_count<E: core::fmt::Display>(
+        result: Result<Report, E>,
+    ) -> Result<usize, String> {
+        result.map(|report| report.changes.len()).map_err(|err| err.to_string())
+    }
+
+    fn done_changes(round: Round) -> Option<Result<usize, String>> {
+        match round {
+            Round::Done { result, .. } => Some(report_change_count(result)),
+            Round::Requests { .. } => None,
+        }
     }
 
     #[rstest]
-    #[case::fresh(Vec::new(), None)]
-    #[case::already_vendored(vec![PathBuf::from("dist/kit.min.js")], None)]
-    #[case::stale(vec![PathBuf::from("kit.js")], Some("unexpected existing vendor file static/kit@1.0.0/kit.js"))]
+    #[case::fresh(Vec::new(), CopyStatus::Copy { source_mode: Some(0o755) }, Ok(1))]
+    #[case::already_vendored(vec!["dist/kit.min.js".into()], CopyStatus::Unchanged, Ok(0))]
+    #[case::stale(
+        vec!["kit.js".into()],
+        CopyStatus::Copy { source_mode: Some(0o755) },
+        Err("unexpected existing vendor file static/kit@1.0.0/kit.js")
+    )]
     fn bundle_vendoring_checks_the_destination_before_writing(
+        default_vendor: Vendor,
         #[case] existing: Vec<PathBuf>,
-        #[case] error: Option<&str>,
+        #[case] status: CopyStatus,
+        #[case] expected: Result<usize, &str>,
     ) {
         let package = PathBuf::from("static/kit@1.0.0");
-        let config = CONFIG.replace("[dependencies]", "[dependencies]\nkit = { version = \"^1\", loader = \"bundle\", bundle = \"dist/kit.min.js\" }");
+        let config = CONFIG.replace(
+            "[dependencies]",
+            "[dependencies]\nkit = { version = \"^1\", loader = \"bundle\", bundle = \"dist/kit.min.js\" }",
+        );
         let relative = PathBuf::from("dist/kit.min.js");
-        let present = existing.iter().find(|file| **file == relative);
-        let expected = error.is_none().then_some(usize::from(present.is_none()));
-        let status = match present {
-            Some(_) => CopyStatus::Unchanged,
-            None => CopyStatus::Copy { source_mode: Some(0o755) },
-        };
-        let answers = responses(
+        let base = responses_with(
+            &config,
             "{}",
             &["dist/kit.min.js", "kit.js", "dist/kit.min.js.map"],
             &[("cache/kit@1.0.0/dist/kit.min.js", "static/kit@1.0.0/dist/kit.min.js", status)],
         );
         let answers = Responses {
-            read: answers.read.into_iter().chain([found("sofi.toml", &config, None)]).collect(),
-            list: answers
+            list: base
                 .list
                 .into_iter()
                 .chain([
@@ -1294,11 +1374,12 @@ mod tests {
                     ),
                 ])
                 .collect(),
-            ..answers
+            ..base
         };
-        let result = || run(vendor(), &answers, Verbosity::Normal);
-        assert_eq!(round_error(result()).map(|err| err.to_string()).as_deref(), error);
-        assert_eq!(round_report(result()).map(|report| report.changes.len()), expected);
+        assert_eq!(
+            done_changes(run(default_vendor, &answers, Verbosity::Normal)),
+            Some(expected.map_err(str::to_owned))
+        );
     }
 
     #[test]
@@ -1314,7 +1395,7 @@ mod tests {
         .unwrap();
         let bundles = Bundles { roots: BTreeSet::from([name]), ..Bundles::default() };
         let error = required_packages(&mut [package], &bundles).unwrap_err();
-        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0807");
+        assert_eq!(crate::diagnostics::Diagnostic::code(&error).unwrap(), "SOFI0807");
         let source = core::error::Error::source(&error).unwrap();
         assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
@@ -1322,31 +1403,27 @@ mod tests {
     #[rstest]
     #[case::listed_assets(
         (
-            true,
+            ASSET_CONFIG,
             r#"{"main": "a.js"}"#,
             &["a.js", "dist/assets/icons/x.svg", "dist/assets/b.js", "other/y.svg"][..],
             &[
                 ("cache/kit@1.0.0/a.js", "static/kit@1.0.0/a.js"),
-                ("cache/kit@1.0.0/dist/assets/icons/x.svg", "static/kit@1.0.0/dist/assets/icons/x.svg"),
+                (
+                    "cache/kit@1.0.0/dist/assets/icons/x.svg",
+                    "static/kit@1.0.0/dist/assets/icons/x.svg",
+                ),
                 ("cache/kit@1.0.0/dist/assets/b.js", "static/kit@1.0.0/dist/assets/b.js"),
             ][..],
         ),
-        (
-            &[
-                "static/kit@1.0.0/a.js",
-                "static/kit@1.0.0/dist/assets/b.js",
-                "static/kit@1.0.0/dist/assets/icons/x.svg",
-            ][..],
-            &["kit@1.0.0: 3 files written to static"][..],
-        ),
+        "vendor_listed_assets"
     )]
     #[case::declarations_only(
-        (false, r#"{"types": "index.d.ts"}"#, &["index.d.ts"][..], &[][..]),
-        (&[][..], &["skipped 1 type-only package"][..]),
+        (CONFIG, r#"{"types": "index.d.ts"}"#, &["index.d.ts"][..], &[][..]),
+        "vendor_declarations_only"
     )]
     #[case::subpath_without_entry(
         (
-            false,
+            CONFIG,
             r#"{"name": "kit", "version": "1.0.0"}"#,
             &["button/filled-button.js", "button/filled-button.d.ts"][..],
             &[(
@@ -1354,64 +1431,67 @@ mod tests {
                 "static/kit@1.0.0/button/filled-button.js",
             )][..],
         ),
-        (&["static/kit@1.0.0/button/filled-button.js"][..], &["kit@1.0.0: 1 files written to static"][..]),
+        "vendor_subpath_without_entry"
     )]
     fn vendor_copies_expected_files_and_summaries(
-        #[case] input: (bool, &str, &[&str], &[(&str, &str)]),
-        #[case] expected: (&[&str], &[&str]),
+        default_vendor: Vendor,
+        #[case] input: (&str, &str, &[&str], &[(&str, &str)]),
+        #[case] snap: &str,
     ) {
-        let (use_assets, package_json, files, pairs) = input;
-        let (expected_copied, expected_lines) = expected;
+        let (config, package_json, files, pairs) = input;
         let checks: Vec<_> = pairs
             .iter()
             .map(|&(from, to)| (from, to, CopyStatus::Copy { source_mode: Some(0o755) }))
             .collect();
-        let base = responses(package_json, files, &checks);
-        let answers = if use_assets { with_assets(base) } else { base };
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-        let copied: Vec<_> =
-            report.changes.copied_files().map(|(path, _)| path.display().to_string()).collect();
-        assert_eq!(copied, expected_copied);
-        assert_eq!(report.lines, expected_lines);
+        let answers = responses_with(config, package_json, files, &checks);
+        let report = round_report(run(default_vendor, &answers, Verbosity::Normal)).unwrap();
+        insta::assert_snapshot!(snap, vendor_report_snapshot(&report));
     }
 
     #[rstest]
     #[case::missing_asset(
-        (true, false, r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"][..]),
-        ("kit lists the asset dist/assets and the package has no such file", None),
+        (ASSET_CONFIG, InCache::Dir(CACHED.into()), r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"][..]),
+        ("kit lists the asset dist/assets and the package has no such file", None)
     )]
     #[case::uncached_pin(
-        (false, true, "{}", &[][..]),
-        ("kit@1.0.0 is not in the cache", Some("run sofi fetch")),
+        (CONFIG, InCache::Absent, "{}", &[][..]),
+        ("kit@1.0.0 is not in the cache", Some("run sofi fetch"))
     )]
     #[case::case_collision(
-        (false, false, r#"{"main": "dist/Button.js"}"#, &["dist/Button.js", "dist/button.js"][..]),
+        (
+            CONFIG,
+            InCache::Dir(CACHED.into()),
+            r#"{"main": "dist/Button.js"}"#,
+            &["dist/Button.js", "dist/button.js"][..],
+        ),
         (
             "vendored destinations static/kit@1.0.0/dist/Button.js and static/kit@1.0.0/dist/button.js collide on case-insensitive filesystems",
             Some("remove or rename one of the colliding files before vendoring"),
-        ),
+        )
     )]
     fn vendor_reports_errors_and_help(
-        #[case] input: (bool, bool, &str, &[&str]),
+        default_vendor: Vendor,
+        #[case] input: (&str, InCache, &str, &[&str]),
         #[case] expected: (&str, Option<&str>),
     ) {
-        let (use_assets, absent_cache, package_json, files) = input;
+        let (config, cache, package_json, files) = input;
         let (message, help) = expected;
-        let mut answers = responses(package_json, files, &[]);
-        if use_assets {
-            answers = with_assets(answers);
-        }
-        if absent_cache {
-            answers.cached = [(cache_key(), InCache::Absent)].into_iter().collect();
-        }
-        let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let answers = Responses {
+            cached: [(kit_cache_key(), cache)].into_iter().collect(),
+            ..responses_with(config, package_json, files, &[])
+        };
+        let error = round_error(run(default_vendor, &answers, Verbosity::Normal)).unwrap();
         assert_eq!(error.to_string(), message);
-        assert_eq!(miette::Diagnostic::help(&error).map(|h| h.to_string()).as_deref(), help);
+        assert_eq!(
+            crate::diagnostics::Diagnostic::help(&error).map(|h| h.to_string()).as_deref(),
+            help
+        );
     }
 
-    #[test]
-    fn served_files_that_differ_are_copied_with_their_mode() {
-        let answers = responses(
+    #[rstest]
+    fn served_files_that_differ_are_copied_with_their_mode(default_vendor: Vendor) {
+        let answers = responses_with(
+            CONFIG,
             r#"{"main": "a.js"}"#,
             &["a.js", "b.js", "a.d.ts", "README.md"],
             &[
@@ -1424,18 +1504,12 @@ mod tests {
             ],
         );
 
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(default_vendor, &answers, Verbosity::Normal)).unwrap();
 
-        let copied = (
-            PathBuf::from("static/kit@1.0.0/a.js"),
-            FileOp::Copy {
-                from: "cache/kit@1.0.0/a.js".into(),
-                guard_root: Some("static".into()),
-                mode: Some(0o755),
-            },
+        insta::assert_snapshot!(
+            "vendor_differing_files_copied_with_mode",
+            vendor_report_snapshot(&report)
         );
-        assert_eq!(report.changes.ops(), &BTreeMap::from([copied]));
-        assert_eq!(report.lines, ["kit@1.0.0: 1 files written to static"]);
     }
 
     #[rstest]
@@ -1443,10 +1517,12 @@ mod tests {
     #[case::group_writes(0o664, 0o644)]
     #[case::setuid(0o4750, 0o750)]
     fn a_copied_file_never_has_a_write_bit_of_group_or_others(
+        default_vendor: Vendor,
         #[case] cached: u32,
         #[case] copied: u32,
     ) {
-        let answers = responses(
+        let answers = responses_with(
+            CONFIG,
             r#"{"main": "a.js"}"#,
             &["a.js"],
             &[(
@@ -1456,7 +1532,7 @@ mod tests {
             )],
         );
 
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(default_vendor, &answers, Verbosity::Normal)).unwrap();
 
         let expected = (
             PathBuf::from("static/kit@1.0.0/a.js"),
@@ -1476,11 +1552,11 @@ mod tests {
         })
     }
 
-    #[test]
-    fn every_file_to_copy_and_its_target_is_asked_in_one_request() {
-        let answers = responses(r#"{"main": "a.js"}"#, &["a.js", "b.js"], &[]);
+    #[rstest]
+    fn every_file_to_copy_and_its_target_is_asked_in_one_request(default_vendor: Vendor) {
+        let answers = responses_with(CONFIG, r#"{"main": "a.js"}"#, &["a.js", "b.js"], &[]);
 
-        let round = pending_requests(run(vendor(), &answers, Verbosity::Normal));
+        let round = pending_requests(run(default_vendor, &answers, Verbosity::Normal));
 
         let asked: Requests = ["a.js", "b.js"].map(kit_copy_request).into_iter().collect();
         assert_eq!(round.map(|(requests, _)| requests), Some(asked));
@@ -1513,7 +1589,7 @@ mod tests {
             library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
-        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), code);
+        assert_eq!(crate::diagnostics::Diagnostic::code(&error).unwrap(), code);
     }
 
     #[test]
@@ -1534,8 +1610,8 @@ mod tests {
         )
     }
 
-    #[test]
-    fn zero_404_coherence_between_shipped_browser_plan_and_vendor_copy_set() {
+    #[rstest]
+    fn zero_404_coherence_between_shipped_browser_plan_and_vendor_copy_set(default_vendor: Vendor) {
         let raw_package_json = r#"{
             "name": "kit",
             "version": "1.0.0",
@@ -1571,8 +1647,8 @@ mod tests {
                 .collect();
         let check_refs: Vec<_> =
             checks.iter().map(|(from, to, status)| (from.as_str(), to.as_str(), *status)).collect();
-        let answers = responses(raw_package_json, &files, &check_refs);
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let answers = responses_with(CONFIG, raw_package_json, &files, &check_refs);
+        let report = round_report(run(default_vendor, &answers, Verbosity::Normal)).unwrap();
 
         let missing: Vec<String> = plan
             .entry
@@ -1584,17 +1660,14 @@ mod tests {
             .collect();
         assert!(missing.is_empty(), "missing vendored targets: {missing:?}");
         assert_eq!(plan.entry.as_deref(), Some("dist/index.mjs"));
-        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
-        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
-        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
-        assert_eq!(
-            report.changes.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
-            None
-        );
+        insta::assert_snapshot!("vendor_browser_plan_copy_set", vendor_report_snapshot(&report));
     }
 
-    #[test]
-    fn single_manifest_mode_groups_all_writes_under_manifest_label() {
+    #[rstest]
+    fn single_manifest_mode_groups_all_writes_under_manifest_label(
+        default_vendor: Vendor,
+        kit_cache_key: Integrity,
+    ) {
         let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let kit_name: PackageName = "kit".parse().unwrap();
         let packument = serde_json::json!({
@@ -1602,7 +1675,7 @@ mod tests {
                 "1.0.0": {
                     "dist": {
                         "tarball": "https://registry.npmjs.org/kit/-/kit-1.0.0.tgz",
-                        "integrity": cache_key().to_string()
+                        "integrity": kit_cache_key.to_string()
                     }
                 }
             }
@@ -1638,7 +1711,7 @@ mod tests {
             packument: [((kit_name, registry), Ok(packument.as_str().into()))]
                 .into_iter()
                 .collect(),
-            cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
+            cached: [(kit_cache_key, InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [
                 (source("ui", None), Ok(("ui".into(), vec!["index.js".into()]))),
                 (source(CACHED, None), Ok((CACHED.into(), vec!["kit.js".into()]))),
@@ -1647,11 +1720,46 @@ mod tests {
             .collect(),
             ..Responses::default()
         };
-        let command = Vendor { manifest: Some("ui/custom-elements.json".into()), ..vendor() };
+        let command = Vendor { manifest: Some("ui/custom-elements.json".into()), ..default_vendor };
 
         let report = round_report(run(command, &answers, Verbosity::Normal)).unwrap();
 
         assert_eq!(report.changes.len(), 2);
         assert_eq!(report.lines, vec!["ui/custom-elements.json: 2 files written to static"]);
+    }
+
+    #[rstest]
+    #[case::cli_used_merges_config_bundle(true, false, "bundle")]
+    #[case::cli_bundle_merges_config_used(false, true, "used")]
+    fn vendor_merges_cli_and_config_oxc_modes_into_request(
+        default_vendor: Vendor,
+        #[case] used: bool,
+        #[case] bundle: bool,
+        #[case] config_flag: &str,
+    ) {
+        let config = format!("{CONFIG}\n[vendor]\ndir = \"static\"\n{config_flag} = true\n");
+        let answers = responses_with(&config, "{}", &[], &[]);
+        let command = Vendor { used, bundle, ..default_vendor };
+
+        let (requests, _) = pending_requests(run(command, &answers, Verbosity::Normal)).unwrap();
+        let vendor_request = requests
+            .into_iter()
+            .find_map(|req| match req {
+                Request::Vendor(request) => Some(request),
+                Request::SofiVersion
+                | Request::Read(_)
+                | Request::CopyCheck(_)
+                | Request::List(_)
+                | Request::Npmrc(_)
+                | Request::Packument { .. }
+                | Request::Advisories { .. }
+                | Request::Fetch { .. }
+                | Request::Cached(_)
+                | Request::CompareManifests(_)
+                | Request::Lint(_)
+                | Request::Generate(_) => None,
+            })
+            .unwrap();
+        assert!(vendor_request.used && vendor_request.bundle);
     }
 }

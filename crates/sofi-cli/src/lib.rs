@@ -1,20 +1,18 @@
-//! Configured code generation for Cargo build scripts and the `sofi` command.
-//!
-//! Add `sofi = { package = "sofi-cli", version = "0.6" }` under
-//! `[build-dependencies]`, then call `sofi::build()` in `build.rs`.
+//! Configured code generation for Cargo build scripts and the `sofi` CLI.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 use std::{
     collections::BTreeMap,
     io::Write as _,
-    ops::ControlFlow,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 mod build;
+pub mod cli;
 mod color;
+mod css;
 mod error;
 mod explain;
 mod generate;
@@ -26,17 +24,23 @@ mod starter;
 mod terminal;
 mod vendor_exec;
 
+pub use cli::{Cli, Subcommand};
+pub use render::PlanDiagnostic;
+
 use clap::{
-    FromArgMatches as _, Parser as _,
+    FromArgMatches as _,
     error::{ContextKind, ContextValue, ErrorKind},
 };
 use clap_complete::Shell;
 use sofi::Cache;
 use sofi_core::{
-    Cli, Request, Requests, Responses, Round, Subcommand,
+    Request, Requests, Responses, Round,
     advisory::AdvisoryRecord,
+    cli as input,
     codegen::{GlobProblem, RuleError},
     config::AssetPathError,
+    diagnostics::Diagnostic as _,
+    event::{Event, Verbosity},
     exchange::{CodegenRequest, PackumentMap, PackumentResponse, Registry},
     execute,
     fetch::{self, RegistryError, TarballChangePolicy},
@@ -47,6 +51,7 @@ use sofi_core::{
 };
 
 use crate::{
+    cli::RegistryCommand,
     color::ColorChoice,
     presentation::Presentation,
     shell::{
@@ -57,7 +62,7 @@ use crate::{
 };
 
 fn binary_command() -> clap::Command {
-    sofi_core::cli::binary_command().version(env!("CARGO_PKG_VERSION"))
+    cli::binary_command().version(env!("CARGO_PKG_VERSION"))
 }
 
 /// Runs the command with the arguments of this process.
@@ -68,7 +73,7 @@ fn binary_command() -> clap::Command {
 /// fn main() -> std::process::ExitCode { sofi_cli::command() }
 /// ```
 pub fn command() -> ExitCode {
-    let mut matches = match binary_command().try_get_matches() {
+    let mut matches = match cli::with_root_help(binary_command()).try_get_matches() {
         Ok(matches) => matches,
         Err(error) => return print_clap(error),
     };
@@ -81,65 +86,131 @@ pub fn command() -> ExitCode {
         Err(error) => return print_clap(error.format(&mut binary_command())),
     };
     match &cli.command {
+        Subcommand::Css(args) => css::run(args),
         Subcommand::Build(args) => build::run(args, output),
-        Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
-        Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args, output)),
+        Subcommand::New { name } if cli.quiet => {
+            write_out(starter::run(name, starter::StarterOutput::Quiet))
+        }
+        Subcommand::New { name } => write_out(starter::run(name, starter::StarterOutput::Summary)),
+        Subcommand::Generate(args) => {
+            run_generate(&cli, input::Generate::from(args.as_ref().clone()), output)
+        }
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
         Subcommand::Man(args) => write_out(match &args.dir {
             Some(dir) => man_pages(dir),
             None => man_page(args.command.as_deref()),
         }),
-        Subcommand::Add(_)
-        | Subcommand::Registry(_)
-        | Subcommand::Diff(_)
-        | Subcommand::Fetch(_)
-        | Subcommand::Init(_)
-        | Subcommand::Remove(_)
-        | Subcommand::Update(_)
-        | Subcommand::Vendor(_)
-        | Subcommand::Sync(_)
-        | Subcommand::Why(_)
-        | Subcommand::Outdated(_)
-        | Subcommand::Pins(_)
-        | Subcommand::Audit(_)
-        | Subcommand::Prune(_)
-        | Subcommand::Lint(_) => ExitCode::from(run_plan(&cli, output)),
+        Subcommand::Add(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Add::from(args.clone()))
+        }
+        Subcommand::Diff(args) => run_plan(&cli, output, None, &input::Diff::from(args.clone())),
+        Subcommand::Fetch(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Fetch::from(args.clone()))
+        }
+        Subcommand::Init(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Init::from(args.clone()))
+        }
+        Subcommand::Remove(args) => {
+            run_plan(&cli, output, None, &input::Remove::from(args.clone()))
+        }
+        Subcommand::Update(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Update::from(args.clone()))
+        }
+        Subcommand::Vendor(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Vendor::from(args.clone()))
+        }
+        Subcommand::Sync(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Sync::from(args.clone()))
+        }
+        Subcommand::Why(args) => run_plan(&cli, output, None, &input::Why::from(args.clone())),
+        Subcommand::Outdated(args) => {
+            run_plan(&cli, output, None, &input::Outdated::from(args.clone()))
+        }
+        Subcommand::Pins(args) => run_plan(&cli, output, None, &input::Pins::from(args.clone())),
+        Subcommand::Audit(args) => run_plan(&cli, output, None, &input::Audit::from(args.clone())),
+        Subcommand::Prune(args) => run_plan(&cli, output, None, &input::Prune::from(args.clone())),
+        Subcommand::Lint(args) => {
+            run_plan(&cli, output, args.cache.as_deref(), &input::Lint::from(args.clone()))
+        }
+        Subcommand::Registry(RegistryCommand::Set(args)) => {
+            run_plan(&cli, output, None, &input::RegistrySet::from(args.clone()))
+        }
+        Subcommand::Registry(RegistryCommand::Default(args)) => {
+            run_plan(&cli, output, None, &input::RegistryDefault::from(args.clone()))
+        }
+        Subcommand::Registry(RegistryCommand::Add(args)) => {
+            run_plan(&cli, output, None, &input::RegistryAdd::from(args.clone()))
+        }
     }
 }
 
-/// Generates the libraries in the package's `sofi.toml` under Cargo's `OUT_DIR`.
-///
-/// Each configured `output` is relative to `OUT_DIR`. A registry library and
-/// its dependencies must already be in the cache at the versions in `[pins]`.
-/// Cargo watches the configuration, manifests and local type inputs.
+/// Generates the libraries configured in `sofi.toml` into Cargo's `OUT_DIR` using the local cache.
 ///
 /// # Errors
 ///
-/// Returns the generation diagnostic when a configuration, pinned library,
-/// manifest, or output cannot be used.
+/// Returns a diagnostic when the configuration, pinned packages, manifests, or outputs fail.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # fn main() -> miette::Result<()> {
 /// sofi_cli::build()?;
 /// # Ok(())
 /// # }
 /// ```
 pub fn build() -> miette::Result<()> {
-    let cli = Cli::try_parse_from(["sofi", "gen"]).map_err(error::BuildArguments)?;
-    let cache = command_cache(&cli);
+    let command = input::Generate::default();
+    let cache = Cache::user();
     let http = HttpPool::new();
     let env = ShellEnv {
-        cli: &cli,
         cache: cache.as_ref(),
         http: &http,
         output: Presentation::Text(ColorChoice::Never),
     };
-    std::iter::repeat(())
-        .try_fold(Responses::default(), |responses, ()| build_round(env, responses))
-        .break_value()
-        .unwrap_or_else(|| Err(miette::miette!(code = "SOFI0003", "generation stopped")))
+    let mut responses = Responses::default();
+    let mut round = execute(command.clone(), &responses, Verbosity::Normal);
+    while let Round::Requests { requests, .. } = round {
+        responses = match sole_codegen_request(&requests) {
+            Some(job) => return run_build_codegen(job, env.cache, &responses),
+            None => fulfil_requests(requests, env, responses)?,
+        };
+        round = execute(command.clone(), &responses, Verbosity::Normal);
+    }
+    if let Round::Done { result: Err(error), .. } = round {
+        return Err(render::build_report(*error));
+    }
+    Err(miette::miette!(code = "SOFI0003", "the configuration produced no generation request"))
+}
+
+fn report_fetch_metadata_error(output: Presentation, error: &registry::MetadataError) -> ExitCode {
+    terminal::diagnostic(output, error);
+    ExitCode::from(ExitStatus::Error)
+}
+
+pub(crate) fn fetch_for_build(workspace: &Path, output: Presentation) -> Result<(), ExitCode> {
+    let config = sofi::cli_files::preferred_config_path(workspace);
+    let command = input::Fetch { manifest: None, config, cache: None };
+    let cache = Cache::user();
+    let http = HttpPool::new();
+    let env = ShellEnv {
+        output: Presentation::Text(ColorChoice::Never),
+        cache: cache.as_ref(),
+        http: &http,
+    };
+    let mut responses = Responses::default();
+    let result = loop {
+        let requests = match execute(command.clone(), &responses, Verbosity::Quiet) {
+            Round::Requests { requests, .. } => requests,
+            Round::Done { result, .. } => break result,
+        };
+        responses = fulfil_requests(requests, env, responses)
+            .map_err(|error| report_fetch_metadata_error(output, &error))?;
+    };
+    if let Err(error) = result {
+        terminal::failure(output, *error);
+        return Err(ExitCode::from(ExitStatus::Error));
+    }
+    Ok(())
 }
 
 fn sole_codegen_request(requests: &Requests) -> Option<&CodegenRequest> {
@@ -163,25 +234,6 @@ fn sole_codegen_request(requests: &Requests) -> Option<&CodegenRequest> {
     }
 }
 
-fn build_round(
-    env: ShellEnv<'_>,
-    responses: Responses,
-) -> ControlFlow<miette::Result<()>, Responses> {
-    match execute(env.cli.clone(), &responses) {
-        Some(Round::Requests { requests, .. }) => match sole_codegen_request(&requests) {
-            Some(request) => ControlFlow::Break(run_build_codegen(request, env.cache, &responses)),
-            None => ControlFlow::Continue(fulfil_requests(requests, env, responses)),
-        },
-        Some(Round::Done { result: Err(error), .. }) => {
-            ControlFlow::Break(Err(render::build_report(*error)))
-        }
-        Some(Round::Done { result: Ok(_), .. }) | None => ControlFlow::Break(Err(miette::miette!(
-            code = "SOFI0003",
-            "the configuration produced no generation request"
-        ))),
-    }
-}
-
 fn watch_config_input(
     input: &Result<file::File, file::Error>,
     out_dir: &Path,
@@ -190,7 +242,7 @@ fn watch_config_input(
     let watch_path = match input {
         Ok(file::File::Found { path, .. }) => path.clone(),
         Ok(file::File::Missing { path }) if path.ends_with("sofi.toml") => {
-            sofi_fs::absent_watch_path(path, out_dir)?
+            sofi::absent_watch_path(path, out_dir)?
         }
         _ => return Ok(()),
     };
@@ -226,16 +278,18 @@ fn run_build_codegen(
     codegen.run().map_err(|errors| render::generation_report(&errors))
 }
 
-fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate, output: Presentation) -> ExitStatus {
-    match terminal::during(output, "Generating", || generate::plan_flags(args)) {
-        Some(report) => terminal::apply_report(
-            report,
-            cli,
-            output.for_format(args.format),
-            &Responses::default(),
-        ),
-        None => run_plan(cli, output),
+fn run_generate(cli: &Cli, args: input::Generate, output: Presentation) -> ExitCode {
+    if args.uses_config_jobs() {
+        return run_plan(cli, output, args.cache.as_deref(), &args);
     }
+    let format = args.format;
+    let report = terminal::during(output, "Generating", || generate::plan_flags(args));
+    ExitCode::from(terminal::apply_report(
+        report,
+        cli,
+        output.for_format(format),
+        &Responses::default(),
+    ))
 }
 
 /// Writes a generated page to stdout, or prints why there is none.
@@ -281,34 +335,25 @@ fn redact_url(error: &mut clap::Error, key: ContextKind) {
 
 // Clap preserves FromStr failures as sources. Custom parsers that must hide the
 // original input instead attach the code to their preformatted error.
-fn clap_code(error: &clap::Error) -> String {
+fn clap_code(error: &clap::Error) -> &'static str {
     if let Some(ContextValue::String(code)) = error.get(ContextKind::Custom)
         && let Some(entry) = sofi_core::diagnostics::lookup(code)
     {
-        return entry.code.to_owned();
+        return entry.code;
     }
     if let Some(code) = std::error::Error::source(error).and_then(argument_code) {
         return code;
     }
-    if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) {
-        "SOFI0003".to_owned()
-    } else {
-        "SOFI0001".to_owned()
-    }
+    if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) { "SOFI0003" } else { "SOFI0001" }
 }
 
-fn argument_code(source: &(dyn std::error::Error + 'static)) -> Option<String> {
-    if let Some(problem) = source.downcast_ref::<GlobProblem>() {
-        return Some(problem.diagnostic_code().to_owned());
-    }
-    if let Some(problem) = source.downcast_ref::<RuleError>() {
-        return Some(problem.diagnostic_code().to_owned());
-    }
+fn argument_code(source: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     source
-        .downcast_ref::<ParseError>()
-        .and_then(miette::Diagnostic::code)
-        .or_else(|| source.downcast_ref::<AssetPathError>().and_then(miette::Diagnostic::code))
-        .map(|code| code.to_string())
+        .downcast_ref::<GlobProblem>()
+        .map(GlobProblem::diagnostic_code)
+        .or_else(|| source.downcast_ref::<RuleError>().map(RuleError::diagnostic_code))
+        .or_else(|| source.downcast_ref::<ParseError>()?.code())
+        .or_else(|| source.downcast_ref::<AssetPathError>()?.code())
 }
 
 fn print_clap(mut error: clap::Error) -> ExitCode {
@@ -327,9 +372,8 @@ fn print_clap(mut error: clap::Error) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// The completion script of `shell`, built from the clap definitions.
 fn completion_script(shell: Shell) -> Vec<u8> {
-    let mut script = Vec::new(); // mut: clap_complete writes through `&mut`
+    let mut script = Vec::new();
     clap_complete::generate(shell, &mut binary_command(), "sofi", &mut script);
     if shell == Shell::Bash {
         [script.as_slice(), include_bytes!("manifest-completion.bash")].concat()
@@ -338,11 +382,8 @@ fn completion_script(shell: Shell) -> Vec<u8> {
     }
 }
 
-/// The roff page of the command `name` (a name or an alias), or of `sofi` when
-/// there is none.
 fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
-    let mut top = binary_command(); // mut: `build` takes `&mut self`
-    // `build` names the subcommands `sofi-gen`, as the page title wants.
+    let mut top = binary_command();
     top.build();
     let command = match name {
         None => top,
@@ -356,15 +397,13 @@ fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
             }
         },
     };
-    let mut page = Vec::new(); // mut: clap_mangen writes through `&mut`
+    let mut page = Vec::new();
     clap_mangen::Man::new(command)
         .render(&mut page)
         .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))?;
     Ok(page)
 }
 
-/// Writes the page of `sofi` and of each command into `dir`; nothing is left
-/// to print.
 fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
     std::fs::create_dir_all(dir)
         .and_then(|()| clap_mangen::generate_to(binary_command(), dir))
@@ -372,79 +411,54 @@ fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
         .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))
 }
 
-/// Fulfils requests until the command plan produces a report, then applies it.
-fn run_plan(cli: &Cli, output: Presentation) -> ExitStatus {
-    run_plan_with_cache(cli, command_cache(cli).as_ref(), output)
-}
-
-/// The cache the command fills: the one `--cache` names, else the user's.
-fn command_cache(cli: &Cli) -> Option<Cache> {
-    let cache_path = match &cli.command {
-        Subcommand::Add(add) => add.cache.as_ref(),
-        Subcommand::Update(update) => update.cache.as_ref(),
-        Subcommand::Fetch(fetch) => fetch.cache.as_ref(),
-        Subcommand::Init(init) => init.cache.as_ref(),
-        Subcommand::Generate(generate) => generate.cache.as_ref(),
-        Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
-        Subcommand::Sync(sync) => sync.cache.as_ref(),
-        Subcommand::Lint(lint) => lint.cache.as_ref(),
-        Subcommand::Build(_)
-        | Subcommand::Diff(_)
-        | Subcommand::Registry(_)
-        | Subcommand::Remove(_)
-        | Subcommand::Why(_)
-        | Subcommand::Outdated(_)
-        | Subcommand::Pins(_)
-        | Subcommand::Audit(_)
-        | Subcommand::Prune(_)
-        | Subcommand::Completions(_)
-        | Subcommand::New { .. }
-        | Subcommand::Man(_) => None,
-    };
-    cache_path.map(Cache::new).or_else(Cache::user)
+fn run_plan(
+    cli: &Cli,
+    output: Presentation,
+    cache: Option<&Path>,
+    command: &(impl sofi_core::Command + Clone),
+) -> ExitCode {
+    let verbosity = Verbosity::from((cli.quiet, cli.verbose));
+    let cache = cache.map(Cache::new).or_else(Cache::user);
+    let replay = |responses: &Responses| execute(command.clone(), responses, verbosity);
+    let status = drive(cli, output, cache.as_ref(), replay).unwrap_or_else(|error| {
+        terminal::diagnostic(output, &error);
+        ExitStatus::Error
+    });
+    ExitCode::from(status)
 }
 
 /// Drives the plan iteratively so new requests do not grow the stack.
-fn run_plan_with_cache(cli: &Cli, cache: Option<&Cache>, output: Presentation) -> ExitStatus {
+fn drive(
+    cli: &Cli,
+    output: Presentation,
+    cache: Option<&Cache>,
+    replay: impl Fn(&Responses) -> Round,
+) -> Result<ExitStatus, registry::MetadataError> {
     let http = HttpPool::new();
-    let env = ShellEnv { cli, cache, http: &http, output };
-    std::iter::repeat(())
-        .try_fold((Responses::default(), 0), |state, ()| command_round(env, state))
-        .break_value()
-        // The rounds repeat for ever: only a `Break` ends them.
-        .unwrap_or(ExitStatus::Error)
+    let env = ShellEnv { cache, http: &http, output };
+    let mut responses = Responses::default();
+    let mut printed = 0;
+    let (result, format, events) = loop {
+        let (requests, events) = match replay(&responses) {
+            Round::Requests { requests, events } => (requests, events),
+            Round::Done { result, format, events } => break (result, format, events),
+        };
+        print_events(output, &events, printed);
+        printed = events.len();
+        responses = fulfil_requests(requests, env, responses)?;
+    };
+    let output = output.for_format(format);
+    print_events(output, &events, printed);
+    Ok(match result {
+        Ok(report) => terminal::apply_report(report, cli, output, &responses),
+        Err(error) => terminal::failure(output, *error),
+    })
 }
 
-/// Advances the plan with the responses so far. Each round replays earlier events,
-/// so only those after `printed_event_count` need printing.
-fn command_round(
-    env: ShellEnv<'_>,
-    (responses, printed_event_count): (Responses, usize),
-) -> ControlFlow<ExitStatus, (Responses, usize)> {
-    match execute(env.cli.clone(), &responses) {
-        None => {
-            // A command of the binary itself is never given to this loop.
-            drop(writeln!(std::io::stderr(), "this command has no plan yet"));
-            ControlFlow::Break(ExitStatus::Error)
-        }
-        Some(Round::Requests { requests, events }) => {
-            events
-                .iter()
-                .skip(printed_event_count)
-                .for_each(|event| terminal::event(env.output, event));
-            ControlFlow::Continue((fulfil_requests(requests, env, responses), events.len()))
-        }
-        Some(Round::Done { result, format, events }) => {
-            let output = env.output.for_format(format);
-            events
-                .iter()
-                .skip(printed_event_count)
-                .for_each(|event| terminal::event(output, event));
-            ControlFlow::Break(match result {
-                Ok(report) => terminal::apply_report(report, env.cli, output, &responses),
-                Err(error) => terminal::failure(output, *error),
-            })
-        }
+// Each round replays earlier events. Print only the new suffix.
+fn print_events(output: Presentation, events: &[Event], printed: usize) {
+    for event in events.iter().skip(printed) {
+        terminal::event(output, event);
     }
 }
 
@@ -457,7 +471,6 @@ fn with_response<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, response: V) -> BTr
 #[derive(Clone, Copy)]
 struct ShellEnv<'a> {
     output: Presentation,
-    cli: &'a Cli,
     cache: Option<&'a Cache>,
     http: &'a HttpPool,
 }
@@ -474,6 +487,8 @@ enum NetResponse {
     Fetch((fetch::Package, TarballChangePolicy), Result<fetch::FetchOutcome, fetch::Error>),
 }
 
+type IndexedReply = (usize, Result<NetResponse, registry::MetadataError>);
+
 struct NetBatch<'a> {
     requests: &'a [NetRequest],
     next_index: AtomicUsize,
@@ -481,11 +496,11 @@ struct NetBatch<'a> {
     packuments: &'a PackumentMap,
 }
 
-fn run_net_worker(batch: &NetBatch<'_>) -> Vec<(usize, NetResponse)> {
+fn run_net_worker(batch: &NetBatch<'_>) -> Vec<IndexedReply> {
     std::iter::from_fn(|| run_next_net_request(batch)).collect()
 }
 
-fn run_next_net_request(batch: &NetBatch<'_>) -> Option<(usize, NetResponse)> {
+fn run_next_net_request(batch: &NetBatch<'_>) -> Option<IndexedReply> {
     let index = batch.next_index.fetch_add(1, Ordering::Relaxed);
     let request = batch.requests.get(index)?;
     Some((index, run_net_request(request, batch.env, batch.packuments)))
@@ -494,25 +509,27 @@ fn run_next_net_request(batch: &NetBatch<'_>) -> Option<(usize, NetResponse)> {
 fn spawn_net_worker<'scope>(
     batch: &'scope NetBatch<'scope>,
     scope: &'scope std::thread::Scope<'scope, '_>,
-) -> std::thread::ScopedJoinHandle<'scope, Vec<(usize, NetResponse)>> {
+) -> std::thread::ScopedJoinHandle<'scope, Vec<IndexedReply>> {
     scope.spawn(|| run_net_worker(batch))
 }
 
 fn join_net_worker(
-    handle: std::thread::ScopedJoinHandle<'_, Vec<(usize, NetResponse)>>,
-) -> Vec<(usize, NetResponse)> {
+    handle: std::thread::ScopedJoinHandle<'_, Vec<IndexedReply>>,
+) -> Vec<IndexedReply> {
     handle.join().unwrap_or_else(|err| std::panic::resume_unwind(err))
 }
 
-/// Fulfils one round of requests with up to four network workers and merges
-/// their responses in request order for the next round.
-fn fulfil_requests(requests: Requests, env: ShellEnv<'_>, mut responses: Responses) -> Responses {
+fn fulfil_requests(
+    requests: Requests,
+    env: ShellEnv<'_>,
+    mut responses: Responses,
+) -> Result<Responses, registry::MetadataError> {
     let network_requests: Vec<_> = requests
         .into_iter()
         .filter_map(|request| fulfil_local_or_defer(request, env, &mut responses))
         .collect();
     if network_requests.is_empty() {
-        return responses;
+        return Ok(responses);
     }
     terminal::during(env.output, "Fetching", || {
         fulfil_net_requests(&network_requests, env, responses)
@@ -581,8 +598,8 @@ fn run_net_request(
     request: &NetRequest,
     env: ShellEnv<'_>,
     packuments: &PackumentMap,
-) -> NetResponse {
-    match request {
+) -> Result<NetResponse, registry::MetadataError> {
+    Ok(match request {
         NetRequest::Packument { name, registry } => {
             let response = http::fetch_packument(env.http, name, registry);
             NetResponse::Packument((name.clone(), registry.clone()), response)
@@ -592,10 +609,13 @@ fn run_net_request(
             NetResponse::Advisories((id.clone(), registry.clone()), advisories)
         }
         NetRequest::Fetch { package, tarball_change_policy } => {
-            let outcome = registry::fetch(env.http, env.cache, package, packuments);
+            let outcome = match registry::fetch(env.http, env.cache, package, packuments) {
+                Ok(stored) => Ok(stored.classify()?),
+                Err(error) => Err(error),
+            };
             NetResponse::Fetch(((**package).clone(), *tarball_change_policy), outcome)
         }
-    }
+    })
 }
 
 fn record_net_response(responses: Responses, reply: NetResponse) -> Responses {
@@ -617,13 +637,13 @@ fn fulfil_net_requests(
     requests: &[NetRequest],
     env: ShellEnv<'_>,
     responses: Responses,
-) -> Responses {
+) -> Result<Responses, registry::MetadataError> {
     if let [single] = requests {
-        let reply = run_net_request(single, env, &responses.packument);
-        return record_net_response(responses, reply);
+        let reply = run_net_request(single, env, &responses.packument)?;
+        return Ok(record_net_response(responses, reply));
     }
     if requests.is_empty() {
-        return responses;
+        return Ok(responses);
     }
     let batch = NetBatch {
         requests,
@@ -637,7 +657,9 @@ fn fulfil_net_requests(
         handles.into_iter().flat_map(join_net_worker).collect::<Vec<_>>()
     });
     indexed_responses.sort_by_key(|(index, _)| *index);
-    indexed_responses.into_iter().fold(responses, |acc, (_, reply)| record_net_response(acc, reply))
+    indexed_responses
+        .into_iter()
+        .try_fold(responses, |acc, (_, reply)| Ok(record_net_response(acc, reply?)))
 }
 
 /// Lists the requested package or destination with the plan's resolved output directory.
@@ -653,7 +675,6 @@ fn list_directory(dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
     Ok((path.clone(), files))
 }
 
-/// A line of progress, for stderr.
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -688,7 +709,13 @@ mod tests {
     #[ignore = "run in the temporary project by build_preserves_the_config_diagnostic"]
     fn check_build_config_error() {
         let report = build().unwrap_err();
-        assert!(report.downcast_ref::<Error>().is_some(), "{report:?}");
+        assert!(
+            matches!(
+                report.downcast_ref::<crate::PlanDiagnostic>().map(crate::PlanDiagnostic::error),
+                Some(Error::Command(_))
+            ),
+            "{report:?}"
+        );
         let problem = report
             .diagnostic_source()
             .and_then(miette::Diagnostic::related)

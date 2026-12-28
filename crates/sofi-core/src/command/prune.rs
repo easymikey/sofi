@@ -1,6 +1,5 @@
 //! `sofi prune`: removal of pins unreachable from `[dependencies]`.
 
-use core::convert::identity;
 use std::path::PathBuf;
 
 use sofi_types::{
@@ -10,31 +9,33 @@ use sofi_types::{
 };
 
 use crate::{
-    command::{Command, ProjectRoots, resolve_project},
-    config::ConfigDocument,
-    plan::{Plan, Project, answer::Resolved},
-    report::{Format, IntoReport, Report, Write},
+    command::{
+        Command, Lockfile, ResolutionPolicy,
+        pinned::{self, PinnedTree},
+    },
+    config::{self, ConfigDocument},
+    error,
+    plan::{Plan, Project},
+    report::{Format, Report, Write},
 };
 
 /// Drops the pins no entry needs any more.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Prune {
     /// The config file to write
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the dropped pins are printed: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
     /// Say what would be written and write nothing
-    #[arg(long)]
     pub dry_run: bool,
 }
 
 impl Command for Prune {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        resolve_project(project, self, |read| ProjectRoots::from_config(read, identity))
-            .map(prune_pins) //                                  pure:   the search -> the pins it still needs
-            .report() //                                         pure:   PruneResult -> Report
+        let format = self.format;
+        pinned::project(project, self, |doc, lockfile| PrunedDocument { doc, lockfile })
+            .try_map(move |tree| prune_pins(tree, format))
+            .report()
     }
 
     fn format(&self) -> Format {
@@ -44,26 +45,6 @@ impl Command for Prune {
     fn write(&self) -> Write {
         Write::from(self.dry_run)
     }
-}
-
-/// The config text without the pins the search did not pick, and those it dropped.
-#[derive(Debug)]
-#[must_use = "a value does nothing until the plan goes on from it"]
-enum PruneResult {
-    Unchanged,
-    Pruned { path: PathBuf, text: String, dropped: Pins },
-}
-
-/// Keep each pin as written when the search still picked its package.
-fn prune_pins(resolved: Resolved<ProjectRoots<ConfigDocument>>) -> PruneResult {
-    let (ProjectRoots { policy: doc, .. }, resolution) = resolved.into_parts();
-    let (retained_pins, dropped): (Vec<_>, Vec<_>) =
-        doc.pins().into_iter().partition(|(name, _)| resolution.get(name).is_some());
-    if dropped.is_empty() {
-        return PruneResult::Unchanged;
-    }
-    let (path, text) = doc.with_pins(&retained_pins.into_iter().collect()).into_edit();
-    PruneResult::Pruned { path, text, dropped: dropped.into_iter().collect() }
 }
 
 /// A result line of `--format json`.
@@ -112,22 +93,37 @@ pub(in crate::command) fn pruned_line(format: Format, (name, pin): (&PackageName
     }
 }
 
-impl IntoReport for PruneResult {
-    fn report(self, format: Format) -> Report {
-        match self {
-            Self::Unchanged => Report {
-                lines: vec![match format {
-                    Format::Text => "nothing to prune".to_owned(),
-                    Format::Json => Line::NothingToPrune.json(),
-                }],
-                ..Report::default()
-            },
-            Self::Pruned { path, text, dropped } => Report {
-                lines: dropped.iter().map(|pin| pruned_line(format, pin)).collect(),
-                ..Report::config_edit(path, text)
-            },
-        }
+fn nothing_to_prune(format: Format) -> Report {
+    let line = match format {
+        Format::Text => "nothing to prune".to_owned(),
+        Format::Json => Line::NothingToPrune.json(),
+    };
+    Report { lines: vec![line], ..Report::default() }
+}
+
+struct PrunedDocument {
+    doc: ConfigDocument,
+    lockfile: Option<Lockfile>,
+}
+
+impl ResolutionPolicy for PrunedDocument {}
+
+fn prune_pins(tree: PinnedTree<PrunedDocument>, format: Format) -> Result<Report, error::Error> {
+    let (PrunedDocument { doc, lockfile }, resolution) = tree.into_parts();
+    let stored = lockfile.as_ref().map(|lock| &lock.pins).unwrap_or_else(|| doc.stored_pins());
+    let (retained, dropped): (Vec<_>, Vec<_>) =
+        stored.iter().partition(|(name, _)| resolution.get(name).is_some());
+    if dropped.is_empty() {
+        return Ok(nothing_to_prune(format));
     }
+    let lines = dropped.into_iter().map(|pin| pruned_line(format, pin)).collect();
+    let retained: Pins =
+        retained.into_iter().map(|(name, pin)| (name.clone(), pin.clone())).collect();
+    let (path, text) = match lockfile {
+        Some(lock) => (lock.path, config::format_lockfile(&lock.text, &retained)?),
+        None => doc.with_pins(&retained).into_edit(),
+    };
+    Ok(Report { lines, ..Report::config_edit(path, text) })
 }
 
 #[cfg(test)]
@@ -232,7 +228,11 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] text: &str,
     ) -> TestResult {
         let command = Prune { config: file.into(), ..prune(Format::Text, false) };
-        let answers = Responses { read: sofi_toml_only([found(file, text)]), ..responses(text)? };
+        let read = sofi_toml_only([found(file, text)])
+            .into_iter()
+            .chain([("sofi.lock".into(), Ok(File::Missing { path: "sofi.lock".into() }))])
+            .collect();
+        let answers = Responses { read, ..responses(text)? };
         let error = round_error(run(command, &answers, Verbosity::Normal))
             .ok_or("expected config error")?;
         let error::Error::Config { problems } = error else { return Err(error.into()) };
@@ -312,6 +312,34 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         assert_eq!(report.lines, [line]);
         assert!(report.changes.is_empty());
         assert_eq!(report.status, ExitStatus::Success);
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_toml_without_inline_pins_prunes_sofi_lock_only() -> TestResult {
+        let cargo =
+            "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nkit = \"^1\"\n";
+        let lock = "# lock\n[pins]\nicons = { version = \"2.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+        let base = responses(CONFIG)?;
+        let answers = Responses {
+            read: [
+                ("sofi.toml".into(), Ok(File::Missing { path: "sofi.toml".into() })),
+                found("Cargo.toml", cargo),
+                found("sofi.lock", lock),
+            ]
+            .into_iter()
+            .collect(),
+            ..base
+        };
+        let report = round_report(run(prune(Format::Text, false), &answers, Verbosity::Normal))
+            .ok_or("not done")?;
+        assert_eq!(report.lines, ["- icons 2.0.0"]);
+        assert!(report.changes.written_bytes(std::path::Path::new("Cargo.toml")).is_none());
+        let written = from_utf8(
+            report.changes.written_bytes(std::path::Path::new("sofi.lock")).ok_or("no lockfile")?,
+        )?;
+        assert!(written.starts_with("# lock\n[pins]\nkit ="));
+        assert!(!written.contains("icons"));
         Ok(())
     }
 }

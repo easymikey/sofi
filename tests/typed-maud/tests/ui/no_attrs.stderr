@@ -1,11 +1,8 @@
 error[E0277]: `Notice` does not forward attributes; declare `attrs: Attrs`
-  --> tests/ui/no_attrs.rs:10:13
+  --> tests/ui/no_attrs.rs:10:79
    |
 10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icon="x" hx-post="/x";);
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^--^^^^^^^^^^^^
-   |             |                                                                 |
-   |             |                                                                 required by a bound introduced by this call
-   |             declare `attrs: Attrs` on the component
+   |                                                                               ^^ declare `attrs: Attrs` on the component
    |
    = help: the trait `__NoticeForwardsAttrs` is not implemented for `&str`
 help: this trait has no implementations, consider adding one

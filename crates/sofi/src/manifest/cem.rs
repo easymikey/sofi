@@ -1,12 +1,60 @@
 //! Supported Custom Elements Manifest fields.
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use sofi_codegen::ir::Deprecated;
+use sofi_types::package_name::split_bare;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Manifest {
     #[serde(default)]
     pub(crate) modules: Box<[Module]>,
+}
+
+/// Self-package identity derived from a Custom Elements Manifest so intra-package
+/// `Reference { package: Some("@scope/pkg" | "@scope/pkg/sub.js"), .. }` entries
+/// emitted by `@custom-elements-manifest/analyzer` resolve locally while external
+/// npm packages stay external.
+#[derive(Debug, Clone)]
+pub(crate) struct LocalPackages<'m> {
+    own_packages: BTreeSet<&'m str>,
+    export_subpaths: BTreeSet<&'m str>,
+}
+
+impl Manifest {
+    pub(crate) fn local_packages(&self) -> LocalPackages<'_> {
+        let modules: BTreeSet<&str> =
+            self.modules.iter().map(|module| module.path.as_str()).collect();
+        let export_subpaths = modules
+            .iter()
+            .copied()
+            .chain(modules.iter().filter_map(|path| path.strip_prefix("exports/")))
+            .collect();
+        let own_packages = self
+            .modules
+            .iter()
+            .flat_map(|module| &module.exports)
+            .filter_map(|export| export.declaration.as_ref())
+            .filter(|decl| decl.module.as_deref().is_some_and(|m| modules.contains(m)))
+            .filter_map(|decl| decl.package.as_deref())
+            .map(|pkg| split_bare(pkg).0)
+            .collect();
+        LocalPackages { own_packages, export_subpaths }
+    }
+}
+
+impl LocalPackages<'_> {
+    pub(crate) fn is_local(&self, reference: &Reference) -> bool {
+        reference.package.as_deref().is_none_or(|pkg| self.contains_package(pkg))
+    }
+
+    fn contains_package(&self, pkg: &str) -> bool {
+        let (base, slash_subpath) = split_bare(pkg);
+        let subpath = slash_subpath.strip_prefix('/').unwrap_or(slash_subpath);
+        self.own_packages.contains(base)
+            || (!subpath.is_empty() && self.export_subpaths.contains(subpath))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -223,6 +271,13 @@ pub(crate) struct Reference {
     pub(crate) package: Option<String>,
 }
 
+/// A resolved fallback type from `expandedType` or `parsedType`, preserving its references.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExpandedType {
+    pub(crate) text: String,
+    pub(crate) references: Box<[Reference]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct TypeText {
     pub(crate) text: String,
@@ -231,7 +286,7 @@ pub(crate) struct TypeText {
     pub(crate) references: Box<[Reference]>,
     /// The analyzer's resolved text (`expandedType` or `parsedType`).
     #[serde(skip)]
-    pub(crate) fallback: Option<String>,
+    pub(crate) fallback: Option<ExpandedType>,
 }
 
 /// A slot, CSS part or custom state: a name and a description.
@@ -275,7 +330,13 @@ fn deserialize_deprecated<'de, D: serde::Deserializer<'de>>(
 /// resolved text only as a fallback for unresolved names.
 fn preferred_type(declared: Option<TypeText>, resolved: Option<TypeText>) -> Option<TypeText> {
     match declared {
-        Some(ty) => Some(TypeText { fallback: resolved.map(|fallback| fallback.text), ..ty }),
+        Some(ty) => Some(TypeText {
+            fallback: resolved.map(|fallback| ExpandedType {
+                text: fallback.text,
+                references: fallback.references,
+            }),
+            ..ty
+        }),
         None => resolved,
     }
 }
@@ -319,10 +380,28 @@ mod tests {
         .unwrap();
         let ty = member.ty.unwrap();
         assert_eq!(ty.text, "Alias");
-        assert_eq!(ty.fallback.as_deref(), Some(expected));
+        assert_eq!(ty.fallback.as_ref().map(|fb| fb.text.as_str()), Some(expected));
         let event: crate::manifest::cem::Event =
             serde_json::from_str(&format!("{{{fields}}}")).unwrap();
         assert_eq!(event.ty.unwrap().text, expected);
+    }
+
+    #[test]
+    fn expanded_type_preserves_fallback_references() {
+        let member: crate::manifest::cem::Member = serde_json::from_str(
+            r#"{"type":{"text":"Alias"},"expandedType":{"text":"Target","references":[{"name":"Target","module":"defs.js"}]}}"#,
+        )
+        .unwrap();
+        let fallback = member.ty.unwrap().fallback.unwrap();
+        assert_eq!(fallback.text, "Target");
+        assert_eq!(
+            fallback.references.as_ref(),
+            [crate::manifest::cem::Reference {
+                name: "Target".to_owned(),
+                module: Some("defs.js".to_owned()),
+                package: None,
+            }]
+        );
     }
 
     /// A `parsedType` union beats an unresolvable alias in `type`.

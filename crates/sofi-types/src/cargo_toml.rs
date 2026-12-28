@@ -1,5 +1,7 @@
 //! Sofi configuration in `[package.metadata.sofi]`.
 
+use crate::record::Record;
+
 /// A `Cargo.toml` read for its `[package.metadata.sofi]` table alone, as a
 /// `T`; the rest of the file is the business of cargo.
 ///
@@ -19,24 +21,37 @@
 /// ```
 #[derive(Debug, serde::Deserialize)]
 pub struct CargoToml<T> {
-    package: Option<Package<T>>,
+    package: Option<Record<Package<T>>>,
 }
 
 #[derive(Debug, serde::Deserialize)]
 struct Package<T> {
-    metadata: Option<Metadata<T>>,
+    metadata: Option<Record<Metadata<T>>>,
 }
 
 #[derive(Debug, serde::Deserialize)]
 struct Metadata<T> {
-    sofi: Option<T>,
+    sofi: Option<Record<T>>,
 }
 
 impl<T> CargoToml<T> {
-    /// The `[package.metadata.sofi]` table; none when the file has no such
-    /// table.
+    /// Extracts the `[package.metadata.sofi]` table if present.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use serde::de::IgnoredAny;
+    /// # use sofi_types::cargo_toml::CargoToml;
+    /// # fn main() -> Result<(), serde_json::Error> {
+    /// let doc: CargoToml<IgnoredAny> = serde_json::from_str(r#"{"package":{"metadata":{"sofi":{}}}}"#)?;
+    /// assert!(doc.into_table().is_some());
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn into_table(self) -> Option<T> {
-        self.package?.metadata?.sofi
+        let Record(package) = self.package?;
+        let Record(metadata) = package.metadata?;
+        metadata.sofi.map(|Record(config)| config)
     }
 }

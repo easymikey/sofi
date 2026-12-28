@@ -16,7 +16,7 @@ release = false
 
 # The generated code, in `OUT_DIR`, names these crates; machete scans only `src/`.
 [package.metadata.cargo-machete]
-ignored = ["askama", "maud", "js-sys", "serde", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
+ignored = ["maud", "js-sys", "serde", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
 
 # HTML needs no backend feature. Disable defaults to skip the full kits in trybuild.
 [features]
@@ -29,14 +29,12 @@ abc- = []
 type- = []
 mod- = []
 # Only the bundle tests need Tokio and Tower. Cargo dev-dependencies cannot be optional.
-bundle-assets = ["askama", "dep:axum", "dep:tokio", "dep:tower", "sofi/axum"]
-askama = ["dep:askama", "sofi/askama"]
+bundle-assets = ["maud", "dep:axum", "dep:tokio", "dep:tower", "sofi/axum"]
 maud = ["dep:maud", "sofi/maud"]
 leptos = ["dep:leptos", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/leptos"]
 dioxus = ["dep:dioxus", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/dioxus"]
 
 [dependencies]
-askama = { workspace = true, optional = true }
 axum = { version = "0.8", default-features = false, optional = true }
 dioxus = { version = "=0.7.10", default-features = false, features = ["web", "macro", "html", "signals", "hooks"], optional = true }
 js-sys = { version = "=0.3.107", optional = true }
@@ -49,6 +47,7 @@ wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["CustomEvent", "Element", "Event", "EventTarget"], optional = true }
 
 [dev-dependencies]
+rstest.workspace = true
 sha2.workspace = true
 sofi = { workspace = true, features = ["pretty", "packages"] }
 trybuild.workspace = true

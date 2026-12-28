@@ -106,17 +106,8 @@ fn has_suppression(path: &Path) -> bool {
 }
 
 // Any new external dependency of the bottom layer needs review for IO.
-const TYPES_DEPENDENCIES: &[&str] = &[
-    "clap",
-    "data-encoding",
-    "miette",
-    "nodejs-semver",
-    "percent-encoding",
-    "serde",
-    "serde_json",
-    "thiserror",
-    "url",
-];
+const TYPES_DEPENDENCIES: &[&str] =
+    &["data-encoding", "nodejs-semver", "serde", "serde_json", "thiserror", "url"];
 
 fn check_workspace(metadata: &serde_json::Value) {
     let workspace: BTreeMap<_, _> = metadata["packages"]
@@ -134,8 +125,6 @@ fn check_workspace(metadata: &serde_json::Value) {
             "{name} uses sofi-test-common outside tests"
         );
     }
-    let filesystem = workspace["sofi-fs"]["dependencies"].as_array().unwrap();
-    assert!(filesystem.iter().all(|dep| matches!(dep["name"].as_str(), Some("sha2" | "tempfile"))));
     for name in ["sofi-types", "sofi-core", "sofi-macros", "sofi-codegen", "sofi", "sofi-cli"] {
         check_edges(&workspace, name);
     }
@@ -145,19 +134,18 @@ fn check_edges(workspace: &BTreeMap<&str, &serde_json::Value>, name: &str) {
     for dep in workspace[name]["dependencies"].as_array().unwrap() {
         // Cargo exposes the original package name even for renamed dependencies.
         let target = dep["name"].as_str().unwrap();
+        assert!(
+            name != "sofi-core" || !matches!(target, "clap" | "clap_complete" | "miette"),
+            "CLI dependency {name} -> {target}"
+        );
         let local = workspace.contains_key(target)
             || dep.get("path").is_some()
             || target.starts_with("sofi-");
         let allowed_local = match name {
-            "sofi-cli" => matches!(target, "sofi" | "sofi-core" | "sofi-fs" | "sofi-test-common"),
+            "sofi-cli" => matches!(target, "sofi" | "sofi-core" | "sofi-test-common"),
             "sofi" => matches!(
                 target,
-                "sofi-types"
-                    | "sofi-core"
-                    | "sofi-codegen"
-                    | "sofi-fs"
-                    | "sofi-macros"
-                    | "sofi-test-common"
+                "sofi-types" | "sofi-core" | "sofi-codegen" | "sofi-macros" | "sofi-test-common"
             ),
             "sofi-core" | "sofi-codegen" | "sofi-macros" => target == "sofi-types",
             _ => false,
@@ -168,6 +156,32 @@ fn check_edges(workspace: &BTreeMap<&str, &serde_json::Value>, name: &str) {
         let allowed = (local && allowed_local) || (!local && allowed_external);
         assert!(allowed, "unexpected dependency {name} -> {target}");
     }
+}
+
+fn has_package_prefix(package: &str, prefix: &str) -> bool {
+    package
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-') || rest.starts_with('_'))
+}
+
+fn check_graph(repo: &Path, root_package: &str, forbidden: &[&str], args: &[&str]) {
+    let output = fixture::cargo_tree(repo, args).unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
+    let graph = String::from_utf8(output.stdout).unwrap();
+    let packages: Vec<_> =
+        graph.lines().filter_map(|line| Some((line, line.split_whitespace().next()?))).collect();
+    let found = packages.iter().any(|(_, package)| *package == root_package);
+    let unexpected: Vec<_> = packages
+        .iter()
+        .filter(|(_, package)| forbidden.iter().any(|prefix| has_package_prefix(package, prefix)))
+        .map(|(line, _)| *line)
+        .collect();
+    assert!(found, "missing package {root_package} in dependency graph:\n{graph}");
+    assert!(
+        unexpected.is_empty(),
+        "unexpected dependencies of {root_package} ({args:?}):\n{}",
+        unexpected.join("\n")
+    );
 }
 
 const FILESYSTEM_METHODS: &[&str] = &[
@@ -228,8 +242,7 @@ fn permitted_omission(shell: &str, key: &str, path: &str) -> bool {
         ("sofi-test-common", "disallowed-types") => TEST_COMMON_TYPES.contains(&path),
         ("sofi-test-common", "disallowed-methods") => shared || TEST_COMMON_METHODS.contains(&path),
         ("sofi-cli", "disallowed-methods") => shared || CLI_METHODS.contains(&path),
-        ("sofi-fs", "disallowed-methods") => filesystem,
-        ("sofi", "disallowed-methods") => BUILD_HOST_METHODS.contains(&path),
+        ("sofi", "disallowed-methods") => filesystem || BUILD_HOST_METHODS.contains(&path),
         _ => false,
     }
 }
@@ -277,6 +290,87 @@ fn host_argument(expression: &syn::Expr) -> bool {
 
 fn accesses_host(source: &str) -> bool {
     let mut access = HostAccess::default();
+    access.visit_file(&syn::parse_file(source).unwrap());
+    access.found
+}
+
+const PATH_PROBE_METHODS: &[&str] =
+    &["exists", "try_exists", "is_file", "is_dir", "read_dir", "canonicalize"];
+
+// Clippy grants FILESYSTEM_METHODS at crate level; isolate raw std::fs and Path probes to files/.
+#[derive(Default)]
+struct FilesystemAccess {
+    found: bool,
+}
+
+fn use_path_accesses_fs(path: &syn::UsePath, prefix: &[String]) -> bool {
+    let segment = path.ident.unraw().to_string();
+    if (prefix.is_empty() || prefix == ["std"]) && segment == "fs" {
+        return true;
+    }
+    let next: Vec<_> = prefix.iter().cloned().chain(std::iter::once(segment)).collect();
+    use_tree_accesses_fs(&path.tree, &next)
+}
+
+fn use_tree_accesses_fs(tree: &syn::UseTree, prefix: &[String]) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => use_path_accesses_fs(path, prefix),
+        syn::UseTree::Name(name) => use_leaf_accesses_fs(prefix, &name.ident.unraw().to_string()),
+        syn::UseTree::Rename(rename) => {
+            use_leaf_accesses_fs(prefix, &rename.ident.unraw().to_string())
+        }
+        syn::UseTree::Group(group) => {
+            group.items.iter().any(|item| use_tree_accesses_fs(item, prefix))
+        }
+        syn::UseTree::Glob(_) => false,
+    }
+}
+
+fn use_leaf_accesses_fs(prefix: &[String], ident: &str) -> bool {
+    (prefix == ["std"] && ident == "fs")
+        || (matches!(prefix.last().map(String::as_str), Some("Path" | "PathBuf"))
+            && PATH_PROBE_METHODS.contains(&ident))
+}
+
+fn is_path_probe_pair(pair: &[String]) -> bool {
+    matches!(pair.first().map(String::as_str), Some("Path" | "PathBuf"))
+        && pair.get(1).is_some_and(|method| PATH_PROBE_METHODS.contains(&method.as_str()))
+}
+
+impl<'ast> Visit<'ast> for FilesystemAccess {
+    fn visit_path(&mut self, i: &'ast syn::Path) {
+        let segments: Vec<_> =
+            i.segments.iter().map(|part| part.ident.unraw().to_string()).collect();
+        let is_std_fs = segments.starts_with(&["std".to_owned(), "fs".to_owned()])
+            || (segments.len() > 1 && segments.first().is_some_and(|first| first == "fs"));
+        self.found |= is_std_fs || segments.windows(2).any(is_path_probe_pair);
+        syn::visit::visit_path(self, i);
+    }
+
+    fn visit_expr_method_call(&mut self, i: &'ast syn::ExprMethodCall) {
+        let method = i.method.unraw().to_string();
+        self.found |= matches!(method.as_str(), "try_exists" | "read_dir");
+        syn::visit::visit_expr_method_call(self, i);
+    }
+
+    fn visit_macro(&mut self, i: &'ast syn::Macro) {
+        let arguments = i.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated);
+        self.found |= arguments.is_ok_and(|args| args.iter().any(filesystem_argument));
+    }
+
+    fn visit_use_tree(&mut self, i: &'ast syn::UseTree) {
+        self.found |= use_tree_accesses_fs(i, &[]);
+    }
+}
+
+fn filesystem_argument(expression: &syn::Expr) -> bool {
+    let mut access = FilesystemAccess::default();
+    access.visit_expr(expression);
+    access.found
+}
+
+fn accesses_filesystem(source: &str) -> bool {
+    let mut access = FilesystemAccess::default();
     access.visit_file(&syn::parse_file(source).unwrap());
     access.found
 }
@@ -345,7 +439,7 @@ fn check_config(root_config: &DocumentMut, repo: &Path, path: &Path) {
     if relative == Path::new("tests/common/clippy.toml") {
         return check_shell_config(root_config, "sofi-test-common", &text);
     }
-    let shell = ["sofi", "sofi-cli", "sofi-fs"]
+    let shell = ["sofi", "sofi-cli"]
         .into_iter()
         .find(|name| relative == Path::new("crates").join(name).join("clippy.toml"))
         .unwrap_or_else(|| panic!("unexpected Clippy config {}", relative.display()));
@@ -371,12 +465,28 @@ mod tests {
 
     use crate::architecture::{
         BUILD_HOST_METHODS, CLI_METHODS, FILESYSTEM_METHODS, SHELL_METHODS, TEST_COMMON_METHODS,
-        TEST_COMMON_TYPES, accesses_host, check_configs, check_workspace, files, has_implicit_path,
-        has_suppression, non_command_imports_command, parse_source, require_bans, root,
+        TEST_COMMON_TYPES, accesses_filesystem, accesses_host, check_configs, check_graph,
+        check_workspace, files, has_implicit_path, has_suppression, non_command_imports_command,
+        parse_source, require_bans, root,
     };
 
     fn rust_source(path: &Path) -> bool {
         path.extension().is_some_and(|ext| ext == "rs")
+    }
+
+    fn script_file(path: &Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "py" || ext == "sh")
+    }
+
+    #[test]
+    fn no_shell_or_python_scripts_in_workspace() {
+        let repo = root();
+        let excluded = [".git", "target"].map(|dir| repo.join(dir));
+        let violations: BTreeSet<_> = files(repo.clone(), &excluded, script_file)
+            .into_iter()
+            .map(|path| path.strip_prefix(&repo).unwrap().to_owned())
+            .collect();
+        assert!(violations.is_empty(), "shell or python scripts in workspace: {violations:#?}");
     }
 
     #[test]
@@ -444,17 +554,69 @@ mod tests {
         check_workspace(&metadata);
     }
 
+    #[rstest::rstest]
+    #[case("sofi-core", &["clap", "miette"], &["-p", "sofi-core", "--all-features"])]
+    #[case("sofi-types", &["clap", "miette"], &["-p", "sofi-types", "--all-features"])]
+    #[case(
+        "sofi-codegen",
+        &["oxc", "clap", "miette", "ureq", "tempfile"],
+        &["-p", "sofi-codegen", "--all-features"]
+    )]
+    #[case("sofi", &["oxc", "clap", "miette"], &["-p", "sofi"])]
+    #[case("sofi", &["oxc", "clap", "miette"], &["--manifest-path", "examples/cli-build/Cargo.toml"])]
+    fn feature_dependency_graphs_exclude_forbidden_crates(
+        #[case] root_package: &str,
+        #[case] forbidden: &[&str],
+        #[case] args: &[&str],
+    ) {
+        check_graph(&root(), root_package, forbidden, args);
+    }
+
     #[test]
     fn only_the_build_host_accesses_process_state_in_the_build_library() {
         let crates = root().join("crates");
         let hosts = [crates.join("sofi/src/build_host.rs"), crates.join("sofi/src/cli_build.rs")];
-        let violations: Vec<_> = ["sofi", "sofi-codegen", "sofi-fs"]
+        let violations: Vec<_> = ["sofi", "sofi-codegen"]
             .into_iter()
             .flat_map(|name| files(crates.join(name).join("src"), &[], rust_source))
             .filter(|path| !hosts.contains(path))
             .filter(|path| accesses_host(&fixture::read_text(path).unwrap()))
             .collect();
         assert!(violations.is_empty(), "direct build-host access in {violations:?}");
+    }
+
+    #[test]
+    fn only_files_adapter_calls_raw_std_fs_in_sofi_library() {
+        let files_dir = root().join("crates/sofi/src/files");
+        let adapters =
+            ["bounded.rs", "output.rs", "stage.rs", "watch.rs"].map(|name| files_dir.join(name));
+        let violations: Vec<_> = ["sofi", "sofi-codegen"]
+            .into_iter()
+            .flat_map(|name| files(root().join("crates").join(name).join("src"), &[], rust_source))
+            .filter(|path| !adapters.contains(path))
+            .filter(|path| accesses_filesystem(&fixture::read_text(path).unwrap()))
+            .collect();
+        assert!(
+            violations.is_empty(),
+            "direct filesystem access outside sofi::files: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn filesystem_check_detects_std_fs_and_path_probes() {
+        assert!(accesses_filesystem("use std::fs;"));
+        assert!(accesses_filesystem("use std::fs::File;"));
+        assert!(accesses_filesystem("use std::{fs::read, io};"));
+        assert!(accesses_filesystem("fn f() { let _ = std::fs::read(\"a\"); }"));
+        assert!(accesses_filesystem("fn f(p: &Path) -> bool { std::path::Path::exists(p) }"));
+        assert!(accesses_filesystem("fn f(p: &Path) -> bool { Path::is_file(p) }"));
+        assert!(accesses_filesystem("fn f(p: &Path) { let _ = p.try_exists(); }"));
+        assert!(accesses_filesystem("fn f(p: &Path) { let _ = p.read_dir(); }"));
+        assert!(!accesses_filesystem("use std::os::unix::fs::MetadataExt as _;"));
+        assert!(!accesses_filesystem("fn f(m: &Metadata) -> bool { m.is_file() }"));
+        assert!(!accesses_filesystem(
+            "fn f(p: &Path) { let _ = crate::files::bounded::read_text_bytes(p); }"
+        ));
     }
 
     #[test]

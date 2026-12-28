@@ -35,10 +35,17 @@ pub struct Registry {
     pub(in crate::npmrc) verification: CertificateVerification,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TlsVerification {
+    #[default]
+    Required,
+    Relaxed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::npmrc) enum CertificateVerification {
     Required,
-    Relaxed { nested: BTreeMap<String, bool> },
+    Relaxed { nested: BTreeMap<String, TlsVerification> },
 }
 
 impl Registry {
@@ -96,7 +103,7 @@ impl Registry {
 
 fn relaxed_https_path(
     origin: &RegistryUrl,
-    nested: &BTreeMap<String, bool>,
+    nested: &BTreeMap<String, TlsVerification>,
     authority: &str,
     path: &str,
 ) -> bool {
@@ -108,5 +115,5 @@ fn relaxed_https_path(
             .iter()
             .filter(|(base, _)| path == base.as_str() || below(base))
             .max_by_key(|(base, _)| base.len())
-            .is_none_or(|(_, strict)| !strict)
+            .is_none_or(|(_, policy)| *policy == TlsVerification::Relaxed)
 }

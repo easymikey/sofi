@@ -192,7 +192,7 @@ impl core::fmt::Display for XAMode {
 #[allow(dead_code)]
 impl core::str::FromStr for XAMode {
     type Err = core::convert::Infallible;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
         Ok(
             match value {
                 "a&<>\"b" => Self::AB,
@@ -431,8 +431,6 @@ fn write_texts(
     }
     Ok(())
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -458,7 +456,7 @@ fn write_pairs(
     Ok(())
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

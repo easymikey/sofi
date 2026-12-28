@@ -1,6 +1,6 @@
 # CLI
 
-This page is generated from the clap definitions of `sofi`; `just cli-docs` writes it again and `sofi <command> --help` shows the same text. The `[dependencies]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md), the errors and the JSON lines in [errors.md](errors.md).
+This page is generated from the clap definitions of `sofi`; `just cli-docs` writes it again and `sofi <command> --help` shows the same text. See [sofi.toml](sofi-toml.md) for `[dependencies]` keys, [exit codes and JSON output](errors.md) for command results, and [diagnostic codes](../diagnostics/index.md) for troubleshooting.
 
 ## `sofi`
 
@@ -24,6 +24,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi gen`](#sofi-gen): Write Rust code for each custom-elements.json
 - [`sofi diff`](#sofi-diff): Compare the elements of two manifests
 - [`sofi build`](#sofi-build): Build bindings and bundled assets into Cargo's OUT_DIR
+- [`sofi css`](#sofi-css): Write a content-hashed stylesheet from one local CSS file
 - [`sofi sync`](#sofi-sync): Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings
 - [`sofi vendor`](#sofi-vendor): Copy the JavaScript of the libraries into a directory a server serves
 - [`sofi lint`](#sofi-lint): Find unknown custom elements in HTML and maud files
@@ -51,16 +52,16 @@ Examples:
 
 Run `sofi <command> --help` for the flags and examples of a command.
 Completions and man pages: `sofi completions <shell>`, `sofi man [command]`.
-Documentation: https://github.com/easymikey/sofi/tree/main/docs
+Documentation: https://github.com/easymikey/sofi/blob/main/docs/reference/cli.md
 ```
 
 ## `sofi init`
 
 Put a library in the config file, and optionally write a build script
 
-Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.
+Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). Use --backend to choose a backend. New configurations default to maud; existing configurations keep their settings and default to html.
 
-Use --build-rs in a Cargo project to generate bindings and bundle used components under OUT_DIR on cargo build. Works with a library folder or a pinned registry package. Writes a missing build.rs (prints the snippet for an existing script) and enables sofi's build feature in [build-dependencies]. Include ui.rs, place bundle_head_markup() once in the page head and serve the assets. Builds use the local cache; use sofi fetch on a new machine. --output and --build-rs exclude each other.
+Use --build-rs in a Cargo project to generate bindings and bundle used components under OUT_DIR on cargo build. Works with a library folder or a pinned registry package. Creates a missing default build.rs and enables sofi's build feature in [build-dependencies]. Existing scripts, custom paths and build = false get manual instructions instead of a new script. Include the configured [build].module (default ui.rs), place bundle_head_markup() once in the page head and serve the assets. Builds use the local cache; use sofi fetch on a new machine. --output and --build-rs exclude each other.
 
 Without --build-rs, run sofi gen and sofi vendor or sofi sync for committed outputs. An existing sofi.toml is added to.
 
@@ -74,10 +75,9 @@ Usage: sofi init [OPTIONS] <SPEC>
 
 **Options**
 
-- `--backend <BACKEND>`: What the generated code plugs into [default: html]
+- `--backend <BACKEND>`: What the generated code plugs into [default for new configs: maud]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
-  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `--output <PATH>`: A `.rs` file, or a directory [default: src/\<package name>.rs]
@@ -117,7 +117,6 @@ Usage: sofi add [OPTIONS] <SPEC>
 - `--backend <BACKEND>`: What the generated code plugs into [default: the entry's, else html]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
-  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `-o, --output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
@@ -350,10 +349,9 @@ Usage: sofi gen [OPTIONS]
 **Output**
 
 - `-o, --output <OUTPUT>`: Output directory, or a `.rs` file when there is one manifest
-- `--backend <BACKEND>`: What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `askama` (`askama::FastWritable` / `HtmlSafe`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
+- `--backend <BACKEND>`: What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
-  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `--layout <LAYOUT>`: How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
@@ -365,7 +363,7 @@ Usage: sofi gen [OPTIONS]
   - `bundle`: The page loads the library's bundle itself
 - `--print-features`: With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
-- `--meta`: Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
+- `--meta`: Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`)
 - `--serde`: Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
 - `--tokens <PATH>`: CSS files whose `--*` custom properties become `pub mod tokens` constants
 
@@ -450,7 +448,8 @@ Usage: sofi build [OPTIONS]
 
 - `--workspace <DIR>`: Project directory containing `Cargo.toml` or `sofi.toml` Default: `.`.
 - `--out-dir <DIR>`: Output directory for generated bindings and bundled assets (defaults to `OUT_DIR`)
-- `--emit-cargo-rerun`: Print Cargo `rerun-if-env-changed` and `rerun-if-changed` directives to stdout
+- `--axum`: Generate an Axum 0.8 asset router with debug-only live reload
+- `--emit-cargo-rerun`: Print Cargo rebuild directives and warnings to stdout
 
 ```text
 Examples:
@@ -458,6 +457,37 @@ Examples:
   $ sofi build --workspace . --out-dir "$OUT_DIR" --emit-cargo-rerun
 
 Exit status: 0 done, 2 error.
+```
+
+## `sofi css`
+
+Write a content-hashed stylesheet from one local CSS file
+
+No project configuration, Node, or JS build is needed. Use relative paths without `..` or symbolic links. The filename uses the first 12 hex digits of the final SHA-256 digest. Older hashes are not removed.
+
+Sofi does not fetch, bundle or rebase `@import` or `url()` references. Serve the result at the original URL directory or mirror the referenced files relative to the new stylesheet URL.
+
+```text
+Usage: sofi css [OPTIONS] --out-dir <DIR> <INPUT>
+```
+
+**Arguments**
+
+- `<INPUT>`: Local `.css` file
+
+**Options**
+
+- `--out-dir <DIR>`: Directory for `<stem>.<hash>.css`
+- `--minify`: Run the native `lightningcss` CLI from PATH (never downloaded by Sofi)
+- `--max-bytes <N>`: Reject output larger than this many bytes before writing
+- `--check`: Report missing or changed output without writing
+
+```text
+Examples:
+  $ sofi css styles/app.css --out-dir dist
+  $ sofi css styles/app.css --out-dir dist --minify --max-bytes 20000 --check
+
+Exit status: 0 clean, 1 drift under --check, 2 error (including budget exceeded).
 ```
 
 ## `sofi sync`

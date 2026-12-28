@@ -144,24 +144,17 @@ mod tests {
     }
 
     #[test]
-    fn style_builder_sets_custom_properties_in_call_order() {
+    fn style_builder_and_setter_preserve_order_override_repeats_and_accept_text() {
         let style = SlProgressBarStyle::new().track_color("red").height("8px");
         assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
-        let bar = SlProgressBar::new().style(style);
         assert_eq!(
-            bar.to_string(),
+            SlProgressBar::new().style(style).to_string(),
             r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
         );
-    }
 
-    #[test]
-    fn style_builder_replaces_a_repeated_property() {
-        let style = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
-        assert_eq!(style.to_string(), "--track-color: red; --height: 2px;");
-    }
+        let overridden = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
+        assert_eq!(overridden.to_string(), "--track-color: red; --height: 2px;");
 
-    #[test]
-    fn style_setter_takes_text_too() {
         assert_eq!(
             SlProgressBar::new().style("color: red").to_string(),
             r#"<sl-progress-bar style="color: red"></sl-progress-bar>"#

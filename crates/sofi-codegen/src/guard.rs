@@ -21,14 +21,7 @@ fn write_selector(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
     Ok(())
 }
 
-struct Styles<'a>(&'a [&'a TagName]);
 struct ReadyScript<'a>(&'a [&'a TagName]);
-
-impl Display for Styles<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_rules(f, self.0)
-    }
-}
 
 fn write_rules(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
     for tag in tags {
@@ -46,11 +39,9 @@ impl Display for ReadyScript<'_> {
 }
 
 fn write_names(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
-    let mut names = tags.iter();
-    if let Some(first) = names.next() {
-        write!(f, "\"{first}\"")?;
-    }
-    for name in names {
+    let Some((first, rest)) = tags.split_first() else { return Ok(()) };
+    write!(f, "\"{first}\"")?;
+    for name in rest {
         write!(f, ",\"{name}\"")?;
     }
     Ok(())
@@ -89,6 +80,8 @@ pub fn bundle_head(url: &str, tags: &[&TagName]) -> String {
 }
 
 pub(crate) fn markup(tags: &[&TagName]) -> Option<String> {
-    (!tags.is_empty())
-        .then(|| format!("<style>{}</style><script>{}</script>", Styles(tags), ReadyScript(tags)))
+    (!tags.is_empty()).then(|| {
+        let styles = fmt::from_fn(|f| write_rules(f, tags));
+        format!("<style>{styles}</style><script>{}</script>", ReadyScript(tags))
+    })
 }

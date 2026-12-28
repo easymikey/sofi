@@ -89,8 +89,6 @@ pub fn overlap(a: &Path, b: &Path) -> bool {
     inside(a, b) || inside(b, a)
 }
 
-/// The normal form of `path`, each component lower-cased; a component that is
-/// not UTF-8 stays as it is.
 fn case_folded(path: &Path) -> PathBuf {
     normal(path)
         .components()
@@ -125,7 +123,7 @@ mod tests {
     #[case::root_with_excess_parents("/a/../../../b", "/../../b")]
     #[case::nested_cancellations("a/b/c/../../d/../e", "a/e")]
     #[case::absolute("/a/./b", "/a/b")]
-    fn normal_forms(#[case] path: &str, #[case] want: &str) {
+    fn normalizes_lexical_path_components(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
     }
 
@@ -136,14 +134,15 @@ mod tests {
     #[case::verbatim(r"\\?\C:\a\..\..\b", r"\\?\C:\b")]
     #[case::drive_root(r"C:\a\..\..\b", r"C:\..\b")]
     #[case::unc(r"\\host\share\a\..\b", r"\\host\share\b")]
-    fn normal_preserves_windows_prefixes(#[case] path: &str, #[case] want: &str) {
+    fn preserves_windows_path_prefixes(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
     }
 
     #[cfg(unix)]
     #[test]
-    fn normal_preserves_non_utf8_components() {
+    fn preserves_non_utf8_path_components() {
         let name = Path::new(OsStr::from_bytes(b"dir-\xff"));
+
         assert_eq!(normal(&name.join("out/../src")), name.join("src"));
     }
 
@@ -158,22 +157,24 @@ mod tests {
     #[case::root_parent("/../a")]
     #[case::only_dot(".")]
     #[case::empty("")]
-    fn normal_is_idempotent(#[case] path: &str) {
+    fn normalizes_paths_idempotently(#[case] path: &str) {
         let once = normal(Path::new(path));
+
         assert_eq!(normal(&once), once);
     }
 
     #[rstest]
     #[case::deep(1_000)]
     #[case::very_deep(16_000)]
-    fn normal_reduces_deep_paths_and_preserves_unmatched_parents(#[case] depth: usize) {
+    fn normalizes_deep_paths_with_parents(#[case] depth: usize) {
         let deep: PathBuf = (0..depth).flat_map(|_| ["a", "b", ".."]).collect();
         let expected: PathBuf = core::iter::repeat_n("a", depth).collect();
+        let parents: PathBuf = core::iter::repeat_n("..", depth).collect();
+
         let normalized = normal(&deep);
+
         assert_eq!(normalized, expected);
         assert_eq!(normal(&normalized), normalized);
-
-        let parents: PathBuf = core::iter::repeat_n("..", depth).collect();
         assert_eq!(normal(&deep.join(parents).join("../end")), Path::new("../end"));
     }
 
@@ -185,7 +186,7 @@ mod tests {
     #[case::inside("src/kit/a.rs", "src/KIT", true)]
     #[case::apart("src/a.rs", "src/b.rs", false)]
     #[case::prefix_of_name("src/kit", "src/kitten", false)]
-    fn overlaps(#[case] a: &str, #[case] b: &str, #[case] want: bool) {
+    fn detects_case_folded_path_overlaps(#[case] a: &str, #[case] b: &str, #[case] want: bool) {
         assert_eq!(overlap(Path::new(a), Path::new(b)), want);
     }
 }

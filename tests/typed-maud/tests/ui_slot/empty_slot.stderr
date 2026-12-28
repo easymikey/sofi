@@ -1,0 +1,5 @@
+error: unknown slot `` on `sl-input` (valid slots: `clear-icon`, `help-text`, `hide-password-icon`, `label`, `prefix`, `show-password-icon`, `suffix`)
+ --> tests/ui_slot/empty_slot.rs:6:23
+  |
+6 |             span slot="" {}
+  |                       ^^

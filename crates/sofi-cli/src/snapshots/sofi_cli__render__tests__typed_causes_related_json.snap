@@ -1,0 +1,5 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: rendered
+---
+{"message":"cannot run command","code":"SOFI0001","severity":"error","causes":["bad arguments"],"labels":[],"related":[{"message":"unknown code","code":"SOFI0002","severity":"error","causes":[],"help":"try another code","labels":[],"related":[]}],"kind":"error","help":"Check the usage line and run the subcommand with --help to see accepted values."}

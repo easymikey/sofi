@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{Ident, TokenStream};
-use quote::{format_ident, quote};
+use quote::quote;
 use sofi_types::codegen::Unsupported;
 use syn::ext::IdentExt;
 
@@ -9,17 +9,16 @@ use crate::{
     backend::{
         BackendOutput, Children, ComponentModule, ComponentOutput, ComponentSupport, ElementCode,
         FieldCode, Generator, Interop, ModuleCode, RenderedComponents, Scripts, Setters,
-        ValueBinding, WriterHelper, accepts_tag, changed_binding, encode_binding, value_binding,
-        value_binding_helpers,
+        ValueBinding, WriterHelper, accepts_tag, allocate_named_slots, attribute_value,
+        changed_binding, encode_binding, value_binding, value_binding_helpers,
     },
     engine::{
         PropertyStorage, docs,
         ident::{self, Names},
-        json,
         pretty::{self, Bodies},
         property_type,
     },
-    ir::{Access, AttributeFormat, Element, ValueKind},
+    ir::{Access, Element},
 };
 
 /// The crates the generated file needs, for its header.
@@ -178,7 +177,7 @@ fn attribute_props(
         let (attribute, ty) = (field.attribute, field.ty);
         let prop = taken.fresh_field(&ident::snake(&attribute.name));
         let doc = docs::description(attribute.description.as_deref());
-        let (value, called) = attribute_value(&attribute.ty.kind);
+        let (value, called) = attribute_value(&attribute.ty.kind, None);
         let key = &attribute.name;
         (
             quote! {
@@ -220,7 +219,12 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
             "{children.map(|children| children())}".to_owned(),
         )
     });
-    let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
+    let (taken, slot_props, slot_texts) = allocate_named_slots(
+        element,
+        taken,
+        (&quote!(leptos::prelude::ViewFn), Some(&quote!(#[prop(optional, into)]))),
+        render_slot,
+    );
     let (taken, events) = events(element, taken);
     let (mut taken, mounted) = taken.allocate_optional(code.ref_name, |taken, handle| {
         let prop = taken.fresh_field("on_ref");
@@ -321,38 +325,11 @@ fn binding_entries(prop: &Ident, binding: &ValueBinding<'_>) -> (TokenStream, Ve
     (declaration, std::iter::once(write).chain(listeners).collect())
 }
 
-/// A span keeps the content assigned when a reactive view replaces its root.
-fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Vec<String>)) {
-    let render = |field: &Ident, slot: &str| {
-        format!(
-            "{{{field}.map(|content| view! {{\n    \
-             <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
-        )
-    };
-    let (taken, slots) = taken.allocate(element.named_slots(), |taken, (slot, description)| {
-        let prop = ident::slot_name(taken, slot);
-        let markup = taken.fresh_field(&format!("{prop}_markup"));
-        let prop = ident::field(&prop);
-        let doc = docs::description(description);
-        let note = format!(
-            " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
-            docs::code(slot)
-        );
-        (
-            quote! {
-                #doc
-                #[doc = #note]
-                #[prop(optional, into)]
-                #prop: Option<leptos::prelude::ViewFn>,
-                #doc
-                #[doc = #note]
-                #[prop(optional, into)]
-                #markup: Option<leptos::prelude::ViewFn>,
-            },
-            [render(&prop, slot), render(&markup, slot)].join("\n"),
-        )
-    });
-    (taken, slots.into_iter().unzip())
+fn render_slot(field: &Ident, slot: &str) -> String {
+    format!(
+        "{{{field}.map(|content| view! {{\n    \
+         <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
+    )
 }
 
 /// Props and attribute expressions for the read-write JS properties of `element`.
@@ -363,8 +340,9 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
         }),
         |taken, property| {
             let prop = taken.fresh_field(&ident::snake(&property.name));
-            let (ty, storage) = property_type(&property.ty);
-            let (storage, value) = property_signal(storage);
+            let projected = property_type(&property.ty);
+            let ty = projected.tokens();
+            let (storage, value) = property_signal(projected.1);
             let note = format!(" Sets the JS property `{}`.", docs::code(&property.name));
             let key = &property.name;
             (
@@ -425,23 +403,4 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
             )
         },
     )
-}
-
-/// The expression turning `value: T` into `Option<String>`, `None` for an
-/// absent boolean attribute, and the helpers it calls.
-fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<WriterHelper>) {
-    match kind.markup_format() {
-        AttributeFormat::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
-        AttributeFormat::Text => (quote! { Some(value) }, BTreeSet::new()),
-        AttributeFormat::Number => {
-            (quote! { Some(self::js_number(value)) }, BTreeSet::from([WriterHelper::JsNumber]))
-        }
-        AttributeFormat::Json(shape) => {
-            let BackendOutput { tokens: json, helpers, .. } =
-                json::expression(shape, &format_ident!("value"));
-            (quote! { let value = &value; Some(#json) }, helpers)
-        }
-        AttributeFormat::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),
-        AttributeFormat::Literals => (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new()),
-    }
 }

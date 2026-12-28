@@ -1,5 +1,4 @@
 //! Package names, npm scopes, and the id of one exact version.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 #[cfg(feature = "config")]
 use alloc::sync::Arc;
@@ -30,11 +29,18 @@ struct NameWithOrigin {
     origin: &'static Url,
 }
 
-/// An npm package name: `name` or `@scope/name`.
+/// Holds a validated npm package name (`name` or `@scope/name`, at most 214 URL-safe characters).
 ///
-/// `name` or `@scope/name` by npm's rules for old packages: at most 214
-/// characters; each part non-empty, not starting with `.` or `_`, of URL-safe
-/// characters only, so `sofi::package_dir` never leaves the cache.
+/// # Examples
+///
+/// ```
+/// # use sofi_types::{package_name::PackageName, range::ParseError};
+/// # fn main() -> Result<(), ParseError> {
+/// let name: PackageName = "@lit/task".parse()?;
+/// assert_eq!(name.as_str(), "@lit/task");
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct PackageName(Name);
@@ -75,7 +81,17 @@ impl_str_newtype!(@str_traits PackageName);
 impl_str_newtype!(@parse_traits PackageName, err = ParseError, parse = parse_name);
 
 impl PackageName {
-    /// The name as written.
+    /// Returns the package name as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{package_name::PackageName, range::ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// assert_eq!("lit".parse::<PackageName>()?.as_str(), "lit");
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn as_str(&self) -> &str {
         #[cfg(feature = "config")]
@@ -106,6 +122,31 @@ impl PackageName {
     pub fn scope(&self) -> Option<&str> {
         self.as_str().split_once('/').map(|(scope, _)| scope)
     }
+}
+
+/// Splits a bare package specifier into `(package_name, slash_prefixed_subpath)`.
+///
+/// Scoped names (`@scope/pkg/sub`) split after the second slash; unscoped names
+/// (`pkg/sub`) split at the first slash. When there is no subpath, the second
+/// element is `""`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_name::split_bare;
+///
+/// assert_eq!(split_bare("@lion/ui/input.js"), ("@lion/ui", "/input.js"));
+/// assert_eq!(split_bare("@material/web"), ("@material/web", ""));
+/// assert_eq!(split_bare("lit/decorators.js"), ("lit", "/decorators.js"));
+/// ```
+#[must_use]
+pub fn split_bare(specifier: &str) -> (&str, &str) {
+    let slash = usize::from(specifier.starts_with('@'));
+    specifier
+        .match_indices('/')
+        .nth(slash)
+        .and_then(|(at, _)| specifier.split_at_checked(at))
+        .unwrap_or((specifier, ""))
 }
 
 fn parse_name(text: &str) -> Result<PackageName, ParseError> {
@@ -153,7 +194,14 @@ fn is_valid_scope(text: &str) -> bool {
         })
 }
 
-/// The text is not a valid package scope (`@scope`).
+/// Rejects text that is not a valid package scope (`@scope`).
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_name::{InvalidPackageScope, PackageScope};
+/// assert!("@Scope".parse::<PackageScope>().is_err());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a package scope")]
 pub struct InvalidPackageScope(String);
@@ -232,82 +280,102 @@ mod tests {
     use crate::package_name::{PackageName, PackageScope};
 
     #[test]
-    fn parsed_and_deserialized_names_share_string_key_order() {
+    fn orders_parsed_and_deserialized_names_consistently() {
         let first = PackageName::try_from("@a/kit").unwrap();
         let same: PackageName = serde_json::from_str(r#""@a/kit""#).unwrap();
         let last = PackageName::try_from("kit").unwrap();
+
         let keys = BTreeSet::from([first.clone(), same, last]);
+
         assert_eq!(keys.len(), 2);
         assert_eq!(keys.first(), Some(&first));
         assert_eq!(keys.get("@a/kit"), Some(&first));
     }
 
     #[rstest]
-    fn a_package_name_is_a_plain_name_or_a_scoped_one(
-        #[values(
-            "lit",
-            "@lit/task",
-            "@lit/reactive-element",
-            "JSONStream",
-            "Lit.js",
-            "lodash.merge",
-            "@a/b-c_d~e"
-        )]
-        text: &str,
-    ) {
-        assert_eq!(text.parse::<PackageName>().unwrap().to_string(), text);
+    #[case::plain("lit")]
+    #[case::scoped("@lit/task")]
+    #[case::hyphenated("@lit/reactive-element")]
+    #[case::legacy_upper("JSONStream")]
+    #[case::legacy_mixed("Lit.js")]
+    #[case::dotted("lodash.merge")]
+    #[case::url_safe_chars("@a/b-c_d~e")]
+    fn parses_valid_package_names(#[case] text: &str) {
+        let name: PackageName = text.parse().unwrap();
+
+        assert_eq!(name.to_string(), text);
     }
 
     #[rstest]
-    fn a_package_name_that_breaks_npm_rules_is_refused(
-        #[values(
-            "", "Bad Name", ".x", "_x", "@/x", "@a/", "a/b", "@a/b/c", "\u{fc}", "@lit", "..",
-            "@a/..", "@../x", "a\\b"
-        )]
-        text: &str,
-    ) {
-        assert_eq!(
-            text.parse::<PackageName>().unwrap_err().to_string(),
-            format!("{text} is not a package name")
-        );
+    #[case::empty("")]
+    #[case::space("Bad Name")]
+    #[case::leading_dot(".x")]
+    #[case::leading_underscore("_x")]
+    #[case::empty_scope("@/x")]
+    #[case::empty_name("@a/")]
+    #[case::unscoped_slash("a/b")]
+    #[case::extra_slash("@a/b/c")]
+    #[case::non_ascii("\u{fc}")]
+    #[case::bare_scope("@lit")]
+    #[case::parent("..")]
+    #[case::scoped_parent("@a/..")]
+    #[case::parent_scope("@../x")]
+    #[case::backslash("a\\b")]
+    fn rejects_invalid_package_names(#[case] text: &str) {
+        let err = text.parse::<PackageName>().unwrap_err();
+
+        assert_eq!(err.to_string(), format!("{text} is not a package name"));
     }
 
     #[rstest]
-    #[case::at_most(214, true)]
-    #[case::too_long(215, false)]
-    fn a_package_name_is_at_most_214_characters(#[case] len: usize, #[case] kept: bool) {
-        assert_eq!("a".repeat(len).parse::<PackageName>().is_ok(), kept);
+    #[case::at_limit(214, true)]
+    #[case::over_limit(215, false)]
+    fn enforces_package_name_length_limit(#[case] len: usize, #[case] valid: bool) {
+        assert_eq!("a".repeat(len).parse::<PackageName>().is_ok(), valid);
     }
 
     #[rstest]
-    #[case("@lit/reactive-element", Some("@lit"))]
-    #[case("lit", None)]
-    fn only_a_scoped_name_has_a_scope(#[case] text: &str, #[case] scope: Option<&str>) {
-        assert_eq!(text.parse::<PackageName>().unwrap().scope(), scope);
+    #[case::scoped("@lit/reactive-element", Some("@lit"))]
+    #[case::unscoped("lit", None)]
+    fn extracts_scope_from_scoped_names(#[case] text: &str, #[case] scope: Option<&str>) {
+        let name: PackageName = text.parse().unwrap();
+
+        assert_eq!(name.scope(), scope);
     }
 
     #[rstest]
-    fn valid_package_scopes_roundtrip(#[values("@lit", "@acme", "@a-b_c.d~e", "@0")] text: &str) {
+    #[case::lit("@lit")]
+    #[case::acme("@acme")]
+    #[case::punctuated("@a-b_c.d~e")]
+    #[case::digit("@0")]
+    fn roundtrips_valid_package_scopes(#[case] text: &str) {
         let parsed: PackageScope = text.parse().unwrap();
+        let json = serde_json::to_string(&parsed).unwrap();
+
         assert_eq!(parsed.to_string(), text);
         assert_eq!(parsed.as_str(), text);
         assert_eq!(parsed.as_ref(), text);
         assert_eq!(&*parsed, text);
         assert_eq!(PackageScope::try_from(text).unwrap(), parsed);
         assert_eq!(PackageScope::try_from(text.to_owned()).unwrap(), parsed);
-        let roundtrip: PackageScope = parsed.to_string().parse().unwrap();
-        assert_eq!(roundtrip, parsed);
-        let json = serde_json::to_string(&parsed).unwrap();
         assert_eq!(serde_json::from_str::<PackageScope>(&json).unwrap(), parsed);
     }
 
     #[rstest]
-    fn invalid_package_scopes_are_rejected_by_from_str_and_serde(
-        #[values("", "lit", "@", "@Scope", "@LIT", "@lit/task", "@.a", "@_a", "@a b", "@a\\b")]
-        text: &str,
-    ) {
-        assert!(text.parse::<PackageScope>().is_err(), "expected {text:?} to fail FromStr");
+    #[case::empty("")]
+    #[case::no_at("lit")]
+    #[case::bare_at("@")]
+    #[case::mixed_case("@Scope")]
+    #[case::upper_case("@LIT")]
+    #[case::with_package("@lit/task")]
+    #[case::leading_dot("@.a")]
+    #[case::leading_underscore("@_a")]
+    #[case::space("@a b")]
+    #[case::backslash("@a\\b")]
+    fn rejects_invalid_package_scopes(#[case] text: &str) {
         let quoted = serde_json::to_string(text).unwrap();
+
+        assert!(text.parse::<PackageScope>().is_err(), "expected {text:?} to fail FromStr");
         assert!(
             serde_json::from_str::<PackageScope>(&quoted).is_err(),
             "expected {text:?} to fail serde"
@@ -315,10 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn package_scope_respects_max_length() {
+    fn enforces_package_scope_length_limit() {
         let max = format!("@{}", "a".repeat(213));
         let over = format!("@{}", "a".repeat(214));
-        max.parse::<PackageScope>().unwrap();
+
+        assert_eq!(max.parse::<PackageScope>().unwrap().as_str(), max);
         over.parse::<PackageScope>().unwrap_err();
     }
 }

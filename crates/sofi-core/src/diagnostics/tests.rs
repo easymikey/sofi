@@ -3,7 +3,7 @@ use sofi_types::registry_url::RegistryUrl;
 
 use crate::{
     config,
-    diagnostics::{SECTIONS, entries, lookup},
+    diagnostics::{Entry, SECTIONS, entries, lookup},
     file,
 };
 
@@ -197,18 +197,42 @@ const ALLOCATIONS: &[(&str, Option<&str>)] = &[
     ("SOFI0959", Some("Multiple build generation failures")),
 ];
 
+fn is_valid_code(code: &str) -> bool {
+    code.strip_prefix("SOFI")
+        .is_some_and(|digits| digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn is_valid_explanation(entry: &Entry) -> bool {
+    let fields = [entry.title, entry.help, entry.explanation, entry.incorrect, entry.correct];
+    fields.iter().all(|text| !text.trim().is_empty() && !text.contains("```"))
+        && entry.incorrect.trim() != entry.correct.trim()
+}
+
+fn has_valid_related_links(entry: &Entry) -> bool {
+    let links = entry.related;
+    !links.contains(&entry.code)
+        && links.iter().all(|code| lookup(code).is_some())
+        && links.iter().enumerate().all(|(i, code)| !links[..i].contains(code))
+}
+
 #[test]
 fn allocations_are_unique_sorted_and_never_reused() {
     assert!(SECTIONS.iter().all(|section| !section.is_empty()));
     assert!(ALLOCATIONS.iter().is_sorted_by(|a, b| a.0 < b.0));
-    for &(code, title) in ALLOCATIONS {
-        let digits = code.strip_prefix("SOFI").unwrap();
-        assert_eq!(digits.len(), 4, "{code}");
-        assert!(digits.bytes().all(|byte| byte.is_ascii_digit()), "{code}");
-        assert_eq!(lookup(code).map(|entry| entry.title), title, "{code}");
-    }
-    let active = ALLOCATIONS.iter().filter_map(|&(code, title)| title.map(|_| code));
-    assert_eq!(entries().map(|entry| entry.code).collect::<Vec<_>>(), active.collect::<Vec<_>>());
+    let invalid_codes: Vec<_> = ALLOCATIONS
+        .iter()
+        .filter(|&&(code, _)| !is_valid_code(code))
+        .map(|&(code, _)| code)
+        .collect();
+    assert!(invalid_codes.is_empty(), "invalid codes: {invalid_codes:?}");
+    let mismatches: Vec<_> = ALLOCATIONS
+        .iter()
+        .filter(|&&(code, title)| lookup(code).map(|entry| entry.title) != title)
+        .collect();
+    assert!(mismatches.is_empty(), "title mismatches: {mismatches:?}");
+    let active: Vec<_> =
+        ALLOCATIONS.iter().filter_map(|&(code, title)| title.map(|_| code)).collect();
+    assert_eq!(entries().map(|entry| entry.code).collect::<Vec<_>>(), active);
 }
 
 #[rstest]
@@ -225,50 +249,28 @@ fn allocations_are_unique_sorted_and_never_reused() {
 #[case::tls(config::Error::RegistryTlsConflict {
     name: "corp".into(), url: RegistryUrl::npmjs(),
 })]
-fn file_and_config_errors_keep_native_help(#[case] error: impl miette::Diagnostic) {
-    let code = error.code().unwrap().to_string();
-    assert_eq!(error.help().unwrap().to_string(), lookup(&code).unwrap().help);
+fn file_and_config_errors_keep_native_help(#[case] error: impl crate::diagnostics::Diagnostic) {
+    let code = error.code().unwrap();
+    assert_eq!(error.help().unwrap().to_string(), lookup(code).unwrap().help);
 }
 
-#[test]
-fn lookup_does_not_normalize_input() {
-    for code in ["sofi0001", "SOFI1", "SOFI0001 ", "SOFI00010", "SOFI0000", "SOFI9999", ""] {
-        assert!(lookup(code).is_none(), "{code}");
-    }
+#[rstest]
+fn lookup_does_not_normalize_input(
+    #[values("sofi0001", "SOFI1", "SOFI0001 ", "SOFI00010", "SOFI0000", "SOFI9999", "")] code: &str,
+) {
+    assert!(lookup(code).is_none(), "{code}");
 }
 
 #[test]
 fn explanations_show_a_concrete_change_in_plain_text() {
-    for entry in entries() {
-        let fields = [entry.title, entry.help, entry.explanation, entry.incorrect, entry.correct];
-        assert!(
-            fields.iter().all(|text| !text.trim().is_empty()),
-            "{} has an empty field",
-            entry.code
-        );
-        assert!(
-            fields.iter().all(|text| !text.contains("```")),
-            "{} contains a Markdown fence",
-            entry.code
-        );
-        assert_ne!(entry.incorrect.trim(), entry.correct.trim(), "{}", entry.code);
-    }
+    let invalid: Vec<_> =
+        entries().filter(|entry| !is_valid_explanation(entry)).map(|entry| entry.code).collect();
+    assert!(invalid.is_empty(), "invalid diagnostic explanations: {invalid:?}");
 }
 
 #[test]
 fn related_codes_link_to_distinct_other_entries() {
-    for entry in entries() {
-        let links = entry.related;
-        assert!(!links.contains(&entry.code), "{} links to itself", entry.code);
-        assert!(
-            links.iter().all(|code| lookup(code).is_some()),
-            "{} has a broken link",
-            entry.code
-        );
-        assert!(
-            links.iter().enumerate().all(|(i, code)| !links[..i].contains(code)),
-            "{} repeats a link",
-            entry.code
-        );
-    }
+    let invalid: Vec<_> =
+        entries().filter(|entry| !has_valid_related_links(entry)).map(|entry| entry.code).collect();
+    assert!(invalid.is_empty(), "invalid related links: {invalid:?}");
 }

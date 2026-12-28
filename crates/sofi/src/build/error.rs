@@ -1,7 +1,10 @@
 //! Failures of the Cargo adapter, before an error is rendered by a build script.
 use std::{error, fmt, io, path::PathBuf};
 
-use sofi_core::{config::Problem, diagnostics};
+use sofi_core::{
+    config::{BudgetError, Problem},
+    diagnostics,
+};
 use sofi_types::{
     codegen::{Error, Errors},
     package_name::{PackageId, PackageName},
@@ -56,6 +59,9 @@ pub enum BuildError {
     /// Browser entry resolution or JavaScript bundling failed.
     #[error("cannot bundle browser modules: {0}")]
     Bundle(#[from] crate::build::bundle::BundleError),
+    /// The final browser bundle exceeds a configured byte limit.
+    #[error("{0}{hint}", hint = budget_hint(.0))]
+    Budget(#[from] BudgetError),
     /// Invalid requested configuration or inputs.
     #[error("{0}")]
     InvalidInput(String),
@@ -101,11 +107,19 @@ impl BuildError {
             Self::Library { .. } => "SOFI0821",
             Self::Codegen { source, .. } => generator_code(source),
             Self::Bundle(source) => source.diagnostic_code(),
-            Self::InvalidInput(_) => "SOFI0823",
+            Self::Budget(_) | Self::InvalidInput(_) => "SOFI0823",
             Self::Path { .. } => "SOFI0824",
             Self::Io(_) => "SOFI0825",
             Self::Fingerprint(_) => "SOFI0826",
         }
+    }
+}
+
+fn budget_hint(error: &BudgetError) -> &'static str {
+    if matches!(error, BudgetError::Exceeded { kind: "css" | "total", .. }) {
+        "; Cargo counts CSS unchanged even with build.minify_css; supply pre-minified styles to reduce CSS bytes"
+    } else {
+        ""
     }
 }
 
@@ -129,19 +143,19 @@ impl fmt::Debug for BuildError {
 }
 
 fn related_codes(error: &BuildError, primary: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let mut seen = crate::Seen::default().with(primary);
+    let mut seen = crate::Seen::from([primary]);
     if let BuildError::Codegen { source, .. } = error {
         source
             .iter()
             .map(Error::diagnostic_code)
-            .filter(|code| seen.record(*code))
+            .filter(|code| crate::record(&mut seen, *code))
             .try_for_each(|code| write!(f, ", {code}"))?;
     }
     if let BuildError::Configuration { problems, .. } = error {
         problems
             .iter()
             .filter_map(|problem| diagnostics::for_error(problem))
-            .filter(|entry| seen.record(entry.code))
+            .filter(|entry| crate::record(&mut seen, entry.code))
             .try_for_each(|entry| write!(f, ", {}", entry.code))?;
     }
     Ok(())
@@ -233,9 +247,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("sofi.toml");
         fixture::write(&config, "[dependencies]\nkit = 'private-value").unwrap();
-        let error =
-            crate::build::sync_used_bundle_to_out_dir(root.path(), &root.path().join("out"), None)
-                .unwrap_err();
+        let error = crate::build::sync_project(
+            root.path(),
+            &root.path().join("out"),
+            None,
+            crate::build::OutputMode::Plain,
+        )
+        .unwrap_err();
         assert!(!error.to_string().contains("private-value"));
         let output = format!("{error:?}");
         assert!(!output.contains("private-value"));

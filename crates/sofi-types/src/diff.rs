@@ -4,7 +4,14 @@ use core::fmt;
 
 use crate::element::TagName;
 
-/// Whether a [`Change`] can break code written against the old module.
+/// Classifies whether a [`Change`] can break callers compiled against the older bindings.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::diff::Magnitude;
+/// assert_ne!(Magnitude::Major, Magnitude::Minor);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Magnitude {
     /// New API only.

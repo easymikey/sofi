@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/plan/import_map.rs
+expression: json
+---
+{"imports":{"@lit/shim":"/vendor/@lit/shim@1.0.0/shim.js","@lit/shim/":"/vendor/@lit/shim@1.0.0/","@ui/kit":"/vendor/@ui/kit@0.0.0/dist/index.js","lit":"/vendor/lit@3.3.1/index.js","lit/":"/vendor/lit@3.3.1/","missing/":"/vendor/missing@2.0.0/"}}

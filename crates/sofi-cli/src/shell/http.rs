@@ -18,10 +18,19 @@ pub(crate) struct HttpPool {
     unverified: ureq::Agent,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CertPolicy {
+    Verify,
+    SkipNoRedirect,
+}
+
 impl HttpPool {
     /// Builds keep-alive HTTP agents with verified platform roots and a no-redirect strict-ssl bypass.
     pub(crate) fn new() -> Self {
-        Self { verified: build_agent(false), unverified: build_agent(true) }
+        Self {
+            verified: build_agent(CertPolicy::Verify),
+            unverified: build_agent(CertPolicy::SkipNoRedirect),
+        }
     }
 }
 
@@ -31,16 +40,20 @@ fn select_agent<'a>(pool: &'a HttpPool, url: &str, registry: &Registry) -> &'a u
     if exempt { &pool.unverified } else { &pool.verified }
 }
 
-fn build_agent(skip_cert_verification: bool) -> ureq::Agent {
+fn build_agent(policy: CertPolicy) -> ureq::Agent {
+    let skip_verification = policy == CertPolicy::SkipNoRedirect;
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .disable_verification(skip_cert_verification)
+        .disable_verification(skip_verification)
         .build();
     let builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .save_redirect_history(true)
         .tls_config(tls);
-    let config = if skip_cert_verification { builder.max_redirects(0) } else { builder };
+    let config = match policy {
+        CertPolicy::Verify => builder,
+        CertPolicy::SkipNoRedirect => builder.max_redirects(0),
+    };
     ureq::Agent::new_with_config(config.build())
 }
 
@@ -380,7 +393,7 @@ strict-ssl = false"#,
                     reason,
                 }
             );
-            let help = miette::Diagnostic::help(&error).unwrap().to_string();
+            let help = sofi_core::diagnostics::Diagnostic::help(&error).unwrap().to_string();
             assert!(help.contains("system certificate store"));
         } else {
             assert!(matches!(error, RegistryError::NoAnswer { .. }));
@@ -410,7 +423,6 @@ strict-ssl = false"#,
 
     #[test]
     fn a_tarball_goes_with_the_token_of_the_key_that_prefixes_its_url() {
-        // given a registry at one path and a token key at another path of the same host
         let (port, head) = serve_once(OK.to_owned()).unwrap();
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/projects/42/:_authToken=project\n"
@@ -419,10 +431,8 @@ strict-ssl = false"#,
             TarballUrl::try_from(format!("http://127.0.0.1:{port}/projects/42/tiny.tgz").as_str())
                 .unwrap();
 
-        // when the tarball is downloaded
         let bytes = download_tarball(&HttpPool::new(), &package, &url).unwrap();
 
-        // then the server got the project token
         assert_eq!(bytes, b"ok");
         assert!(head.recv().unwrap().contains("authorization: bearer project"));
     }
@@ -452,7 +462,6 @@ strict-ssl = false"#,
 
     #[test]
     fn a_redirect_to_another_host_does_not_carry_the_token() {
-        // given a registry with a token that redirects its tarball to another server
         let (other, seen_by_other) = serve_once(OK.to_owned()).unwrap();
         let (own, seen_by_own) =
             serve_once(redirect(&format!("http://127.0.0.1:{other}/tiny.tgz"))).unwrap();
@@ -462,10 +471,8 @@ strict-ssl = false"#,
         let url =
             TarballUrl::try_from(format!("http://127.0.0.1:{own}/tiny.tgz").as_str()).unwrap();
 
-        // when the tarball is downloaded
         let bytes = download_tarball(&HttpPool::new(), &package, &url).unwrap();
 
-        // then the registry got the token and the other server did not
         assert_eq!(bytes, b"ok");
         assert!(seen_by_own.recv().unwrap().contains("bearer s3cret"));
         assert!(!seen_by_other.recv().unwrap().contains("authorization"));

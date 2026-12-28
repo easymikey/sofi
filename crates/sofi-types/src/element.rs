@@ -1,6 +1,9 @@
 //! Parsed custom element tags.
 
-/// Emit the same guard as Rust here and as tokens in standalone generated modules.
+#[cfg(not(any(feature = "model", test)))]
+use alloc::{borrow::ToOwned, boxed::Box, string::String};
+
+/// Emits the shared raw-attribute name validator as an inline function.
 ///
 /// # Examples
 ///
@@ -13,8 +16,6 @@
 macro_rules! attribute_name_guard {
     ($emit:ident) => {
         $emit! {
-            /// Whether `name` can sit in markup as an attribute name: not empty, no
-            /// whitespace or control character, none of `"'<>/=`.
             fn is_name(name: &str) -> bool {
                 !name.is_empty()
                     && !name.chars().any(|c| {
@@ -25,12 +26,12 @@ macro_rules! attribute_name_guard {
     };
 }
 
-/// Whether a raw attribute name can be written directly into markup.
+/// Returns `true` when `name` can be written directly into markup as an attribute name.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::element::is_attribute_name;
+/// use sofi_types::element::is_attribute_name;
 /// assert!(is_attribute_name("aria-label"));
 /// assert!(!is_attribute_name("data-value="));
 /// ```
@@ -45,22 +46,14 @@ pub fn is_attribute_name(name: &str) -> bool {
     is_name(name)
 }
 
-/// The tag of a custom element, the HTML custom element name: a lower-case
-/// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
-/// non-ASCII letters the standard allows, with at least one `-`. The
-/// [HTML standard](https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name)
-/// reserves eight SVG and `MathML` names, which parsing rejects. Nothing else
-/// can reach the `view!`, `rsx!` or `html!` macro a port writes the tag into.
-///
-/// Parsed with [`FromStr`](core::str::FromStr), so a function that takes a `TagName` never checks
-/// the text again.
+/// Holds a validated HTML custom element tag name (`<prefix>-<suffix>`, excluding reserved SVG/MathML tags).
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_types::element::{InvalidTagName, TagName};
 /// # fn main() -> Result<(), InvalidTagName> {
-/// assert_eq!("sl-button".parse::<TagName>()?.to_string(), "sl-button");
+/// assert_eq!("sl-button".parse::<TagName>()?.as_str(), "sl-button");
 /// assert!("button".parse::<TagName>().is_err());
 /// # Ok(())
 /// # }
@@ -80,7 +73,7 @@ impl_str_newtype!(
     TagName,
     err = InvalidTagName,
     parse = parse_tag_name,
-    doc = "The tag as written in the manifest."
+    doc = "Returns the tag name as written in the manifest."
 );
 
 /// Reports text that is not a custom element name.
@@ -121,14 +114,12 @@ fn parse_tag_name(text: &str) -> Result<TagName, InvalidTagName> {
     valid.then(|| TagName(text.into())).ok_or_else(|| InvalidTagName(text.to_owned()))
 }
 
-/// Whether `c` may follow the first letter of a tag (`PCENChar` of the HTML standard).
-///
-/// No quote, brace, `!` or `/` passes, so none can reach a macro.
+/// Returns `true` when `c` is a valid `PCENChar` continuation character in a custom element tag.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::element::is_tag_char;
+/// use sofi_types::element::is_tag_char;
 /// assert!(is_tag_char('-'));
 /// assert!(!is_tag_char('"'));
 /// ```
@@ -174,7 +165,7 @@ mod tests {
     #[case::unicode_space("aria-\u{a0}label", false)]
     #[case::control("data-\0", false)]
     #[case::assignment("onfocus=", false)]
-    fn raw_attribute_names(#[case] name: &str, #[case] valid: bool) {
+    fn validates_raw_attribute_names(#[case] name: &str, #[case] valid: bool) {
         assert_eq!(is_attribute_name(name), valid);
     }
 
@@ -186,8 +177,10 @@ mod tests {
     #[case::underscore("x-a_b")]
     #[case::digit_end("my-el0")]
     #[case::non_ascii("my-\u{e9}l\u{e9}m\u{e9}nt")]
-    fn custom_element_names_are_kept(#[case] text: &str) {
-        assert_eq!(text.parse::<TagName>().unwrap().as_str(), text);
+    fn parses_valid_tag_names(#[case] text: &str) {
+        let tag: TagName = text.parse().unwrap();
+
+        assert_eq!(tag.as_str(), text);
     }
 
     #[rstest]
@@ -213,10 +206,9 @@ mod tests {
     #[case::font_face_format("font-face-format")]
     #[case::font_face_name("font-face-name")]
     #[case::missing_glyph("missing-glyph")]
-    fn what_is_no_custom_element_name_is_refused(#[case] text: &str) {
-        assert_eq!(
-            text.parse::<TagName>().unwrap_err().to_string(),
-            format!("{text:?} is not a custom element name")
-        );
+    fn rejects_invalid_tag_names(#[case] text: &str) {
+        let err = text.parse::<TagName>().unwrap_err();
+
+        assert_eq!(err.to_string(), format!("{text:?} is not a custom element name"));
     }
 }

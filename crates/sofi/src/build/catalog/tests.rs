@@ -4,11 +4,10 @@ use sofi_codegen::Html;
 use sofi_test_common::fixture;
 use sofi_types::{codegen::Loader, element::TagName};
 
+#[cfg(not(feature = "maud"))]
+use crate::build::error::BuildError;
 use crate::{
-    build::{
-        catalog::{Component, EntrySpecifier, Selected, catalog, select, unknown_warning},
-        error::BuildError,
-    },
+    build::catalog::{Component, EntrySpecifier, Selected, catalog, select, unknown_warning},
     plan::elements::Elements,
     used::{SourceFile, SourceKind, UsedMentions},
 };
@@ -64,7 +63,7 @@ fn generated_names_select_the_same_modules_after_renaming(
     let selected = selection("CardPanel::new()");
     let [panel, icon] = expected;
     assert_eq!(
-        selected.iter().map(|row| (row.tag.as_str(), row.module())).collect::<BTreeSet<_>>(),
+        selected.iter().map(|row| (row.tag().as_str(), row.module())).collect::<BTreeSet<_>>(),
         BTreeSet::from([("ui-card-panel", panel), ("ui-icon", icon)])
     );
     assert_eq!(selection("Tag::XCardPanel2"), selected);
@@ -89,24 +88,20 @@ fn cyclic_catalog(chain: &[TagName], extra: &TagName) -> Vec<Component> {
         .collect()
 }
 
-#[test]
-fn expanding_mentions_preserves_selection_and_dependency_closure() {
-    // Chains of varying depth ending in a cycle, plus an independent component.
-    for depth in 1..8 {
-        let chain =
-            (0..depth).map(|i| format!("x-{i}").parse::<TagName>().unwrap()).collect::<Vec<_>>();
-        let extra: TagName = "x-extra".parse().unwrap();
-        let rows = cyclic_catalog(&chain, &extra);
-        let selected = select(&rows, &mentions(chain.iter().take(1)));
-        assert_eq!(
-            selected.iter().map(|s| &s.tag).collect::<BTreeSet<_>>(),
-            chain.iter().collect()
-        );
-        assert_eq!(select(&rows, &mentions(selected.iter().map(|s| &s.tag))), selected);
-        let expanded = select(&rows, &mentions(chain.iter().take(1).chain([&extra])));
-        assert!(selected.is_subset(&expanded));
-        assert!(expanded.iter().any(|s| s.tag == extra));
-    }
+#[rstest::rstest]
+fn expanding_mentions_preserves_selection_and_dependency_closure(
+    #[values(1, 2, 3, 4, 5, 6, 7)] depth: usize,
+) {
+    let chain =
+        (0..depth).map(|i| format!("x-{i}").parse::<TagName>().unwrap()).collect::<Vec<_>>();
+    let extra: TagName = "x-extra".parse().unwrap();
+    let rows = cyclic_catalog(&chain, &extra);
+    let selected = select(&rows, &mentions(chain.iter().take(1)));
+    assert_eq!(selected.iter().map(Selected::tag).collect::<BTreeSet<_>>(), chain.iter().collect());
+    assert_eq!(select(&rows, &mentions(selected.iter().map(Selected::tag))), selected);
+    let expanded = select(&rows, &mentions(chain.iter().take(1).chain([&extra])));
+    assert!(selected.is_subset(&expanded));
+    assert!(expanded.iter().any(|s| s.tag() == &extra));
 }
 
 #[test]
@@ -122,6 +117,26 @@ fn a_template_typo_is_not_a_bundle_entry() {
 }
 
 #[rstest::rstest]
+#[case::local_kit("kit-card", false)]
+#[case::local_acme_kit("acme-kit-document-table", false)]
+#[case::local_acme_ui("acme-ui-danger-button", false)]
+#[case::unknown_cem_prefix("ui-unknown", true)]
+fn unknown_warning_ignores_local_component_prefixes(
+    #[case] tag: &str,
+    #[case] expect_warning: bool,
+) {
+    let known = "ui-input".parse().unwrap();
+    let rows = cyclic_catalog(&[], &known);
+    let mentions = UsedMentions::scan(&[SourceFile {
+        kind: SourceKind::Rust,
+        text: format!("fn fragment() {{ ui::html! {{ {tag} {{}} }} }}"),
+    }]);
+    assert!(mentions.tags().contains(tag));
+    assert!(select(&rows, &mentions).is_empty());
+    assert_eq!(unknown_warning(&rows, &mentions).is_some(), expect_warning);
+}
+
+#[rstest::rstest]
 #[case::unclosed_group("fn view() { SlPanel")]
 #[case::unfinished_literal("let tag = \"sl-panel")]
 fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
@@ -132,16 +147,15 @@ fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
         SourceFile { kind: SourceKind::Html, text: "<sl-other>".to_owned() },
     ]);
     assert!(mentions.tags().contains("sl-other"));
-    assert!(select(&rows, &mentions).iter().any(|entry| entry.tag == tag));
+    assert!(select(&rows, &mentions).iter().any(|entry| entry.tag() == &tag));
 }
 
 #[rstest::rstest]
-#[case("html", true)]
-#[case("maud", cfg!(feature = "maud"))]
-#[case("askama", cfg!(feature = "askama"))]
-#[case("dioxus", cfg!(feature = "dioxus"))]
-#[case("leptos", cfg!(feature = "leptos"))]
-fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case] enabled: bool) {
+#[case::html("html")]
+#[cfg_attr(feature = "maud", case::maud("maud"))]
+#[cfg_attr(feature = "dioxus", case::dioxus("dioxus"))]
+#[cfg_attr(feature = "leptos", case::leptos("leptos"))]
+fn enabled_backend_selection_builds_generated_module(#[case] name: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let out = root.join("out");
@@ -150,26 +164,35 @@ fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case]
         "[build]\nbackend='html'\n[dependencies]\n'@acme/kit'={{path={kit:?}, backend='{name}'}}\n"
     );
     fixture::write(root.join("sofi.toml"), config).unwrap();
-    let sync = || crate::build::sync_used_bundle_to_out_dir(root, &out, None);
-    if enabled {
-        drop(sync().unwrap());
-        syn::parse_file(&fixture::read_text(out.join("ui.rs")).unwrap()).unwrap();
-    } else {
-        // Backend validation must precede even a read of the previous fingerprint.
-        fixture::create_dir(out.join("sofi-fingerprint.txt")).unwrap();
-        let error = sync().unwrap_err();
-        assert!(matches!(error, BuildError::InvalidInput(_)), "{error}");
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "backend '{name}' requires the '{name}' Cargo feature; enable it on sofi in [build-dependencies]"
-            )
-        );
-        fixture::write(
-            root.join("sofi.toml"),
-            format!("[build]\nbackend='{name}'\n[dependencies]\n"),
-        )
-        .unwrap();
-        assert_eq!(sync().unwrap_err().to_string(), error.to_string());
-    }
+    crate::build::sync_project(root, &out, None, crate::build::OutputMode::Plain).unwrap();
+    syn::parse_file(&fixture::read_text(out.join("ui.rs")).unwrap()).unwrap();
+}
+
+#[cfg(not(feature = "maud"))]
+#[test]
+fn disabled_maud_backend_selection_explains_missing_build_feature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = root.join("out");
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
+    let config = format!(
+        "[build]\nbackend='html'\n[dependencies]\n'@acme/kit'={{path={kit:?}, backend='maud'}}\n"
+    );
+    fixture::write(root.join("sofi.toml"), config).unwrap();
+    // Backend validation must precede even a read of the previous fingerprint.
+    fixture::create_dir(out.join("sofi-fingerprint.txt")).unwrap();
+    let error =
+        crate::build::sync_project(root, &out, None, crate::build::OutputMode::Plain).unwrap_err();
+    assert!(matches!(error, BuildError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "backend 'maud' requires the 'maud' Cargo feature; enable it on sofi in [build-dependencies]"
+    );
+    fixture::write(root.join("sofi.toml"), "[build]\nbackend='maud'\n[dependencies]\n").unwrap();
+    assert_eq!(
+        crate::build::sync_project(root, &out, None, crate::build::OutputMode::Plain)
+            .unwrap_err()
+            .to_string(),
+        error.to_string()
+    );
 }

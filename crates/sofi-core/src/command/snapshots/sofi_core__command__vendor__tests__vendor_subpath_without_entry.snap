@@ -1,0 +1,7 @@
+---
+source: crates/sofi-core/src/command/vendor.rs
+expression: vendor_report_snapshot(&report)
+---
+kit@1.0.0: 1 files written to static
+---
+"static/kit@1.0.0/button/filled-button.js" => Copy { from: "cache/kit@1.0.0/button/filled-button.js", guard_root: Some("static"), mode: Some(493) }

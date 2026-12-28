@@ -76,38 +76,31 @@ mod tests {
 
     #[test]
     fn a_detail_named_in_another_file_of_the_library_is_generated() {
-        // given an element whose file does not import `Go`, declared in types.d.ts
         let manifest = format!(
             r#"{{"modules": [{}, {}]}}"#,
             module("a.js", "x-a", &event("CustomEvent<Go>")),
             module("types.js", "x-t", &attribute("string")),
         );
 
-        // when the library is generated
         let text = generate(&manifest, &[("a.d.ts", ""), ("types.d.ts", TYPES)]);
 
-        // then `Go` is a struct and the event's detail
         assert!(text.contains("pub struct Go {"));
         assert!(text.contains("/// Detail: [`Go`]."));
     }
 
     #[test]
     fn a_detail_name_no_file_declares_stays_text() {
-        // given an event typed with a name nothing declares
         let manifest =
             format!(r#"{{"modules": [{}]}}"#, module("a.js", "x-a", &event("CustomEvent<Nope>")));
 
-        // when the library is generated
         let text = generate(&manifest, &[("a.d.ts", "")]);
 
-        // then no type is made and the text is kept
         assert!(!text.contains("struct Nope"));
         assert!(text.contains(r#"ty: "CustomEvent<Nope>""#));
     }
 
     #[test]
     fn a_detail_declared_by_two_files_is_not_guessed() {
-        // given two files that both declare `Go`, and an event in a third
         let manifest = format!(
             r#"{{"modules": [{}, {}, {}]}}"#,
             module("a.js", "x-a", &event("CustomEvent<Go>")),
@@ -115,7 +108,6 @@ mod tests {
             module("c.js", "x-c", &attribute("string")),
         );
 
-        // when the library is generated
         let text = generate(
             &manifest,
             &[
@@ -125,21 +117,18 @@ mod tests {
             ],
         );
 
-        // then neither is picked
         assert!(!text.contains("pub struct Go {"));
     }
 
     /// Two files of one library declare an interface `Config` with other fields.
     #[test]
     fn two_named_types_with_one_name_stay_apart() {
-        // given two elements, each typing `cfg` with its own `Config`
         let manifest = format!(
             r#"{{"modules": [{}, {}]}}"#,
             module("a.js", "x-a", &attribute("Config")),
             module("b.js", "x-b", &attribute("Config")),
         );
 
-        // when the library is generated
         let text = generate(
             &manifest,
             &[
@@ -148,7 +137,6 @@ mod tests {
             ],
         );
 
-        // then both are generated, the second under a fresh name
         assert!(text.contains("pub struct Config {\n    pub alpha: f64,"));
         assert!(text.contains("pub struct Config2 {\n    pub beta: String,"));
     }

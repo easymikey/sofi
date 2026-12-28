@@ -2,31 +2,62 @@
 
 use std::collections::BTreeMap;
 
-use proc_macro2::Ident;
+use proc_macro2::{Ident, TokenStream};
+use quote::quote;
 
 use crate::{
     assets::{Head, asset_helpers},
     engine::css,
 };
 
-/// Renders a bundle with its package modules, shared CSS vocabulary and embedded asset table.
+/// Emits the `sofi::ui!` binding for the typed Maud modules of a Cargo bundle.
 ///
-/// `modules` must contain generated Rust keyed by valid Rust module names. The
-/// asset names and serving settings follow the contract of [`asset_helpers`].
+/// Zero or multiple schemas produce a diagnostic only when the default is requested.
 ///
 /// # Errors
 ///
-/// Returns a syntax error for a malformed module name or if the `pretty`
-/// formatter cannot parse the generated helpers.
+/// Returns a syntax error for an invalid default module name.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi_codegen::{Head, HeadMarkup, OutputMode, engine::bundle_source};
-/// let head = Head {
-///     mode: OutputMode::Plain, markup: HeadMarkup::Text,
-///     prefix: "/ui", styles: &[], tags: &[],
-/// };
+/// let binding = sofi_codegen::engine::bundle_binding(&["lib_kit".into()])?;
+/// # Ok::<(), syn::Error>(())
+/// ```
+pub fn bundle_binding(schemas: &[String]) -> syn::Result<TokenStream> {
+    let body = match schemas {
+        [name] => {
+            let kit = syn::parse_str::<Ident>(name)?;
+            quote! {
+                $sofi::$binder!(crate::ui::#kit $(, $mode)?);
+                self::#kit::__sofi_schema!(@imports);
+            }
+        }
+        [] => quote! {
+            ::core::compile_error!("sofi::ui! requires a typed Maud schema; set backend = \"maud\" on a component library and regenerate ui.rs");
+        },
+        [first, ..] => {
+            let message = format!(
+                "sofi::ui! found multiple Maud schemas ({}); select one explicitly, e.g. mod ui {{ sofi::include_ui!(crate::ui::{first}); }} (append `, htmx` for strict checks)",
+                schemas.join(", ")
+            );
+            quote! { ::core::compile_error!(#message); }
+        }
+    };
+    Ok(crate::engine::ui_binding(&body))
+}
+
+/// Renders a Cargo bundle combining package modules, shared CSS tokens, and embedded assets.
+///
+/// # Errors
+///
+/// Returns a [`syn::Error`] if a module name is invalid or generated helpers fail to parse.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_codegen::{Head, HeadMarkup, OutputMode, engine::bundle_source};
+/// # let head = Head { mode: OutputMode::Plain, markup: HeadMarkup::Text, prefix: "/ui", styles: &[], tags: &[] };
 /// let source = bundle_source(&Default::default(), &[], head, (&[], "bundle.js"))?;
 /// syn::parse_file(&source)?;
 /// # Ok::<(), syn::Error>(())

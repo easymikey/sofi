@@ -11,11 +11,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// Shows a delayed spinner on stderr while `work` runs on the calling thread.
 ///
 /// Use a short, single-line label and leave stderr unlocked and quiet until this returns.
-pub(crate) fn during<T>(enabled: bool, label: &'static str, work: impl FnOnce() -> T) -> T {
-    if !enabled {
-        return work();
-    }
-
+pub(crate) fn during<T>(label: &'static str, work: impl FnOnce() -> T) -> T {
     thread::scope(|scope| {
         // Returning or unwinding drops the sender and wakes the spinner before the scope joins it.
         let (_running, stop) = mpsc::sync_channel(0);

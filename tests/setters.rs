@@ -21,6 +21,27 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::overwrite_in_place(
+        SlButton::new().id("old").title("keep").attr("ID", "new"),
+        SlButton::new().id("new").title("keep")
+    )]
+    #[case::remove_flag(
+        SlButton::new().attr("DiSaBlEd", "").disabled(false),
+        SlButton::new()
+    )]
+    #[case::merge_classes(
+        SlButton::new().attr("CLASS", "a").add_class("b"),
+        SlButton::new().attr("CLASS", "a b")
+    )]
+    fn matches_attribute_names_case_insensitively_for_ascii(
+        #[case] actual: SlButton,
+        #[case] expected: SlButton,
+    ) {
+        assert_eq!(actual, expected);
+        assert_ne!(SlButton::new().attr("É", 1).attr("é", 2), SlButton::new().attr("É", 2));
+    }
+
     #[test]
     fn numeric_setters_accept_integer_and_float_literals() {
         assert_eq!(

@@ -64,6 +64,34 @@ mod tests {
         assert!(!project.path().join("sofi.toml").exists());
     }
 
+    #[rstest::rstest]
+    #[case::registries(
+        "sofi.toml",
+        "registries = { one = { url = 'https://one.example', scopes = ['@one'] }, }\n"
+    )]
+    #[case::metadata("Cargo.toml", "[package.metadata]\nsofi = { dependencies = {}, }\n")]
+    fn inline_edit_adds_a_route_and_preserves_existing_settings(
+        #[case] filename: &str,
+        #[case] original: &str,
+    ) {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join(filename);
+        std::fs::write(&path, format!("# keep\n{original}")).unwrap();
+        let output =
+            registry_add(project.path(), "two", "https://two.example", &["--scope", "@two"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# keep\n"), "{text}");
+        let config =
+            sofi_core::config::Config::read(&path, &text, sofi_core::npmrc::Registries::default())
+                .unwrap();
+        let route = |name: &str| config.registries().of(&name.parse().unwrap()).url;
+        assert_eq!(route("@two/ui").as_str(), "https://two.example");
+        if filename == "sofi.toml" {
+            assert_eq!(route("@one/ui").as_str(), "https://one.example");
+        }
+    }
+
     #[test]
     fn registry_add_refuses_a_conflicting_scope_without_writing() {
         let project = tempfile::tempdir().unwrap();

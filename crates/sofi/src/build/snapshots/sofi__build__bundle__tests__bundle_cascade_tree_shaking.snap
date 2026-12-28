@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: code
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){globalThis.out=(0,t(r).alive)()}function r(e){Object.defineProperty(e,"alive",{enumerable:!0,get:()=>t});function t(){return`LIVE_BRANCH`}}t(n);

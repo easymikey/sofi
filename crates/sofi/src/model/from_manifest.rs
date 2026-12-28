@@ -23,8 +23,8 @@ use crate::{
     model::{
         eval::{analyze_arms_in_arena, analyze_ast_in_arena},
         typescript::{
-            TypeLookup, parse_type_in_arena, parse_typed_analysis_in, type_arguments,
-            union_members, unparen,
+            TypeLookup, TypedAnalysis, UnmodelledPresence, parse_type_in_arena,
+            parse_typed_analysis_in, type_arguments, union_members, unparen,
         },
         value_type::{has_host_member, split_host_arms, union_text},
     },
@@ -44,7 +44,9 @@ fn split<T>(items: impl Iterator<Item = Result<T, Diagnostic>>) -> (Vec<T>, Vec<
 /// The first item of each key, in order.
 fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
     items
-        .scan(crate::Seen::default(), |seen, item| Some(seen.record(key(&item)).then_some(item)))
+        .scan(crate::Seen::default(), |seen, item| {
+            Some(crate::record(seen, key(&item)).then_some(item))
+        })
         .flatten()
         .collect()
 }
@@ -93,16 +95,33 @@ fn is_public(privacy: Option<cem::Privacy>) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn elements(
     manifest: &Manifest,
     declarations: Option<&dyn declarations::DeclarationSource>,
 ) -> (Vec<Element>, Vec<Diagnostic>) {
+    project(manifest, declarations, Projection::Bindings)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Projection {
+    Bindings,
+    #[default]
+    Specifiers,
+}
+
+pub(crate) fn project(
+    manifest: &Manifest,
+    declarations: Option<&dyn declarations::DeclarationSource>,
+    projection: Projection,
+) -> (Vec<Element>, Vec<Diagnostic>) {
     let allocator = Allocator::default();
     let arena = declarations.map(|decls| decls.arena(&allocator));
+    let local_packages = manifest.local_packages();
     let eval_env = EvalEnv {
-        declarations: arena.as_ref().map(ArenaDeclarations::declarations),
         allocator: &allocator,
         arena: arena.as_ref(),
+        local_packages: Some(&local_packages),
     };
     let index = DeclarationIndex::new(manifest, eval_env);
     let definitions: std::collections::BTreeMap<&str, &str> = manifest
@@ -149,7 +168,7 @@ pub(crate) fn elements(
     let (elements, diagnostics): (Vec<_>, Vec<_>) = tagged
         .chain(registered)
         .scan(crate::Seen::default(), |seen_tags, candidate| {
-            Some(candidate_element(&index, seen_tags, &candidate))
+            Some(candidate_element(&index, seen_tags, &candidate, projection))
         })
         .unzip();
     (elements.into_iter().flatten().collect(), diagnostics.into_iter().flatten().collect())
@@ -166,30 +185,47 @@ fn candidate_element(
     index: &DeclarationIndex<'_, '_, '_>,
     seen_tags: &mut crate::Seen<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
+    projection: Projection,
 ) -> (Option<Element>, Vec<Diagnostic>) {
     let Ok(tag) = parsed else {
         let invalid = Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
-    if !seen_tags.record(tag.clone()) {
+    if !crate::record(seen_tags, tag.clone()) {
         let duplicate = Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);
     }
-    let members = members(index, path, declaration);
-    let (attributes, invalid) = split(
-        members.attributes.into_iter().map(|declared| attribute(tag, index.eval_env, &declared)),
-    );
-    let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependency_tags, bad_dependencies) = parsed_dependencies(tag, declaration);
+    if projection == Projection::Specifiers {
+        // A named slot reserves `Sized` before builder names, even without metadata.
+        let slots = declared_slots(&lineage(index, path, declaration));
+        let (slots, _) = checked_slots(tag, slots);
+        let module = Module::Path(ModulePath::new(import));
+        let element = Element { dependency_tags, slots, ..Element::new(tag.clone(), module) };
+        return (Some(element), bad_dependencies);
+    }
+    let members = members(index, path, declaration);
+    let reflected_types: std::collections::BTreeMap<*const cem::TypeText, AnalyzedType<'_, '_>> =
+        members
+            .properties
+            .iter()
+            .filter(|(_, _, member)| member.attribute.is_some())
+            .filter_map(|&(at, class, member)| {
+                let ty = member.ty.as_ref()?;
+                Some((std::ptr::from_ref(ty), analyze_type(index.eval_env, (at, class), ty)))
+            })
+            .collect();
+    let (attributes, invalid) = split(members.attributes.into_iter().map(|declared| {
+        let cached = declared.ty.and_then(|ty| reflected_types.get(&std::ptr::from_ref(ty)));
+        attribute(tag, index.eval_env, &declared, cached)
+    }));
+    let (slots, bad_slots) = checked_slots(tag, members.slots);
     let properties = |exposure: AttributeReflection| {
         members
             .properties
             .iter()
-            .filter(|(_, _, member)| match exposure {
-                AttributeReflection::PropertyOnly => member.attribute.is_none(),
-                AttributeReflection::ReflectedAttribute => member.attribute.is_some(),
-            })
-            .map(|(at, class, member)| property(index.eval_env, (at, class), member, exposure))
+            .filter(|(_, _, member)| matches_exposure(member, exposure))
+            .map(|&entry| property(index.eval_env, entry, exposure, &reflected_types))
             .collect()
     };
     let element = Element {
@@ -262,9 +298,9 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
 /// Stack-scoped Oxc arena + declaration index passed through lowering.
 #[derive(Clone, Copy)]
 struct EvalEnv<'ar, 'a> {
-    declarations: Option<&'a declarations::Declarations>,
     allocator: &'a Allocator,
     arena: Option<&'ar ArenaDeclarations<'a>>,
+    local_packages: Option<&'ar cem::LocalPackages<'ar>>,
 }
 
 /// Declarations by `(module path, name)` and by name alone.
@@ -293,7 +329,18 @@ impl<'ar, 'a, 'm> DeclarationIndex<'ar, 'a, 'm> {
         }
     }
 
+    fn is_local(&self, reference: &cem::Reference) -> bool {
+        self.eval_env
+            .local_packages
+            .map(|lp| lp.is_local(reference))
+            .unwrap_or_else(|| reference.package.is_none())
+    }
+
     fn resolve(&self, reference: &cem::Reference) -> Option<ModuleDeclaration<'m>> {
+        self.is_local(reference).then(|| self.resolve_local(reference)).flatten()
+    }
+
+    fn resolve_local(&self, reference: &cem::Reference) -> Option<ModuleDeclaration<'m>> {
         reference
             .module
             .as_ref()
@@ -422,6 +469,10 @@ fn cem_slot_key(item: &cem::Slot) -> SlotKey<'_> {
     if item.name.is_empty() { SlotKey::Default } else { SlotKey::Named(item.name.as_str()) }
 }
 
+fn declared_slots<'m>(lineage: &[ModuleDeclaration<'m>]) -> Vec<&'m cem::Slot> {
+    first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item))
+}
+
 fn members<'m>(
     index: &DeclarationIndex<'_, '_, 'm>,
     path: &'m str,
@@ -445,8 +496,7 @@ fn members<'m>(
             node.events.iter().map(move |event| (at, class, event))
         })
         .filter(|(_, _, event)| !event.name.is_empty());
-    let slots =
-        first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item));
+    let slots = declared_slots(&lineage);
     Members {
         attributes: first_by(attributes, |declared| declared.name),
         properties,
@@ -468,15 +518,34 @@ fn members<'m>(
 }
 
 /// The scope that resolves names in `ty`, declared on `class` in manifest module `path`.
-fn type_scope<'p>(
-    declarations: Option<&'p declarations::Declarations>,
+fn type_scope<'p, 'ar: 'p, 'a: 'p>(
+    env: EvalEnv<'ar, 'a>,
     (path, class): (&str, &'p str),
     ty: &'p cem::TypeText,
 ) -> Option<TypeLookup<'p>> {
-    declarations.map(|declarations| {
+    env.arena.map(|arena| {
+        let declarations = arena.declarations();
         TypeLookup::new(declarations, declarations.entry(path), &ty.references)
             .for_declaration(class)
+            .with_local_packages(env.local_packages)
     })
+}
+
+/// Single-pass type scope and evaluation result shared between a reflected
+/// field's attribute and property lowering.
+struct AnalyzedType<'p, 'a> {
+    scope: Option<TypeLookup<'p>>,
+    typed: TypedAnalysis<'a>,
+}
+
+fn analyze_type<'p, 'ar: 'p, 'a: 'p>(
+    env: EvalEnv<'ar, 'a>,
+    site: (&str, &'p str),
+    ty: &'p cem::TypeText,
+) -> AnalyzedType<'p, 'a> {
+    let scope = type_scope(env, site, ty);
+    let typed = parse_typed_analysis_in(env.allocator, env.arena, ty, scope.as_ref());
+    AnalyzedType { scope, typed }
 }
 
 fn event(env: EvalEnv<'_, '_>, site: (&str, &str), event: &cem::Event) -> Event {
@@ -501,7 +570,7 @@ fn detail_shape(
     ty: &cem::TypeText,
     text: &str,
 ) -> Option<JsonShape> {
-    let scope = type_scope(env.declarations, site, ty).map(TypeLookup::in_package);
+    let scope = type_scope(env, site, ty).map(TypeLookup::in_package);
     let (ast, source) = parse_type_in_arena(env.allocator, text)?;
     let custom_args: Option<Vec<&TSType<'_>>> =
         union_members(ast).into_iter().map(custom_event_argument).collect();
@@ -519,69 +588,87 @@ fn detail_shape(
         .flatten()
 }
 
+fn matches_exposure(member: &cem::Member, exposure: AttributeReflection) -> bool {
+    match exposure {
+        AttributeReflection::PropertyOnly => member.attribute.is_none(),
+        AttributeReflection::ReflectedAttribute => member.attribute.is_some(),
+    }
+}
+
 fn property(
     env: EvalEnv<'_, '_>,
-    site: (&str, &str),
-    member: &cem::Member,
+    (at, class, member): (&str, &str, &cem::Member),
     exposure: AttributeReflection,
+    reflected: &std::collections::BTreeMap<*const cem::TypeText, AnalyzedType<'_, '_>>,
 ) -> Property {
     let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
     let access = if member.readonly { Access::ReadOnly } else { Access::ReadWrite };
     let ty = member
         .ty
         .as_ref()
-        .map(|ty| property_type(env, site, ty))
+        .map(|ty| {
+            reflected
+                .get(&std::ptr::from_ref(ty))
+                .map(property_from_analysis)
+                .unwrap_or_else(|| property_type(env, (at, class), ty))
+        })
         .unwrap_or(JsPropertyType::Untyped);
     Property::new(member.name.clone(), text.trim().to_owned(), (exposure, access), ty)
 }
 
-/// Preserves presence and treats an unmodelled type with a host part as JS-only.
 fn property_type(env: EvalEnv<'_, '_>, site: (&str, &str), ty: &cem::TypeText) -> JsPropertyType {
-    let scope = type_scope(env.declarations, site, ty);
-    let typed = parse_typed_analysis_in(env.allocator, env.arena, ty, scope.as_ref());
+    let analyzed = analyze_type(env, site, ty);
+    property_from_analysis(&analyzed)
+}
+
+/// Preserves presence and treats an unmodelled type with a host part as JS-only.
+fn property_from_analysis(analyzed: &AnalyzedType<'_, '_>) -> JsPropertyType {
+    let typed = &analyzed.typed;
     if let Some(allowed) = typed.only_nullish {
-        let fallback = (!typed.effective.kind.is_unknown()).then(|| Box::new(typed.effective));
+        let fallback = (typed.effective.kind.unmodelled().is_none())
+            .then(|| Box::new(typed.effective.clone()));
         return JsPropertyType::OnlyNullish { allowed, fallback };
     }
-    match typed.effective.kind {
-        ValueKind::JsOnly(host) => JsPropertyType::JsOnly {
-            host,
-            nullish: typed.effective.nullish,
-            required_value: typed.required_value,
-        },
+    match &typed.effective.kind {
+        ValueKind::JsOnly(host) => {
+            let (nullish, required_value) = typed.presence.into_ir_fields();
+            JsPropertyType::JsOnly { host: host.clone(), nullish, required_value }
+        }
         ValueKind::Unknown(unmodelled) => unmodelled_property_type(
-            unmodelled,
+            unmodelled.clone(),
             typed.declared_ast,
-            (typed.effective.nullish, typed.required_value),
-            scope.as_ref(),
+            typed.presence,
+            analyzed.scope.as_ref(),
         ),
         ValueKind::String
         | ValueKind::Number
         | ValueKind::Boolean
         | ValueKind::Union(_)
         | ValueKind::Alias { .. }
-        | ValueKind::Json(_) => JsPropertyType::Modelled(typed.effective),
+        | ValueKind::Json(_) => JsPropertyType::Modelled(typed.effective.clone()),
     }
 }
 
 fn unmodelled_property_type<'a>(
     unmodelled: String,
     declared_ast: Option<(&'a TSType<'a>, &'a str)>,
-    (nullish, required_value): (Nullish, bool),
+    presence: UnmodelledPresence,
     scope: Option<&TypeLookup<'_>>,
 ) -> JsPropertyType {
     let has_host =
         !unmodelled.is_empty() && declared_ast.is_some_and(|(ast, _)| has_host_member(ast, scope));
     if has_host {
+        let (nullish, required_value) = presence.into_ir_fields();
         return JsPropertyType::JsOnly {
             host: HostValue { kind: HostKind::Opaque, text: unmodelled },
             nullish,
             required_value,
         };
     }
-    if unmodelled.is_empty() && nullish == Nullish::Neither {
+    if unmodelled.is_empty() && !matches!(presence, UnmodelledPresence::Nullable(_)) {
         return JsPropertyType::Untyped;
     }
+    let (nullish, required_value) = presence.into_ir_fields();
     JsPropertyType::Unmodelled { text: unmodelled, nullish, required_value }
 }
 
@@ -598,10 +685,11 @@ struct DeclaredAttribute<'m> {
 
 /// `declared.at` is the manifest module declaring the attribute; named types are
 /// looked up from its declaration file.
-fn attribute(
+fn attribute<'a>(
     tag: &TagName,
-    env: EvalEnv<'_, '_>,
+    env: EvalEnv<'_, 'a>,
     declared: &DeclaredAttribute<'_>,
+    cached: Option<&AnalyzedType<'_, 'a>>,
 ) -> Result<Attribute, Diagnostic> {
     let &DeclaredAttribute { at, class, name, description, ty, default, deprecated } = declared;
     let name = parse_markup_name(tag, name)?;
@@ -610,9 +698,15 @@ fn attribute(
         .filter(|text| !matches!(*text, "" | "undefined" | "null"))
         .map(str::to_owned);
     // Untyped: any string, server render needs it.
-    let (ty, dropped) = ty.map(|ty| typed_attribute(env, (at, class), ty)).unwrap_or_else(|| {
-        (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
-    });
+    let (ty, dropped) = ty
+        .map(|ty| {
+            cached
+                .map(|analyzed| attribute_from_analysis(env, analyzed))
+                .unwrap_or_else(|| typed_attribute(env, (at, class), ty))
+        })
+        .unwrap_or_else(|| {
+            (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
+        });
     Ok(Attribute {
         name,
         description: description.cloned(),
@@ -623,24 +717,33 @@ fn attribute(
     })
 }
 
-/// The type of an attribute typed `ty`, and the host part of it that server
-/// render drops, computed directly over parsed union arms without string re-parsing.
 fn typed_attribute(
     env: EvalEnv<'_, '_>,
     site: (&str, &str),
     ty: &cem::TypeText,
 ) -> (ValueType, Option<String>) {
-    let scope = type_scope(env.declarations, site, ty);
-    let typed = parse_typed_analysis_in(env.allocator, env.arena, ty, scope.as_ref());
-    let first = typed.effective;
+    let analyzed = analyze_type(env, site, ty);
+    attribute_from_analysis(env, &analyzed)
+}
+
+/// The type of an attribute from its analyzed representation, and the host part
+/// of it that server render drops, computed directly over parsed union arms
+/// without string re-parsing.
+fn attribute_from_analysis<'a>(
+    env: EvalEnv<'_, 'a>,
+    analyzed: &AnalyzedType<'_, 'a>,
+) -> (ValueType, Option<String>) {
+    let first = &analyzed.typed.effective;
     let rescued = first
         .kind
-        .is_unknown()
-        .then_some(typed.declared_ast)
+        .unmodelled()
+        .is_some()
+        .then_some(analyzed.typed.declared_ast)
         .flatten()
-        .and_then(|(ast, source)| rescue_non_host_arms(ast, source, env, scope.as_ref()))
-        .filter(|(kept, _)| !kept.kind.is_unknown());
-    let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
+        .and_then(|(ast, source)| rescue_non_host_arms(ast, source, env, analyzed.scope.as_ref()))
+        .filter(|(kept, _)| kept.kind.unmodelled().is_none());
+    let (parsed, dropped) =
+        rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or_else(|| (first.clone(), None));
     // Nothing renderable: server render treats it as any unmodelled type.
     let kind = match parsed.kind {
         ValueKind::JsOnly(host) => ValueKind::Unknown(host.text),
@@ -717,165 +820,162 @@ pub(in crate::model) fn noted(
 
 #[cfg(test)]
 mod tests {
-    use sofi_codegen::ir::{Access, ValueKind};
+    use std::path::Path;
 
-    use crate::{manifest::cem::Manifest, model::from_manifest::elements};
+    use sofi_codegen::ir::{Access, Element, ValueKind};
+    use sofi_types::codegen::Diagnostic;
+
+    use crate::{
+        manifest::{
+            cem::Manifest,
+            declarations::{self, DeclarationSource, Declarations},
+        },
+        model::from_manifest::elements,
+    };
+
+    fn elements_from(
+        json: &str,
+        declarations: Option<&dyn DeclarationSource>,
+    ) -> (Vec<Element>, Vec<Diagnostic>) {
+        let manifest: Manifest = serde_json::from_str(json).unwrap();
+        elements(&manifest, declarations)
+    }
 
     #[test]
     fn inherits_members_and_parents() {
-        let json = r#"{"modules": [
-            {"path": "base.js", "declarations": [
-                {"name": "Base", "superclass": {"name": "Sub", "module": "sub.js"},
-                 "attributes": [{"name": "size"}, {"name": "kind", "type": {"text": "number"}}]},
-                {"name": "Lit", "superclass": {"name": "LitElement", "package": "lit"}}
-            ]},
-            {"path": "mixin.js", "declarations": [
-                {"name": "Focusable", "members": [
-                    {"kind": "field", "name": "tabbable", "attribute": "tabbable", "type": {"text": "boolean"}}
+        let (elements, _) = elements_from(
+            r#"{"modules": [
+                {"path": "base.js", "declarations": [
+                    {"name": "Base", "superclass": {"name": "Sub", "module": "sub.js"},
+                     "attributes": [{"name": "size"}, {"name": "kind", "type": {"text": "number"}}]},
+                    {"name": "Lit", "superclass": {"name": "LitElement", "package": "lit"}}
+                ]},
+                {"path": "mixin.js", "declarations": [
+                    {"name": "Focusable", "members": [
+                        {"kind": "field", "name": "tabbable", "attribute": "tabbable", "type": {"text": "boolean"}}
+                    ]}
+                ]},
+                {"path": "sub.js", "declarations": [
+                    {"name": "Sub", "customElement": true, "tagName": "x-sub",
+                     "superclass": {"name": "Base", "module": "base.js"},
+                     "mixins": [{"name": "Focusable", "module": "mixin.js"}, {"name": "Missing"}],
+                     "attributes": [{"name": "kind", "type": {"text": "boolean"}}],
+                     "members": [
+                        {"kind": "field", "name": "label", "attribute": "label", "description": "Label."},
+                        {"kind": "field", "name": "secret", "attribute": "secret", "privacy": "private"},
+                        {"kind": "field", "name": "shared", "attribute": "shared", "static": true}
+                     ]}
                 ]}
-            ]},
-            {"path": "sub.js", "declarations": [
-                {"name": "Sub", "customElement": true, "tagName": "x-sub",
-                 "superclass": {"name": "Base", "module": "base.js"},
-                 "mixins": [{"name": "Focusable", "module": "mixin.js"}, {"name": "Missing"}],
-                 "attributes": [{"name": "kind", "type": {"text": "boolean"}}],
-                 "members": [
-                    {"kind": "field", "name": "label", "attribute": "label", "description": "Label."},
-                    {"kind": "field", "name": "secret", "attribute": "secret", "privacy": "private"},
-                    {"kind": "field", "name": "shared", "attribute": "shared", "static": true}
-                 ]}
-            ]}
-        ]}"#;
-        let manifest = serde_json::from_str::<Manifest>(json).ok();
-        let elements =
-            manifest.as_ref().map(|manifest| elements(manifest, None).0).unwrap_or_default();
+            ]}"#,
+            None,
+        );
         assert_eq!(elements.len(), 1);
-        let element = &elements.first().map(|e| &e.attributes);
-        let names: Vec<_> = element
-            .iter()
-            .flat_map(|attributes| attributes.iter().map(|a| a.name.as_str()))
-            .collect();
+        let attributes = &elements[0].attributes;
+        let names: Vec<_> = attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["kind", "label", "size", "tabbable"]);
-        let first = element.and_then(|attributes| attributes.first());
-        assert_eq!(first.map(|a| &a.ty.kind), Some(&ValueKind::Boolean));
-        let second = element.and_then(|attributes| attributes.get(1));
-        assert_eq!(second.and_then(|a| a.description.as_deref()), Some("Label."));
+        assert_eq!(attributes[0].ty.kind, ValueKind::Boolean);
+        assert_eq!(attributes[1].description.as_deref(), Some("Label."));
     }
 
     #[test]
     fn superclass_reaches_a_shared_mixin_before_direct_mixins() {
-        let json = r#"{"modules": [{"path": "a.js", "declarations": [
-            {"name": "Child", "customElement": true, "tagName": "x-child",
-             "superclass": {"name": "Base"}, "mixins": [{"name": "Direct"}, {"name": "Shared"}]},
-            {"name": "Base", "mixins": [{"name": "Shared"}], "attributes": [{"name": "base"}]},
-            {"name": "Shared", "superclass": {"name": "Child"},
-             "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
-            {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
-        ]}]}"#;
-        let manifest = serde_json::from_str::<Manifest>(json).unwrap();
-        let (elements, _) = elements(&manifest, None);
-        let attributes = &elements.first().unwrap().attributes;
-        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        let (elements, _) = elements_from(
+            r#"{"modules": [{"path": "a.js", "declarations": [
+                {"name": "Child", "customElement": true, "tagName": "x-child",
+                 "superclass": {"name": "Base"}, "mixins": [{"name": "Direct"}, {"name": "Shared"}]},
+                {"name": "Base", "mixins": [{"name": "Shared"}], "attributes": [{"name": "base"}]},
+                {"name": "Shared", "superclass": {"name": "Child"},
+                 "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
+                {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
+            ]}]}"#,
+            None,
+        );
+        let attributes = &elements[0].attributes;
+        let names: Vec<_> = attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["base", "common", "shared", "direct"]);
-        assert_eq!(attributes.get(1).map(|a| &a.ty.kind), Some(&ValueKind::Number));
+        assert_eq!(attributes[1].ty.kind, ValueKind::Number);
     }
 
-    fn ancestor(id: usize) -> String {
-        let parent = id + 1;
+    fn ancestor_json(id: usize) -> String {
+        let next = id + 1;
         format!(
-            r#"{{"name":"C{id}","superclass":{{"name":"C{parent}"}},
-                    "mixins":[{{"name":"Shared"}}]}}"#
+            r#"{{"name":"C{id}","superclass":{{"name":"C{next}"}},"mixins":[{{"name":"Shared"}}]}}"#
         )
     }
 
     #[test]
     fn deep_superclass_chain_resumes_pending_mixins_without_recursion() {
-        let ancestors = (1..8192).map(ancestor).collect::<Vec<_>>().join(",");
+        let ancestors = (1..8192).map(ancestor_json).collect::<Vec<_>>().join(",");
         let source = format!(
             r#"{{"modules":[{{"path":"a.js","declarations":[
-            {{"name":"Child","customElement":true,"tagName":"x-child","superclass":{{"name":"C1"}}}},
-            {ancestors},
-            {{"name":"Shared","attributes":[{{"name":"tail"}}]}},
-            {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
-        ]}}]}}"#
+                {{"name":"Child","customElement":true,"tagName":"x-child","superclass":{{"name":"C1"}}}},
+                {ancestors},
+                {{"name":"Shared","attributes":[{{"name":"tail"}}]}},
+                {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
+            ]}}]}}"#
         );
-        let manifest = serde_json::from_str::<Manifest>(&source).unwrap();
-        let (elements, _) = elements(&manifest, None);
-        let attributes = &elements.first().unwrap().attributes;
-        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        let (elements, _) = elements_from(&source, None);
+        let names: Vec<_> = elements[0].attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["inherited", "tail"]);
     }
 
     #[test]
     fn a_parents_mixin_contributes_to_the_child() {
-        let json = r#"{"modules": [{"path": "a.js", "declarations": [
-            {"name": "M", "members": [
-                {"kind": "field", "name": "tabbable", "attribute": "tabbable"}
-            ]},
-            {"name": "B", "superclass": {"name": "A", "module": "a.js"},
-             "mixins": [{"name": "M", "module": "a.js"}],
-             "attributes": [{"name": "size"}]},
-            {"name": "A", "customElement": true, "tagName": "x-a",
-             "superclass": {"name": "B", "module": "a.js"}}
-        ]}]}"#;
-        let manifest = serde_json::from_str::<Manifest>(json).ok();
-        let elements =
-            manifest.as_ref().map(|manifest| elements(manifest, None).0).unwrap_or_default();
-        let names: Vec<_> = elements
-            .first()
-            .iter()
-            .flat_map(|element| element.attributes.iter().map(|a| a.name.as_str()))
-            .collect();
+        let (elements, _) = elements_from(
+            r#"{"modules": [{"path": "a.js", "declarations": [
+                {"name": "M", "members": [
+                    {"kind": "field", "name": "tabbable", "attribute": "tabbable"}
+                ]},
+                {"name": "B", "superclass": {"name": "A", "module": "a.js"},
+                 "mixins": [{"name": "M", "module": "a.js"}],
+                 "attributes": [{"name": "size"}]},
+                {"name": "A", "customElement": true, "tagName": "x-a",
+                 "superclass": {"name": "B", "module": "a.js"}}
+            ]}]}"#,
+            None,
+        );
+        let names: Vec<_> = elements[0].attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["size", "tabbable"]);
     }
 
-    /// The slots of the first element of `json`, as their debug text.
-    fn slots_of(json: &str) -> Result<Vec<String>, serde_json::Error> {
-        let manifest = serde_json::from_str::<Manifest>(json)?;
-        Ok(elements(&manifest, None)
-            .0
-            .first()
-            .iter()
-            .flat_map(|element| element.slots.iter().map(|slot| format!("{slot:?}")))
-            .collect())
-    }
-
-    #[test]
-    fn a_subclass_keeps_the_slots_it_inherits() {
-        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+    #[rstest::rstest]
+    #[case::shadowed_and_inherited(
+        r#"{"modules": [{"path": "a.js", "declarations": [
             {"name": "Base", "slots": [{"name": "header"}, {"name": ""}]},
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
              "superclass": {"name": "Base", "module": "a.js"},
              "slots": [{"name": "footer"}, {"name": "header", "description": "Shadowed."}]}
-        ]}]}"#;
-        assert_eq!(
-            slots_of(json).unwrap(),
-            [
-                r#"Named { name: "footer", description: None }"#,
-                r#"Named { name: "header", description: Some("Shadowed.") }"#,
-                "Default",
-            ]
-        );
-        let bare = r#"{"modules": [{"path": "a.js", "declarations": [
+        ]}]}"#,
+        &[
+            r#"Named { name: "footer", description: None }"#,
+            r#"Named { name: "header", description: Some("Shadowed.") }"#,
+            "Default",
+        ],
+    )]
+    #[case::inherited_only(
+        r#"{"modules": [{"path": "a.js", "declarations": [
             {"name": "Base", "slots": [{"name": "header"}]},
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
              "superclass": {"name": "Base", "module": "a.js"}}
-        ]}]}"#;
-        assert_eq!(slots_of(bare).unwrap(), [r#"Named { name: "header", description: None }"#]);
-    }
-
-    #[test]
-    fn no_slot_in_the_lineage_leaves_the_default_one() {
-        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+        ]}]}"#,
+        &[r#"Named { name: "header", description: None }"#],
+    )]
+    #[case::none_uses_default(
+        r#"{"modules": [{"path": "a.js", "declarations": [
             {"name": "Base"},
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
              "superclass": {"name": "Base", "module": "a.js"}}
-        ]}]}"#;
-        assert_eq!(slots_of(json).unwrap(), ["Default"]);
+        ]}]}"#,
+        &["Default"],
+    )]
+    fn subclass_slot_inheritance(#[case] json: &str, #[case] expected: &[&str]) {
+        let slots: Vec<_> =
+            elements_from(json, None).0[0].slots.iter().map(|slot| format!("{slot:?}")).collect();
+        assert_eq!(slots, expected);
     }
 
     #[rstest::rstest]
-    #[case::public_included("public", &["shown"], &["shownAttr"], &["act"])]
+    #[case::public_included("public", &["shown"], &["shown-attr"], &["act"])]
     #[case::protected_excluded("protected", &[], &[], &[])]
     #[case::private_excluded("private", &[], &[], &[])]
     fn member_privacy_filters_fields_attributes_and_methods_consistently(
@@ -891,22 +991,79 @@ mod tests {
                 {{"kind":"method","name":"act","privacy":"{privacy}"}}
             ]}}]}}]}}"#
         );
-        let manifest: Manifest = serde_json::from_str(&json).unwrap();
-        let (elements, diagnostics) = elements(&manifest, None);
+        let (elements, diagnostics) = elements_from(&json, None);
         assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
         let el = &elements[0];
         let props: Vec<_> = el.properties.iter().map(|p| p.name.as_str()).collect();
         let attrs: Vec<_> = el.attributes.iter().map(|a| a.name.as_str()).collect();
         let methods: Vec<_> = el.methods.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(props, expected_props);
-        if privacy == "public" {
-            assert_eq!(attrs, ["shown-attr"]);
-            assert!(
-                el.reflected_properties.iter().all(|p| p.effective_access() == Access::ReadOnly)
-            );
-        } else {
-            assert_eq!(attrs, expected_attrs);
-        }
+        assert_eq!(attrs, expected_attrs);
         assert_eq!(methods, expected_methods);
+        assert_eq!(el.reflected_properties.len(), expected_attrs.len());
+        assert!(el.reflected_properties.iter().all(|p| p.effective_access() == Access::ReadOnly));
+    }
+
+    #[rstest::fixture]
+    fn external_vs_local_manifest() -> &'static str {
+        r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Base",
+             "attributes": [{"name": "base-attr"}],
+             "members": [{"kind": "field", "name": "baseProp", "type": {"text": "string"}}]},
+            {"name": "Mixin",
+             "attributes": [{"name": "mixin-attr"}],
+             "members": [{"kind": "field", "name": "mixinProp", "type": {"text": "boolean"}}]},
+            {"name": "ExternalChild", "customElement": true, "tagName": "x-external",
+             "superclass": {"name": "Base", "package": "other"},
+             "mixins": [{"name": "Mixin", "package": "other"}]},
+            {"name": "LocalChild", "customElement": true, "tagName": "x-local",
+             "superclass": {"name": "Base"},
+             "mixins": [{"name": "Mixin"}]}
+        ]}]}"#
+    }
+
+    #[rstest::rstest]
+    #[case::external("x-external", &[], &[])]
+    #[case::local("x-local", &["base-attr", "mixin-attr"], &["baseProp", "mixinProp"])]
+    fn external_superclass_and_mixin_do_not_resolve_to_local_declarations(
+        external_vs_local_manifest: &str,
+        #[case] tag: &str,
+        #[case] expected_attrs: &[&str],
+        #[case] expected_props: &[&str],
+    ) {
+        let (elements, diagnostics) = elements_from(external_vs_local_manifest, None);
+        assert_eq!(diagnostics, []);
+        let el = elements.iter().find(|e| e.tag.as_str() == tag).unwrap();
+        let attrs: Vec<_> = el.attributes.iter().map(|a| a.name.as_str()).collect();
+        let props: Vec<_> = el.properties.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(attrs, expected_attrs);
+        assert_eq!(props, expected_props);
+    }
+
+    #[test]
+    fn reflected_field_shares_analysis_and_respects_attribute_override() {
+        let nowhere = |_: &str| declarations::Resolution::Nowhere(None);
+        let defs = declarations::parse("export type Choice<T> = T;", nowhere);
+        let package =
+            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let (elements, diagnostics) = elements_from(
+            r#"{"modules": [{"path": "a.js", "declarations": [
+                {"name": "Card", "customElement": true, "tagName": "x-card",
+                 "attributes": [{"name": "anchor", "type": {"text": "string"}}],
+                 "members": [
+                    {"kind": "field", "name": "placement", "attribute": "placement",
+                     "type": {"text": "Choice<'top' | 'bottom'> | HTMLElement"}},
+                    {"kind": "field", "name": "anchor", "attribute": "anchor",
+                     "type": {"text": "Choice<'left' | 'right'> | HTMLElement"}}
+                 ]}
+            ]}]}"#,
+            Some(&package),
+        );
+        assert_eq!(diagnostics, []);
+        let card = &elements[0];
+        insta::assert_debug_snapshot!(
+            "reflected_field_shares_analysis",
+            (&card.attributes, &card.reflected_properties)
+        );
     }
 }

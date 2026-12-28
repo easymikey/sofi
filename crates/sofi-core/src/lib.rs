@@ -47,7 +47,7 @@ mod stack;
 use core::fmt;
 
 #[cfg(feature = "cli")]
-pub use cli::{Cli, Round, Subcommand, execute};
+pub use cli::{Round, execute};
 #[cfg(feature = "cli")]
 pub use command::Command;
 #[cfg(feature = "cli")]
@@ -74,10 +74,10 @@ fn write_separated(
     items: &[impl fmt::Display],
     separator: &str,
 ) -> fmt::Result {
-    let mut prefix = "";
-    for item in items {
-        write!(f, "{prefix}{item}")?;
-        prefix = separator;
+    let Some((first, rest)) = items.split_first() else { return Ok(()) };
+    write!(f, "{first}")?;
+    for item in rest {
+        write!(f, "{separator}{item}")?;
     }
     Ok(())
 }

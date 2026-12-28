@@ -40,30 +40,25 @@ fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "leptos")]
-    use std::path::Path;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use rstest::rstest;
     use sofi_test_common::fixture;
 
     #[cfg(feature = "leptos")]
-    use crate::ui_kit::{LIBRARY, unresolved};
-    use crate::ui_kit::{generated_text, library, manifest};
+    use crate::ui_kit::unresolved;
+    use crate::ui_kit::{LIBRARY, generated_text, library, manifest};
 
     #[test]
     fn no_node_modules_exists_above_the_library() {
-        // given the library directory
         let dir = library().unwrap();
 
-        // when every directory above it is searched
         let node_modules_dirs = dir
             .ancestors()
             .map(|ancestor| ancestor.join("node_modules"))
             .filter(|candidate| fixture::exists(candidate).unwrap())
             .collect::<Vec<_>>();
 
-        // then none holds a node_modules
         assert_eq!(node_modules_dirs, Vec::<PathBuf>::new());
     }
 
@@ -71,20 +66,6 @@ mod tests {
     fn html_generation_holds_every_component() {
         let manifest = manifest().unwrap();
         insta::assert_snapshot!(generated_text(&manifest).unwrap());
-    }
-
-    #[rstest]
-    #[case::badge("pub struct UiBadge(")]
-    #[case::button("pub struct UiButton(")]
-    #[case::card("pub struct UiCard(")]
-    #[case::list("pub struct UiList(")]
-    #[case::own_package_type_enum("pub enum Size {")]
-    #[case::own_package_type_use("pub fn size(self, size: impl Into<Option<Size>>) -> Self")]
-    #[case::library_interface_struct("pub struct PressDetail {")]
-    #[case::library_interface_detail("/// Detail: [`PressDetail`].")]
-    fn the_generated_html_holds(#[case] needle: &str) {
-        let text = generated_text(&manifest().unwrap()).unwrap();
-        assert!(text.contains(needle), "{needle}");
     }
 
     #[cfg(feature = "leptos")]
@@ -96,5 +77,13 @@ mod tests {
             unresolved(&manifest).unwrap(),
             ["<ui-card> property header: type \"TemplateResult\" is not modelled"]
         );
+    }
+
+    #[rstest]
+    #[case::absolute(manifest().unwrap())]
+    #[case::climbing_with_dotdot(Path::new(LIBRARY).join("dist/custom-elements.json"))]
+    fn html_resolves_attributes_without_reading_property_only_types(#[case] manifest: PathBuf) {
+        let generated = sofi::html::Elements::new(manifest).generate().unwrap();
+        assert!(!generated.diagnostics().any(|d| matches!(d, sofi::Diagnostic::Unresolved { .. })));
     }
 }

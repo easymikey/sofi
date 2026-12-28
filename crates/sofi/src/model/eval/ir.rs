@@ -1,7 +1,7 @@
 //! Evaluated types, structural keys and union and intersection normalization.
 
 use core::fmt::{self, Write as _};
-use std::{collections::BTreeMap, path::Path, rc::Rc};
+use std::{borrow::Cow, collections::BTreeMap, path::Path, rc::Rc};
 
 use oxc_ast::ast::TSType;
 use oxc_ecmascript::StringToNumber as _;
@@ -14,46 +14,73 @@ use sofi_codegen::ir::{
 
 use crate::model::{
     eval::{
-        EnvFrame, EvalScope,
+        EnvFrame, EvalScope, EvalState, record_cutoff,
         references::EvalChain,
         template::{self, TemplatePattern},
+        tick_state,
     },
+    typescript::TypeLookup,
     value_type::write_separated,
 };
 
 const MAX_KEY_DEPTH: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(in crate::model::eval) struct NumKey(pub(in crate::model::eval) u64);
+pub(in crate::model::eval) struct NumKey(u64);
 
-pub(in crate::model::eval) fn number_literal<'a>(value: f64) -> EvalType<'a> {
-    if !value.is_finite() {
-        return EvalType::Unknown;
+impl NumKey {
+    pub(in crate::model::eval) fn new(value: f64) -> Option<Self> {
+        value.is_finite().then_some(value).map(canonical_bits).map(Self)
     }
-    EvalType::NumberLit { text: value.to_js_string(), key: NumKey::from(value), label: None }
+
+    pub(in crate::model::eval) fn parse(text: &str) -> Option<Self> {
+        finite_number(text).and_then(Self::new)
+    }
+
+    pub(in crate::model::eval) const fn bits(self) -> u64 {
+        self.0
+    }
+
+    pub(in crate::model::eval) const fn as_f64(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+
+    pub(in crate::model::eval) fn to_js_string(self) -> String {
+        self.as_f64().to_js_string()
+    }
 }
 
-impl From<f64> for NumKey {
-    fn from(value: f64) -> Self {
-        match value {
-            0.0 => Self(0),
-            other => Self(other.to_bits()),
-        }
+fn canonical_bits(value: f64) -> u64 {
+    if value == 0.0 { 0 } else { value.to_bits() }
+}
+
+pub(in crate::model::eval) fn number_literal<'a>(value: f64) -> EvalType<'a> {
+    match NumKey::new(value) {
+        Some(key) => EvalType::NumberLit { text: key.to_js_string(), key, label: None },
+        None => EvalType::Unknown,
     }
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(in crate::model::eval) struct PropKey {
-    pub(in crate::model::eval) name: String,
-    pub(in crate::model::eval) is_numeric: bool,
+pub(in crate::model::eval) enum PropKey {
+    String(String),
+    Number(NumKey),
 }
 
-pub(in crate::model::eval) fn prop_key_string(name: String) -> PropKey {
-    PropKey { name, is_numeric: false }
-}
+impl PropKey {
+    pub(in crate::model::eval) fn name(&self) -> Cow<'_, str> {
+        match self {
+            Self::String(name) => Cow::Borrowed(name),
+            Self::Number(key) => Cow::Owned(key.to_js_string()),
+        }
+    }
 
-pub(in crate::model::eval) fn prop_key_numeric(name: String) -> PropKey {
-    PropKey { name, is_numeric: true }
+    pub(in crate::model::eval) fn into_name(self) -> String {
+        match self {
+            Self::String(name) => name,
+            Self::Number(key) => key.to_js_string(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -64,8 +91,8 @@ impl TryFrom<&EvalType<'_>> for PropKey {
 
     fn try_from(ty: &EvalType<'_>) -> Result<Self, Self::Error> {
         match ty {
-            EvalType::StringLit { value, .. } => Ok(prop_key_string(value.clone())),
-            EvalType::NumberLit { text, .. } => Ok(prop_key_numeric(text.clone())),
+            EvalType::StringLit { value, .. } => Ok(Self::String(value.clone())),
+            EvalType::NumberLit { key, .. } => Ok(Self::Number(*key)),
             EvalType::Never
             | EvalType::Null
             | EvalType::Undefined
@@ -93,10 +120,9 @@ impl TryFrom<&EvalType<'_>> for PropKey {
 
 impl From<&PropKey> for EvalType<'_> {
     fn from(key: &PropKey) -> Self {
-        let numeric = key.is_numeric.then(|| finite_number(&key.name)).flatten();
-        match numeric {
-            Some(num) => Self::NumberLit { text: key.name.clone(), key: num.into(), label: None },
-            None => Self::StringLit { value: key.name.clone(), label: None },
+        match key {
+            PropKey::String(v) => Self::StringLit { value: v.clone(), label: None },
+            PropKey::Number(n) => Self::NumberLit { text: n.to_js_string(), key: *n, label: None },
         }
     }
 }
@@ -110,21 +136,21 @@ pub(in crate::model::eval) enum FieldBody<'a> {
 #[derive(Clone, Debug)]
 pub(in crate::model::eval) struct AstField<'a> {
     pub(in crate::model::eval) key: PropKey,
-    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) presence: Presence,
     pub(in crate::model::eval) body: FieldBody<'a>,
 }
 
 #[derive(Clone, Debug)]
 pub(in crate::model::eval) struct ComputedField<'a> {
     pub(in crate::model::eval) key: PropKey,
-    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) presence: Presence,
     pub(in crate::model::eval) value: EvalType<'a>,
 }
 
 #[derive(Clone, Debug)]
 pub(in crate::model::eval) struct MappedGroup<'a> {
     pub(in crate::model::eval) key: PropKey,
-    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) presence: Presence,
     pub(in crate::model::eval) inputs: Vec<EvalType<'a>>,
 }
 
@@ -156,6 +182,7 @@ pub(in crate::model::eval) enum ObjectLayer<'a> {
 pub(in crate::model::eval) struct LayerCtx<'a> {
     span_id: (u32, u32),
     pub(in crate::model::eval) chain: Option<Rc<EvalChain<'a>>>,
+    pub(in crate::model::eval) lookup: Option<&'a TypeLookup<'a>>,
     pub(in crate::model::eval) file: Option<&'a Path>,
     pub(in crate::model::eval) source: &'a str,
     pub(in crate::model::eval) env: Option<Rc<EnvFrame<'a>>>,
@@ -170,6 +197,7 @@ impl<'a> LayerCtx<'a> {
         Self {
             span_id,
             chain: scope.chain.cloned(),
+            lookup: scope.ctx.lookup,
             file: scope.ctx.file,
             source: scope.ctx.source,
             env: scope.env.cloned(),
@@ -197,7 +225,8 @@ pub(in crate::model::eval) fn object_is_empty(obj: &EvalObject<'_>) -> bool {
 impl<'a> FromIterator<ComputedField<'a>> for EvalObject<'a> {
     fn from_iter<T: IntoIterator<Item = ComputedField<'a>>>(iter: T) -> Self {
         let fields: Vec<_> = iter.into_iter().collect();
-        let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
+        let index =
+            fields.iter().enumerate().map(|(i, f)| (f.key.name().into_owned(), i)).collect();
         let layers = match fields.as_slice() {
             [] => Vec::new(),
             _ => vec![ObjectLayer::Computed { fields, index }],
@@ -281,15 +310,17 @@ pub(in crate::model::eval) fn finite_number(text: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-pub(in crate::model::eval) fn eval_key(ty: &EvalType<'_>) -> String {
+// Crossing the depth budget makes the key unavailable, not equal to another
+// truncated key. Prefix embedded text with byte lengths so it cannot add siblings.
+pub(in crate::model::eval) fn eval_key(ty: &EvalType<'_>) -> Option<String> {
     let mut out = String::new();
-    let () = write_eval_key(&mut out, ty, 0).unwrap_or(());
-    out
+    write_eval_key(&mut out, ty, 0).ok()?;
+    Some(out)
 }
 
 fn write_eval_key(out: &mut String, ty: &EvalType<'_>, depth: usize) -> fmt::Result {
     if depth > MAX_KEY_DEPTH {
-        return out.write_str("...");
+        return Err(fmt::Error);
     }
     match ty {
         EvalType::Never => out.write_str("!"),
@@ -305,10 +336,10 @@ fn write_eval_key(out: &mut String, ty: &EvalType<'_>, depth: usize) -> fmt::Res
         EvalType::Boolean => out.write_str("B"),
         EvalType::Symbol => out.write_str("Y"),
         EvalType::ObjectKeyword => out.write_str("K"),
-        EvalType::Function(t) => write!(out, "F({t})"),
-        EvalType::Host(kind, t) => write!(out, "H({kind:?}:{t})"),
-        EvalType::StringLit { value, .. } => write!(out, "s:{value}"),
-        EvalType::NumberLit { key: NumKey(bits), .. } => write!(out, "d:{bits}"),
+        EvalType::Function(t) => write!(out, "F({}:{t})", t.len()),
+        EvalType::Host(kind, t) => write!(out, "H({kind:?}:{}:{t})", t.len()),
+        EvalType::StringLit { value, .. } => write!(out, "s:{}:{value}", value.len()),
+        EvalType::NumberLit { key, .. } => write!(out, "d:{}", key.bits()),
         EvalType::BooleanLit(b) => write!(out, "b:{b}"),
         EvalType::TemplatePattern(p) => write!(out, "T:{p:?}"),
         EvalType::Union(u) => {
@@ -354,7 +385,7 @@ fn write_env_key(out: &mut String, env: Option<&EnvFrame<'_>>, depth: usize) -> 
 
 fn write_object_key(out: &mut String, obj: &EvalObject<'_>, depth: usize) -> fmt::Result {
     if depth > MAX_KEY_DEPTH {
-        return out.write_str("...");
+        return Err(fmt::Error);
     }
     out.write_str("Obj(")?;
     write_separated(out, &obj.layers, "+", |out, layer| write_layer_key(out, layer, depth))?;
@@ -362,10 +393,8 @@ fn write_object_key(out: &mut String, obj: &EvalObject<'_>, depth: usize) -> fmt
 }
 
 fn write_context_key(out: &mut String, ctx: &LayerCtx<'_>, depth: usize) -> fmt::Result {
-    if let Some(file) = ctx.file {
-        write!(out, "{}", file.display())?;
-    }
-    write!(out, ",{},{},", ctx.span_id.0, ctx.span_id.1)?;
+    // Inline CEM and declaration spans can coincide in the same file scope.
+    write!(out, "{:?},{},{},{},", ctx.file, ctx.lookup.is_some(), ctx.span_id.0, ctx.span_id.1)?;
     write_env_key(out, ctx.env.as_deref(), depth)
 }
 
@@ -397,17 +426,36 @@ fn write_layer_key(out: &mut String, layer: &ObjectLayer<'_>, depth: usize) -> f
     out.write_char(')')
 }
 
+fn write_prop_key(out: &mut String, key: &PropKey) -> fmt::Result {
+    match key {
+        PropKey::String(name) => write!(out, "false:{}:{name}", name.len()),
+        PropKey::Number(num) => write!(out, "true:{}", num.bits()),
+    }
+}
+
+const fn presence_key_tag(presence: Presence) -> &'static str {
+    match presence {
+        Presence::Required => "false:",
+        Presence::Optional => "true:",
+    }
+}
+
 fn write_field_key(out: &mut String, field: &AstField<'_>) -> fmt::Result {
-    write!(out, "{}:{}", field.optional, field.key.name)
+    out.write_str(presence_key_tag(field.presence))?;
+    write_prop_key(out, &field.key)
 }
 
 fn write_computed_key(out: &mut String, field: &ComputedField<'_>, depth: usize) -> fmt::Result {
-    write!(out, "{}:{}:", field.optional, field.key.name)?;
+    out.write_str(presence_key_tag(field.presence))?;
+    write_prop_key(out, &field.key)?;
+    out.write_char(':')?;
     write_eval_key(out, &field.value, depth + 1)
 }
 
 fn write_group_key(out: &mut String, group: &MappedGroup<'_>, depth: usize) -> fmt::Result {
-    write!(out, "{}:{}:{}:[", group.optional, group.key.name, group.inputs.len())?;
+    out.write_str(presence_key_tag(group.presence))?;
+    write_prop_key(out, &group.key)?;
+    write!(out, ":{}:[", group.inputs.len())?;
     write_separated(out, &group.inputs, ";", |out, item| write_eval_key(out, item, depth + 1))?;
     out.write_char(']')
 }
@@ -439,7 +487,7 @@ pub(in crate::model::eval) fn make_union<'a>(
     let flat: Vec<_> = [first, second]
         .into_iter()
         .chain(items)
-        .filter(|item| seen.record(eval_key(item)))
+        .filter(|item| eval_key(item).is_none_or(|key| crate::record(&mut seen, key)))
         .collect();
     if flat.iter().any(|x| matches!(x, EvalType::Any)) {
         return EvalType::Any;
@@ -453,11 +501,31 @@ pub(in crate::model::eval) fn make_union<'a>(
 
 pub(in crate::model::eval) fn make_intersection<'a>(
     items: impl IntoIterator<Item = EvalType<'a>>,
+    state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    items.into_iter().reduce(intersect_two).unwrap_or(EvalType::Unknown)
+    let mut iter = items.into_iter();
+    let Some(first) = iter.next() else {
+        return EvalType::Unknown;
+    };
+    if matches!(first, EvalType::Cutoff) {
+        return EvalType::Cutoff;
+    }
+    iter.try_fold(first, |acc, item| intersect_step(intersect_two(acc, item, state)))
+        .unwrap_or(EvalType::Cutoff)
 }
 
-fn intersect_two<'a>(a: EvalType<'a>, b: EvalType<'a>) -> EvalType<'a> {
+fn intersect_step(ty: EvalType<'_>) -> Result<EvalType<'_>, ()> {
+    if matches!(ty, EvalType::Cutoff) { Err(()) } else { Ok(ty) }
+}
+
+fn intersect_two<'a>(
+    a: EvalType<'a>,
+    b: EvalType<'a>,
+    state: &mut EvalState<'_, 'a>,
+) -> EvalType<'a> {
+    if !tick_state(state) {
+        return record_cutoff(state);
+    }
     match (a, b) {
         (EvalType::Never, _) | (_, EvalType::Never) => EvalType::Never,
         (EvalType::Any, _) | (_, EvalType::Any) => EvalType::Any,
@@ -465,10 +533,10 @@ fn intersect_two<'a>(a: EvalType<'a>, b: EvalType<'a>) -> EvalType<'a> {
         (EvalType::Unknown, other) | (other, EvalType::Unknown) => other,
         (EvalType::Unresolved, _) | (_, EvalType::Unresolved) => EvalType::Unresolved,
         (EvalType::Union(lefts), right) => {
-            make_union(lefts.items.into_iter().map(|l| intersect_two(l, right.clone())))
+            distribute_intersection(lefts.items, |l, s| intersect_two(l, right.clone(), s), state)
         }
         (left, EvalType::Union(rights)) => {
-            make_union(rights.items.into_iter().map(|r| intersect_two(left.clone(), r)))
+            distribute_intersection(rights.items, |r, s| intersect_two(left.clone(), r, s), state)
         }
         (EvalType::Object(o), other) if object_is_empty(&o) => intersect_empty_object(other),
         (other, EvalType::Object(o)) if object_is_empty(&o) => intersect_empty_object(other),
@@ -478,6 +546,21 @@ fn intersect_two<'a>(a: EvalType<'a>, b: EvalType<'a>) -> EvalType<'a> {
         }),
         (left, right) => intersect_scalars(left, right),
     }
+}
+
+fn distribute_intersection<'a>(
+    arms: Vec<EvalType<'a>>,
+    intersect_arm: impl Fn(EvalType<'a>, &mut EvalState<'_, 'a>) -> EvalType<'a>,
+    state: &mut EvalState<'_, 'a>,
+) -> EvalType<'a> {
+    let Ok(items) = arms
+        .into_iter()
+        .map(|arm| intersect_step(intersect_arm(arm, state)))
+        .collect::<Result<Vec<_>, ()>>()
+    else {
+        return EvalType::Cutoff;
+    };
+    make_union(items)
 }
 
 fn intersect_empty_object(other: EvalType<'_>) -> EvalType<'_> {
@@ -537,8 +620,8 @@ impl From<UnionMember> for EvalType<'_> {
     fn from(member: UnionMember) -> Self {
         match member {
             UnionMember::StringLiteral { value, label } => Self::StringLit { value, label },
-            UnionMember::NumberLiteral { text, label } => finite_number(&text)
-                .map(|n| Self::NumberLit { text, key: n.into(), label })
+            UnionMember::NumberLiteral { text, label } => NumKey::parse(&text)
+                .map(|key| Self::NumberLit { text, key, label })
                 .unwrap_or(Self::Unknown),
             UnionMember::String => Self::String,
             UnionMember::Number => Self::Number,

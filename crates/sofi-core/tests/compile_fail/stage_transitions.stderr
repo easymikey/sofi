@@ -2,9 +2,9 @@ error[E0277]: already started: `config` and `ready` open a plan, and only one of
   --> tests/compile_fail/stage_transitions.rs:11:54
    |
 11 |     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
-   |                                                      ^^^^^^ this plan is at `Configured`
+   |                                                      ^^^^^^ this plan is at `sofi_core::plan::stage::Configured`
    |
-   = help: the trait `Unstarted` is not implemented for `Configured`
+   = help: the trait `Unstarted` is not implemented for `sofi_core::plan::stage::Configured`
    = note: a second file is a `.read()` of a value with `impl file::Paths`
 help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
   --> src/plan/stage.rs
@@ -44,8 +44,8 @@ help: the following other types implement trait `sofi_core::plan::stage::Unresol
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
+   |                   `sofi_core::plan::stage::Configured`
 ...
    | / stages! {
    | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
@@ -96,10 +96,10 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Read<Loaded>`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
-             Configured
              GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::report`
@@ -164,9 +164,9 @@ help: the following other types implement trait `Unfetched`
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
    |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Configured`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {
@@ -219,8 +219,8 @@ help: the following other types implement trait `sofi_core::plan::stage::Unresol
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
+   |                   `sofi_core::plan::stage::Configured`
 ...
    | / stages! {
    | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
@@ -254,9 +254,9 @@ help: the following other types implement trait `Unfetched`
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
    |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Configured`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {

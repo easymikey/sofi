@@ -111,9 +111,96 @@ impl TextCause {
     }
 }
 
+// Miette borrows diagnostics from their parent, so materialize the presentation
+// tree once here. Never copy raw TOML source text into a rendered cause.
+#[derive(Debug, thiserror::Error)]
+#[error("{detail}")]
+pub(crate) struct CoreNode {
+    detail: miette::MietteDiagnostic,
+    cause: Option<Box<Self>>,
+    source: Option<TextCause>,
+    related: Vec<Self>,
+}
+
+impl Diagnostic for CoreNode {
+    fn code(&self) -> Option<Box<dyn fmt::Display + '_>> {
+        self.detail.code()
+    }
+
+    fn help(&self) -> Option<Box<dyn fmt::Display + '_>> {
+        self.detail.help()
+    }
+
+    fn severity(&self) -> Option<Severity> {
+        self.detail.severity()
+    }
+
+    fn diagnostic_source(&self) -> Option<&dyn Diagnostic> {
+        Some(self.cause.as_deref()?)
+    }
+
+    fn related(&self) -> Option<Box<dyn Iterator<Item = &dyn Diagnostic> + '_>> {
+        Some(Box::new(self.related.iter().map(Self::diagnostic)))
+    }
+}
+
+impl CoreNode {
+    fn diagnostic(&self) -> &dyn Diagnostic {
+        self
+    }
+
+    pub(crate) fn new(error: &dyn diagnostics::Diagnostic) -> Self {
+        let info = error.details();
+        let mut detail = miette::MietteDiagnostic::new(error.to_string());
+        detail.code = info.code.map(str::to_owned);
+        let catalog_help = info.code.and_then(diagnostics::lookup).map(|entry| entry.help);
+        detail.help =
+            info.help.map(std::borrow::Cow::into_owned).or_else(|| catalog_help.map(str::to_owned));
+        detail.severity = info.warning.then_some(Severity::Warning);
+        Self {
+            detail,
+            cause: info.cause.map(Self::new).map(Box::new),
+            source: error.source().filter(|_| info.cause.is_none()).map(TextCause::new),
+            related: info.related.into_iter().flatten().map(Self::new).collect(),
+        }
+    }
+}
+
+/// Owns the typed planning failure of [`crate::build()`] and its rendering.
+///
+/// # Examples
+/// ```no_run
+/// if let Err(report) = sofi_cli::build() {
+///     let failure = report.downcast_ref::<sofi_cli::PlanDiagnostic>();
+///     if let Some(failure) = failure { let _cause = failure.error(); }
+/// }
+/// ```
+#[derive(thiserror::Error, Diagnostic)]
+#[error("{error}")]
+#[diagnostic(forward(node))]
+pub struct PlanDiagnostic {
+    error: sofi_core::error::Error,
+    node: CoreNode,
+    source: Option<TextCause>,
+}
+
+// Even pretty Debug must not expose the original TOML through the typed field.
+impl fmt::Debug for PlanDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.node, f)
+    }
+}
+
+impl PlanDiagnostic {
+    /// Returns the original typed failure, including its source chain.
+    #[must_use]
+    pub fn error(&self) -> &sofi_core::error::Error {
+        &self.error
+    }
+}
+
 // A build script returns an owned report rather than printing via TextNode.
-// Keep normal core diagnostics downcastable, but never give the default
-// miette handler a raw TOML source or the unredacted Display of sofi::Errors.
+// Never give the default handler raw TOML or the unredacted Display of sofi::Errors.
 #[derive(Debug, thiserror::Error, Diagnostic)]
 #[error("{detail}")]
 #[diagnostic(forward(detail))]
@@ -142,19 +229,10 @@ impl BuildDiagnostic {
     }
 }
 
-fn has_toml_source(error: &dyn Diagnostic) -> bool {
-    successors(error.source(), |source| (*source).source()).any(|source| {
-        cause_ref::<toml_edit::de::Error>(source).is_some()
-            || cause_ref::<toml_edit::TomlError>(source).is_some()
-    }) || related_chain(error).any(has_toml_source)
-}
-
 pub(crate) fn build_report(error: sofi_core::error::Error) -> miette::Report {
-    if has_toml_source(&error) {
-        miette::Report::new(BuildDiagnostic::new(&error))
-    } else {
-        miette::Report::new(error)
-    }
+    let node = CoreNode::new(&error);
+    let source = error.source().map(TextCause::new);
+    miette::Report::new(PlanDiagnostic { error, node, source })
 }
 
 #[derive(Debug, thiserror::Error, Diagnostic)]
@@ -299,9 +377,15 @@ fn diagnostic_causes(error: &dyn Diagnostic) -> impl Iterator<Item = Cause<'_>> 
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
     let message = render_with_color(error, format, ColorChoice::auto());
     match format {
-        Format::Text => message.lines().map(str::to_owned).collect(),
+        Format::Text => message.lines().map(|line| line.trim_end().to_owned()).collect(),
         Format::Json => vec![message],
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiagnosticLevel {
+    Root,
+    Related,
 }
 
 /// Renders a graphical report in text mode or one compact record in JSON mode.
@@ -312,14 +396,14 @@ pub(crate) fn render_with_color(
 ) -> String {
     match format {
         Format::Text => TextDiagnostic { error, color }.to_string(),
-        Format::Json => json_report(error, None, true).to_string(),
+        Format::Json => json_report(error, None, DiagnosticLevel::Root).to_string(),
     }
 }
 
 fn json_report(
     error: &dyn Diagnostic,
     parent_source: Option<&dyn SourceCode>,
-    root: bool,
+    level: DiagnosticLevel,
 ) -> Value {
     let severity = match error.severity() {
         None | Some(Severity::Error) => "error",
@@ -335,7 +419,8 @@ fn json_report(
     };
     let code = code.map(Value::from).or_else(|| entry.map(|entry| entry.code.into()));
     let own_help = error.help().map(|help| Value::from(help.to_string()));
-    let fallback_help = if (root || entry.is_some()) && own_help.is_none() {
+    let is_root = level == DiagnosticLevel::Root;
+    let fallback_help = if (is_root || entry.is_some()) && own_help.is_none() {
         successors(error.diagnostic_source(), |cause| cause.diagnostic_source())
             .find_map(Diagnostic::help)
             .map(|help| Value::from(help.to_string()))
@@ -350,7 +435,8 @@ fn json_report(
             None => json!({ "span": span }),
         }
     });
-    let related = related_chain(error).map(|item| json_report(item, source, false));
+    let related =
+        related_chain(error).map(|item| json_report(item, source, DiagnosticLevel::Related));
     let fields = [
         ("message", Some(error.to_string().into())),
         ("code", code),
@@ -361,7 +447,7 @@ fn json_report(
         ("filename", source.map(|source| filename(error, source).into())),
         ("labels", Some(Value::Array(labels.collect()))),
         ("related", Some(Value::Array(related.collect()))),
-        ("kind", root.then_some(severity.into())),
+        ("kind", is_root.then_some(severity.into())),
         ("help", fallback_help),
     ];
     Value::Object(
@@ -396,7 +482,7 @@ fn filename(error: &dyn Diagnostic, source: &dyn SourceCode) -> String {
 #[cfg(test)]
 mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
-    use serde_json::{Value, json};
+    use rstest::rstest;
     use sofi_core::{
         config::{self, ConfigDocument},
         fetch,
@@ -412,7 +498,15 @@ mod tests {
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 
-    #[rstest::rstest]
+    fn secret_report(diagnostic: MietteDiagnostic) -> miette::Report {
+        let prefix = "token = 'private'\npath = '";
+        miette::Report::new(
+            diagnostic.with_labels([LabeledSpan::at(prefix.len()..prefix.len() + 4, "bad path")]),
+        )
+        .with_source_code(NamedSource::new("sofi.toml", format!("{prefix}oops'\n")))
+    }
+
+    #[rstest]
     #[case::read(toml_edit::de::from_str::<String>(INVALID_TOML).unwrap_err())]
     #[case::edit(INVALID_TOML.parse::<toml_edit::DocumentMut>().unwrap_err())]
     fn native_toml_causes_show_only_coordinates_with_or_without_a_box(
@@ -423,20 +517,38 @@ mod tests {
         assert_eq!(crate::render::cause_message(&Box::new(error)), expected);
     }
 
-    #[rstest::rstest]
+    #[rstest]
     fn toml_reports_keep_coordinates_but_not_rejected_values(
         #[values(Format::Text, Format::Json)] format: Format,
     ) {
         let text = "[dependencies]\nui = { backend = 'private-marker' }";
         let problems = config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
         let error = sofi_core::error::Error::from(problems);
-        let report = render(&error, format).join("\n");
+        let report = render(&crate::render::CoreNode::new(&error), format).join("\n");
         assert!(report.contains("line 2, column 18"), "{report}");
         assert!(!report.contains("private-marker"));
     }
 
     #[test]
-    fn a_spanless_pin_error_keeps_its_api_context_but_only_shows_a_safe_fallback() {
+    fn build_report_preserves_typed_toml_without_debugging_the_input() {
+        let problems =
+            config::read_file(std::path::Path::new("sofi.toml"), INVALID_TOML).unwrap_err();
+        let report = crate::render::build_report(problems.into());
+        let original = report.downcast_ref::<crate::PlanDiagnostic>().unwrap();
+        assert!(matches!(original.error(), sofi_core::error::Error::Config { .. }));
+        assert!(!format!("{original:#?}").contains("private-marker"));
+        let first = report.related().unwrap().next().unwrap();
+        assert_eq!(first.code().unwrap().to_string(), "SOFI0200");
+        assert!(first.help().is_some());
+    }
+
+    #[rstest]
+    #[case::text(Format::Text, "spanless_pin_error_text")]
+    #[case::json(Format::Json, "spanless_pin_error_json")]
+    fn a_spanless_pin_error_keeps_its_api_context_but_only_shows_a_safe_fallback(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
         let input = "[pins]\nprivate-marker = {}";
         let error = ConfigDocument::parse(std::path::Path::new("sofi.toml"), input).unwrap_err();
         assert!(matches!(
@@ -445,13 +557,9 @@ mod tests {
                 if source.span().is_none()
                     && source.message() == "pin private-marker is missing string field `version`"
         ));
-        let text = render(&error, Format::Text).join("\n");
-        assert!(text.contains("invalid TOML configuration"));
-        assert!(!text.contains("private-marker"));
-        let json = &render(&error, Format::Json)[0];
-        assert!(!json.contains("private-marker"));
-        let record: Value = serde_json::from_str(json).unwrap();
-        assert_eq!(record["causes"], json!(["invalid TOML configuration"]));
+        let rendered = render(&crate::render::CoreNode::new(&error), format).join("\n");
+        assert!(!rendered.contains("private-marker"));
+        insta::assert_snapshot!(snapshot, rendered);
     }
 
     #[test]
@@ -478,46 +586,49 @@ mod tests {
     #[diagnostic(forward(source))]
     struct ProjectFailure {
         #[diagnostic_source]
-        source: sofi_core::error::Error,
+        source: crate::render::CoreNode,
     }
 
-    #[test]
-    fn forwarding_an_aggregate_preserves_distinct_siblings_without_repeating_them() {
+    #[rstest]
+    #[case::text(Format::Text, "forwarded_aggregate_text")]
+    #[case::json(Format::Json, "forwarded_aggregate_json")]
+    fn forwarding_an_aggregate_preserves_distinct_siblings_without_repeating_them(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
         let config = "[dependencies]\na = {}\nb = {}";
         let problems = config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
-        let error = ProjectFailure { source: problems.into() };
-        let text = render(&error, Format::Text).join("\n");
-        assert_eq!(text.matches("SOFI0221").count(), 1, "{text}");
-        assert_eq!(text.matches("SOFI0211").count(), 2, "{text}");
-        let record: Value = serde_json::from_str(&render(&error, Format::Json)[0]).unwrap();
-        assert_eq!(record["code"], "SOFI0221");
-        assert_eq!(record["related"].as_array().unwrap().len(), 2);
-        assert_eq!(record["related"][0]["code"], "SOFI0211");
-        assert_eq!(record["related"][1]["code"], "SOFI0211");
+        let error = ProjectFailure {
+            source: crate::render::CoreNode::new(&sofi_core::error::Error::from(problems)),
+        };
+        insta::assert_snapshot!(snapshot, render(&error, format).join("\n"));
     }
 
-    #[test]
-    fn a_download_reports_forwarded_help_once_and_keeps_the_cause() {
+    #[rstest]
+    #[case::text(Format::Text, "download_forwarded_help_text")]
+    #[case::json(Format::Json, "download_forwarded_help_json")]
+    fn a_download_reports_forwarded_help_once_and_keeps_the_cause(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
         let id = PackageId { name: "kit".parse().unwrap(), version: "1.0.0".parse().unwrap() };
-        let help = "check read permission on packages.example";
         let source = fetch::RegistryError::Unauthorized {
             name: id.name.clone(),
             authority: "packages.example".into(),
             status: 403,
-            help: help.into(),
+            help: "check read permission on packages.example".into(),
         };
-        let error = fetch::Error::Download { id, source };
-        let text = render(&error, Format::Text).join("\n");
-        assert_eq!(text.matches("sofi explain SOFI0315").count(), 1, "{text}");
-        assert_eq!(text.matches(help).count(), 1, "{text}");
-        let record: Value = serde_json::from_str(&render(&error, Format::Json)[0]).unwrap();
-        assert_eq!(record["code"], "SOFI0315");
-        assert_eq!(record["help"], help);
-        assert_eq!(record["causes"], json!(["packages.example returned HTTP 403 for kit"]));
+        let error = crate::render::CoreNode::new(&fetch::Error::Download { id, source });
+        insta::assert_snapshot!(snapshot, render(&error, format).join("\n"));
     }
 
-    #[test]
-    fn generation_reports_preserve_manifest_and_placement_causes() {
+    #[rstest]
+    #[case::text(Format::Text, "generation_placement_text")]
+    #[case::json(Format::Json, "generation_placement_json")]
+    fn generation_reports_preserve_manifest_and_placement_causes(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
         let error = sofi::Error::In {
             manifest: "lib/cem.json".into(),
             error: Box::new(sofi::Error::Placement {
@@ -525,22 +636,9 @@ mod tests {
                 problem: sofi::PlacementProblem::Parent,
             }),
         };
-        let report = |format| render_errors([GenerationError(&error)], format);
-        let json = report(Format::Json);
-        assert_eq!(json.status, sofi_core::report::ExitStatus::Error);
-        assert_eq!(json.stderr.len(), 1);
-        let record: Value = serde_json::from_str(&json.stderr[0]).unwrap();
-        assert_eq!(record["code"], "SOFI0515");
-        assert_eq!(record["filename"], "lib/cem.json");
-        assert_eq!(record["message"], "cannot generate from lib/cem.json");
-        assert_eq!(
-            record["causes"],
-            json!(["cannot place \"../ui.rs\"", "the path has a `..` component"])
-        );
-        assert_eq!(record["labels"], json!([]));
-        let text = report(Format::Text).stderr.join("\n");
-        assert!(text.contains("sofi explain SOFI0515"));
-        assert!(text.contains(record["help"].as_str().unwrap()));
+        let report = render_errors([GenerationError(&error)], format);
+        assert_eq!(report.status, sofi_core::report::ExitStatus::Error);
+        insta::assert_snapshot!(snapshot, report.stderr.join("\n"));
     }
 
     /// An error with a head, an optional help and an optional cause.
@@ -574,27 +672,16 @@ mod tests {
         related: Vec<MietteDiagnostic>,
     }
 
-    #[test]
-    fn an_error_prints_its_head_causes_and_help() {
+    #[rstest]
+    #[case::text(Format::Text, "error_head_causes_help_text")]
+    #[case::json(Format::Json, "error_head_causes_help_json")]
+    fn an_error_prints_its_head_causes_and_help(#[case] format: Format, #[case] snapshot: &str) {
         let error = Case {
             head: "cannot download @acme/ui 1.0.0",
             help: Some("check the network"),
             source: Some(Box::new(Case { head: "connection refused", help: None, source: None })),
         };
-        assert_eq!(
-            render(&error, Format::Text),
-            [
-                "  × cannot download @acme/ui 1.0.0",
-                "  ╰─▶ connection refused",
-                "  help: check the network"
-            ]
-        );
-        assert_eq!(
-            render(&error, Format::Json),
-            [
-                r#"{"message":"cannot download @acme/ui 1.0.0","severity":"error","causes":["connection refused"],"help":"check the network","labels":[],"related":[],"kind":"error"}"#
-            ]
-        );
+        insta::assert_snapshot!(snapshot, render(&error, format).join("\n"));
     }
 
     #[test]
@@ -635,17 +722,10 @@ mod tests {
 
     #[test]
     fn text_shows_the_label_and_location_without_neighbouring_secrets() {
-        let prefix = "token = 'private'\npath = '";
-        let diagnostic = miette::Report::new(
-            MietteDiagnostic::new("invalid entry")
-                .with_labels([LabeledSpan::at(prefix.len()..prefix.len() + 4, "bad path")]),
-        )
-        .with_source_code(NamedSource::new("sofi.toml", format!("{prefix}oops'\n")));
+        let diagnostic = secret_report(MietteDiagnostic::new("invalid entry"));
         let text = render(diagnostic.as_ref(), Format::Text).join("\n");
-        assert!(text.contains("sofi.toml:2:9"), "{text}");
-        assert!(text.contains("oops"));
-        assert!(text.contains("bad path"));
         assert!(!text.contains("private"));
+        insta::assert_snapshot!("text_label_without_adjacent_secrets", text);
     }
 
     #[test]
@@ -667,29 +747,7 @@ mod tests {
         let records = render(&advice, Format::Json);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].lines().count(), 1);
-        assert_eq!(
-            serde_json::from_str::<Value>(&records[0]).unwrap(),
-            json!({
-                "message": "bad \0 path",
-                "code": "test::bad_path",
-                "severity": "advice",
-                "causes": ["invalid name", "contains \0"],
-                "url": "https://example.com/\"a\\b\"",
-                "filename": "source\0.txt",
-                "labels": [{"label": "bad path", "span": {"offset": 0, "length": 4}}],
-                "related": [{
-                    "message": "also invalid\n",
-                    "severity": "error",
-                    "causes": [],
-                    "url": r"https://example.com/a\b",
-                    "filename": "source\0.txt",
-                    "labels": [{"span": {"offset": 1, "length": 2}}],
-                    "related": [],
-                }],
-                "kind": "advice",
-                "help": "rename the path",
-            })
-        );
+        insta::assert_snapshot!("advice_control_char_json", &records[0]);
     }
 
     #[derive(Debug, thiserror::Error, Diagnostic)]
@@ -702,8 +760,13 @@ mod tests {
         related: Vec<MietteDiagnostic>,
     }
 
-    #[test]
-    fn typed_causes_and_related_diagnostics_keep_their_own_codes_and_help() {
+    #[rstest]
+    #[case::text(Format::Text, "typed_causes_related_text")]
+    #[case::json(Format::Json, "typed_causes_related_json")]
+    fn typed_causes_and_related_diagnostics_keep_their_own_codes_and_help(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
         let error = Context {
             source: MietteDiagnostic::new("bad arguments").with_code("SOFI0001"),
             related: vec![
@@ -712,41 +775,21 @@ mod tests {
                     .with_help("try another code"),
             ],
         };
-        let help = sofi_core::diagnostics::lookup("SOFI0001").unwrap().help;
-        let text = render(&error, Format::Text).join("\n");
-        assert_eq!(text.matches("SOFI0001").count(), 1, "{text}");
-        assert_eq!(text.matches("SOFI0002").count(), 1, "{text}");
-        assert!(text.contains("sofi explain SOFI0001"), "{text}");
-        assert!(text.contains("sofi explain SOFI0002"), "{text}");
-        assert!(text.contains(help));
-        assert!(text.contains("try another code"));
-        assert!(!text.contains('\x1b'));
-        let record: Value = serde_json::from_str(&render(&error, Format::Json)[0]).unwrap();
-        assert_eq!(record["code"], "SOFI0001");
-        assert_eq!(record["help"], help);
-        assert_eq!(record["causes"], json!(["bad arguments"]));
-        assert_eq!(record["related"][0]["code"], "SOFI0002");
-        assert_eq!(record["related"][0]["help"], "try another code");
+        let rendered = render(&error, format).join("\n");
+        assert!(!rendered.contains('\x1b'));
+        insta::assert_snapshot!(snapshot, rendered);
     }
 
-    #[test]
-    fn registered_diagnostic_keeps_labels_without_exposing_adjacent_credentials() {
-        let prefix = "token = 'private'\npath = '";
-        let error = miette::Report::new(
-            MietteDiagnostic::new("invalid entry")
-                .with_code("SOFI0001")
-                .with_labels([LabeledSpan::at(prefix.len()..prefix.len() + 4, "bad path")]),
-        )
-        .with_source_code(NamedSource::new("sofi.toml", format!("{prefix}oops'\n")));
-        let text = render(error.as_ref(), Format::Text).join("\n");
-        assert!(text.contains("sofi.toml:2:9"));
-        assert!(text.contains("sofi explain SOFI0001"));
-        assert!(!text.contains("private"));
-        let records = render(error.as_ref(), Format::Json);
-        assert!(!records[0].contains("private"));
-        let record: Value = serde_json::from_str(&records[0]).unwrap();
-        assert_eq!(record["code"], "SOFI0001");
-        assert_eq!(record["filename"], "sofi.toml");
-        assert_eq!(record["labels"][0]["label"], "bad path");
+    #[rstest]
+    #[case::text(Format::Text, "registered_diagnostic_labels_text")]
+    #[case::json(Format::Json, "registered_diagnostic_labels_json")]
+    fn registered_diagnostic_keeps_labels_without_exposing_adjacent_credentials(
+        #[case] format: Format,
+        #[case] snapshot: &str,
+    ) {
+        let error = secret_report(MietteDiagnostic::new("invalid entry").with_code("SOFI0001"));
+        let rendered = render(error.as_ref(), format).join("\n");
+        assert!(!rendered.contains("private"));
+        insta::assert_snapshot!(snapshot, rendered);
     }
 }

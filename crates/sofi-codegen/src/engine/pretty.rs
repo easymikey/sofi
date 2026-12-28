@@ -1,6 +1,4 @@
-//! Readable `view!` and `rsx!` bodies. prettyplease prints macro bodies on
-//! one long line, so components put a placeholder in the macro and the body
-//! the backend printed as text is spliced in here, indented to the macro.
+//! Splices formatted `view!` and `rsx!` macro bodies into `prettyplease` output.
 
 use core::fmt::{self, Write as _};
 use std::collections::BTreeMap;
@@ -19,9 +17,6 @@ use syn::ext::IdentExt as _;
 
 use crate::engine::error::GenerationError;
 
-/// Macro bodies by placeholder. A component names its body by the struct it
-/// belongs to and a role, the macro it goes into: the placeholder of the
-/// `view` body of `SlButton` is `__sofi_body_SlButton_view`.
 #[derive(Debug, Default)]
 pub(crate) struct Bodies {
     entries: BTreeMap<String, String>,
@@ -29,24 +24,18 @@ pub(crate) struct Bodies {
 }
 
 impl Bodies {
-    /// The identifier to put in the macro where the `role` body of `name`
-    /// goes. [`Bodies::with`] keys the body by the text of this identifier,
-    /// so raw identifiers (`r#type`) find their way back.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn placeholder(name: &Ident, role: &str) -> Ident {
         format_ident!("{PREFIX}{}_{role}", name.unraw())
     }
 
-    /// These bodies and `body` as the `role` body of `name`. A second body
-    /// under the same name and role is an error when the file is printed.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn with(self, name: &Ident, role: &str, body: String) -> Self {
         insert_entry(self, (Self::placeholder(name, role).to_string(), body))
     }
 
-    /// The bodies of both.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn merge(mut self, other: Self) -> Self {
@@ -54,16 +43,6 @@ impl Bodies {
         other.entries.into_iter().fold(self, insert_entry)
     }
 
-    /// Checks the printed `tokens` against the bodies.
-    ///
-    /// Each body needs one matching braced macro invocation. Check the whole
-    /// module before splitting it into files with subsets of the bodies.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GenerationError`] when two bodies share a placeholder, when a doc, a
-    /// string or a body contains one, when a body's placeholder is not exactly
-    /// one identifier of `tokens` or a placeholder identifier has no body.
     pub(in crate::engine) fn verify(
         self,
         tokens: &TokenStream,
@@ -73,22 +52,16 @@ impl Bodies {
     }
 }
 
-/// Bodies verified against the unsplit module's tokens.
 #[derive(Debug)]
 pub(in crate::engine) struct VerifiedBodies {
     entries: BTreeMap<String, String>,
 }
 
 impl VerifiedBodies {
-    /// `code`, the printed module or a file of it, with each
-    /// `{ placeholder }` replaced by its body, indented one level deeper than
-    /// the placeholder's line. A placeholder `code` lacks is skipped.
     pub(in crate::engine) fn apply<'a>(&'a self, code: &'a str) -> impl fmt::Display + 'a {
         fmt::from_fn(move |f| write_bodies(f, &self.entries, code))
     }
 
-    /// The tokens of the body behind `placeholder`; none for any other name,
-    /// or for a body that does not lex.
     #[cfg(any(test, feature = "pretty"))]
     pub(in crate::engine) fn tokens(&self, placeholder: &str) -> TokenStream {
         placeholder
@@ -190,9 +163,6 @@ enum Occurrence {
     Invalid,
 }
 
-/// What [`Bodies::verify`] looks at in the tokens, collected in one streaming
-/// pass: placeholder occurrences and the lexically first placeholder found
-/// inside a literal (docs are `#[doc = "…"]`).
 #[derive(Debug, Default)]
 struct Scan {
     occurrences: BTreeMap<String, Occurrence>,
@@ -339,10 +309,8 @@ fn drop_parents(frame: &mut TokenFrame) {
     }
 }
 
-/// How every placeholder starts.
 const PREFIX: &str = "__sofi_body_";
 
-/// `{` ... `}` containing `body` indented one level deeper than the line of `open`.
 fn write_spliced_body(
     f: &mut fmt::Formatter<'_>,
     code: &str,
@@ -378,23 +346,18 @@ fn write_body_line(f: &mut fmt::Formatter<'_>, indent: &str, mut line: &str) -> 
     f.write_str(line)
 }
 
-/// `text` with every line after the first indented one level, for a
-/// multi-line value or child nested in a markup body.
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn indent(text: &str) -> String {
     text.replace('\n', "\n    ")
 }
 
-/// One line per child of a markup body, each indented one level.
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn children(children: &[String]) -> String {
     children.iter().flat_map(|child| child.split('\n')).flat_map(|line| ["\n    ", line]).collect()
 }
 
-/// The expression `tokens` as prettyplease prints it, without indentation:
-/// an attribute value in a markup body.
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn expr(tokens: &TokenStream) -> String {
@@ -589,14 +552,11 @@ mod tests {
         assert_eq!(leaves.to_string(), "first second center third fourth last");
     }
 
-    #[test]
-    fn indents_continuation_lines() {
-        assert_eq!(indent("a\nb"), "a\n    b");
-    }
-
-    #[test]
-    fn indents_each_line_of_each_child() {
-        assert_eq!(children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
+    #[rstest]
+    #[case::continuation(indent("a\nb"), "a\n    b")]
+    #[case::children(children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c")]
+    fn indents_multiline_markup_text(#[case] actual: String, #[case] expected: &str) {
+        assert_eq!(actual, expected);
     }
 
     #[cfg(any(feature = "dioxus", feature = "leptos"))]
@@ -806,7 +766,7 @@ mod tests {
         format!("fn f() {{\n    {}\n}}\n", view(&name("One"))),
         "fn f() {\n    view! {\n    }\n}\n"
     )]
-    fn splicing_bodies(
+    fn splices_macro_placeholder_bodies(
         #[case] bodies: Bodies,
         #[case] extra: TokenStream,
         #[case] code: String,

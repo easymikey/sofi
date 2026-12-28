@@ -1,5 +1,6 @@
 //! Verify a tarball before staging its regular files in the package cache.
 
+use core::num::{NonZeroU64, NonZeroUsize};
 use std::{
     io::{self, ErrorKind, Read},
     path::{Component, Path, PathBuf},
@@ -16,10 +17,10 @@ use sofi_core::{
 use crate::shell::{download_error, filesystem::chmod};
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
-const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_UNPACKED_BYTES: NonZeroU64 = NonZeroU64::MIN.saturating_add(2 * 1024 * 1024 * 1024 - 1);
 
 /// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
-const MAX_ENTRIES: usize = 100_000;
+const MAX_ENTRIES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(100_000 - 1);
 
 /// Derive the cache key and verify the download from the same pin. A complete
 /// cache hit needs neither the registry lookup nor the download.
@@ -48,7 +49,8 @@ pub(in crate::shell) fn store(
 fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fetch::Error {
     let (kind, cause) = (error.kind(), Cause::from(error));
     let unreadable =
-        matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
+        matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof)
+            || (kind == ErrorKind::Other && error.raw_os_error().is_none());
     if unreadable {
         download_error(package, RegistryError::Archive { name: package.id.name.clone(), cause })
     } else {
@@ -68,17 +70,27 @@ fn matches_integrity(bytes: &[u8], integrity: &Integrity) -> bool {
 
 /// Extracts regular files below `destination`, stripping their leading `package/`.
 /// Limits the decompressed byte count and the number of entries independently.
-fn unpack(bytes: &[u8], destination: &Path, max_bytes: u64, max_entries: usize) -> io::Result<()> {
+fn unpack(
+    bytes: &[u8],
+    destination: &Path,
+    max_bytes: NonZeroU64,
+    max_entries: NonZeroUsize,
+) -> io::Result<()> {
     std::fs::create_dir_all(destination)?;
-    tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes))
-        .entries()?
-        .enumerate()
-        .try_for_each(|(index, entry)| {
-            extract(
-                (index < max_entries).then_some(entry).ok_or(ErrorKind::InvalidData)??,
-                destination,
-            )
-        })
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes.get()));
+    archive.entries()?.enumerate().try_for_each(|(index, entry)| {
+        extract(
+            (index < max_entries.get()).then_some(entry).ok_or(ErrorKind::InvalidData)??,
+            destination,
+        )
+    })?;
+    // tar accepts EOF between entries. Only the decoder can tell whether
+    // reaching the byte limit there hid another entry.
+    let limited = archive.into_inner();
+    if limited.limit() == 0 && limited.into_inner().read(&mut [0])? != 0 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 /// Writes `entry` under `destination` when it is a regular file with a safe path, as
@@ -111,6 +123,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::{
         io::{self, ErrorKind},
+        num::{NonZeroU64, NonZeroUsize},
         path::Path,
     };
 
@@ -231,7 +244,6 @@ mod tests {
 
     #[test]
     fn no_tarball_entry_lands_outside_the_package() {
-        // given a tarball that climbs out with `..` and through a symlink
         let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
@@ -244,27 +256,72 @@ mod tests {
         ])
         .unwrap();
 
-        // when it is unpacked
         unpack(&bytes, &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
 
-        // then only the plain file lands, and only inside the package
         assert!(!tmp.path().join("x.js").exists());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
         assert!(!std::fs::symlink_metadata(into.join("link")).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(into.join("ok.js")).unwrap(), "fine");
     }
 
+    #[rstest]
+    #[case::before_second_file(1024)]
+    #[case::before_end_marker(2048)]
+    fn tar_byte_limit_between_entries_does_not_publish_a_partial_package(#[case] limit: u64) {
+        let tmp = tempfile::tempdir().unwrap();
+        let package = tiny("");
+        let dir = Cache::new(tmp.path()).package(&package.integrity);
+        let bytes = tarball(&[
+            ("package/package.json", None, b"{}"),
+            ("package/index.js", None, b"export {}"),
+        ])
+        .unwrap();
+
+        // The manifest occupies a 512-byte header and one padded block.
+        let result =
+            dir.store(|into| unpack(&bytes, into, NonZeroU64::new(limit).unwrap(), MAX_ENTRIES));
+
+        assert!(!dir.exists());
+        assert!(matches!(
+            unpack_error(&package, dir.path(), &result.unwrap_err()),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
+    }
+
+    #[test]
+    fn tar_byte_limit_accepts_real_eof_on_the_last_record_boundary() {
+        use std::io::Write as _;
+
+        // tar accepts EOF without end markers. Exercise the decoder probe,
+        // not an early stop at the first zero header.
+        let header = raw_header(tar::Header::new_gnu(), ("package/index.js", None, b"")).unwrap();
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(header.as_bytes()).unwrap();
+        let bytes = gzip.finish().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+
+        unpack(&bytes, tmp.path(), NonZeroU64::new(512).unwrap(), MAX_ENTRIES).unwrap();
+
+        assert_eq!(std::fs::read(tmp.path().join("index.js")).unwrap(), b"");
+    }
+
     #[test]
     fn a_tarball_that_unpacks_past_the_limit_fails() {
-        // given a small gzip of a file larger than the limit
         let tmp = tempfile::tempdir().unwrap();
         let bytes = tarball(&[("package/big.js", None, &[b'x'; 4096])]).unwrap();
 
-        // when it is unpacked with a limit below that size
-        let result = unpack(&bytes, &tmp.path().join("big@1.0.0"), 1024, MAX_ENTRIES);
+        let error = unpack(
+            &bytes,
+            &tmp.path().join("big@1.0.0"),
+            NonZeroU64::new(1024).unwrap(),
+            MAX_ENTRIES,
+        )
+        .unwrap_err();
 
-        // then it fails
-        assert!(result.is_err());
+        assert!(matches!(
+            unpack_error(&tiny(""), tmp.path(), &error),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
     }
 
     #[test]
@@ -278,8 +335,13 @@ mod tests {
         ])
         .unwrap();
 
-        let error =
-            unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap_err();
+        let error = unpack(
+            &bytes,
+            &tmp.path().join("many@1.0.0"),
+            MAX_UNPACKED_BYTES,
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap_err();
 
         assert!(matches!(
             unpack_error(&package, tmp.path(), &error),
@@ -288,11 +350,18 @@ mod tests {
     }
 
     #[test]
-    fn a_tarball_at_the_cap_unpacks() {
+    fn tar_byte_limit_accepts_the_complete_archive_at_both_caps() {
         let tmp = tempfile::tempdir().unwrap();
         let bytes = tarball(&[("package/a.js", None, b"a"), ("package/b.js", None, b"b")]).unwrap();
 
-        unpack(&bytes, &tmp.path().join("two@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap();
+        // Two headers, two padded payloads and two zero blocks.
+        unpack(
+            &bytes,
+            &tmp.path().join("two@1.0.0"),
+            NonZeroU64::new(6 * 512).unwrap(),
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap();
 
         assert!(tmp.path().join("two@1.0.0/b.js").is_file());
     }
@@ -389,16 +458,13 @@ mod tests {
 
     #[test]
     fn bytes_that_are_not_gzip_are_an_unreadable_archive() {
-        // given a cache and bytes that are no gzip
         let tmp = tempfile::tempdir().unwrap();
         let package = tiny("");
         let dir = Cache::new(tmp.path()).package(&package.integrity);
 
-        // when they are unpacked into it
         let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED_BYTES, MAX_ENTRIES);
         let error = dir.store(unpacks).unwrap_err();
 
-        // then the failure is the archive's, not the cache's
         assert!(matches!(
             unpack_error(&package, dir.path(), &error),
             fetch::Error::Download { source: RegistryError::Archive { .. }, .. }

@@ -1,0 +1,12 @@
+---
+source: crates/sofi-cli/tests/registry_set.rs
+expression: text
+---
+[registries.acme]
+url = "https://packages.example/shared"
+scopes = [ "@acme-icons"]
+strict-ssl = false
+
+[registries.acme-2]
+url = "https://packages.example/moved"
+scopes = ["@acme"]

@@ -137,10 +137,10 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         code: "SOFI0912",
         title: "Remaining dependencies need an unpinned release",
         help: "run sofi update",
-        explanation: "Remove deleted the requested dependency but kept the pins. The remaining \
-            tree requires a release that is missing or differs from its stored version. \
-            For example, changing a range from ^2 to ^3 can leave a pin at 2.0.0. \
-            Resolve the changed requirements before relying on the pins.",
+        explanation: "A dependency has no pin or resolves to a different version. For example, \
+            changing a range from ^2 to ^3 can leave a pin at 2.0.0. In this case, audit \
+            stops before requesting advisories and prune leaves the pins unchanged. \
+            Remove still deletes the requested dependency but keeps every pin and warns.",
         incorrect: "sofi remove kit\nsofi fetch",
         correct: "sofi remove kit\nsofi update",
         related: &["SOFI0911"],

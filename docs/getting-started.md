@@ -1,63 +1,45 @@
 # Getting started
 
-Render a Shoelace button with Maud. Requires Rust 1.96 or later.
+Run an Axum app with Maud and htmx. Clicking a button fetches an HTML fragment containing the `starter-notice` Web Component from the server. Requires Rust 1.96 or later.
+
+> **Adding Sofi to an existing app?** Follow the [Axum + Maud + HTMX drop-in playbook](guides/axum-maud-htmx.md) to start in 60 seconds with zero `build.rs` or npm, then layer in Web Component bundling and production patterns.
 
 ## Set up the project
+
+Install `sofi-cli` and scaffold a new starter app:
 
 ```sh
 cargo binstall sofi-cli
 # or build from source: cargo install --locked sofi-cli
-cargo new demo
+sofi new demo
 cd demo
-cargo add maud@0.27
 ```
 
-Add Shoelace with the Maud backend, generate `src/shoelace.rs`, and vendor the JavaScript:
+`sofi new` creates a runnable workspace with `[package.metadata.sofi]` in `Cargo.toml`, a local `kit/` Web Component (`starter-notice`), `theme.css`, and `htmx.min.js`.
 
-```sh
-sofi add '@shoelace-style/shoelace@^2' --backend maud --output src/shoelace.rs
-sofi gen
-sofi vendor static/vendor
-```
+For projects with pinned npm dependencies in `sofi.lock`, `build.rs` automatically fetches missing packages during online `cargo build` or `cargo run` when `sofi-cli` is installed. Run [`sofi fetch`](guides/packages.md#registry-packages-and-offline-cache) ahead of time only for `--offline` builds.
 
-## Render a button
+## Render a page and fragment
 
-Replace `src/main.rs` with the following code. The import map must precede the module scripts.
+In [src/main.rs](../crates/sofi-cli/starter/src/main.rs), two lines bind the generated schema in `OUT_DIR/ui.rs` and enable strict `hx-*` attribute checks:
 
 ```rust
-mod shoelace;
-
-use maud::{DOCTYPE, Markup, html};
-use shoelace::{SlButton, SlButtonVariant, Tag, import_map_markup, script_tags_markup};
-
-fn page() -> Markup {
-    html! {
-        (DOCTYPE)
-        html {
-            head {
-                (import_map_markup())
-                (script_tags_markup(&[Tag::SlButton]))
-            }
-            body {
-                (SlButton::new().variant(SlButtonVariant::Primary).children(html! { "Save" }))
-            }
-        }
-    }
-}
-
-fn main() {
-    println!("{}", page().into_string());
-}
+sofi::ui!(htmx);
+use ui::prelude::*;
 ```
 
-Render the HTML:
+`ui::bundle_head_markup()` emits stylesheet links and the bundled component script, `ui::scripts_markup()` emits deferred scripts such as `htmx.min.js`, and `ui::assets_router()` serves them directly from memory.
+
+Run the server:
 
 ```sh
-cargo run > page.html
+cargo run
 ```
 
-`page.html` contains `<sl-button variant="primary">Save</sl-button>` along with the import map and module script for `@shoelace-style/shoelace`.
+`build.rs` generates the typed bindings, bundles the used JavaScript, pre-compresses `.gz` assets, and embeds everything in the binary.
 
-## Load the component in a browser
+## Verify in the browser
 
-Serve `page.html` over HTTP and mount `static/vendor` at `/vendor` on the same origin. See the [Maud and htmx example](../examples/lit-htmx/README.md) for a working Axum server.
+Open <http://127.0.0.1:3000/> and click **Request a notice**. **Hello from Axum!** appears below the button without reloading the page.
+
+Next: [style the component with CSS themes](guides/styling.md) or [configure npm dependencies in `Cargo.toml` and `sofi.lock`](guides/cargo-toml.md).

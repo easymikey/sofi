@@ -37,8 +37,6 @@ macro_rules! __sofi_globals {
         name.into(), & value.into()); self })* }
     };
 }
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -57,7 +55,11 @@ struct ElementBuf {
 impl ElementBuf {
     #[allow(clippy::disallowed_methods)]
     fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
-        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+        if let Some(entry) = self
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+        {
             entry.1 = val;
         } else {
             self.attrs.push((name, val));
@@ -74,7 +76,7 @@ impl ElementBuf {
         }
     }
     fn remove(&mut self, name: &str) {
-        self.attrs.retain(|(k, _)| k != name);
+        self.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
     }
     fn set_display(&mut self, name: &'static str, val: &dyn core::fmt::Display) {
         self.set_entry(std::borrow::Cow::Borrowed(name), Some(val.to_string()));
@@ -84,7 +86,7 @@ impl ElementBuf {
         if class.is_empty() {
             return;
         }
-        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+        match self.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("class")) {
             Some((_, Some(existing))) if !existing.trim().is_empty() => {
                 let _ = core::fmt::Write::write_char(existing, ' ');
                 let _ = core::fmt::Write::write_str(existing, class);
@@ -116,7 +118,7 @@ impl ElementBuf {
             self.slots.push((slot, val));
         }
     }
-    fn write_to<W: core::fmt::Write + ?Sized>(
+    fn write_to<W: core::fmt::Write + ?core::marker::Sized>(
         &self,
         f: &mut W,
         open: &str,
@@ -135,7 +137,7 @@ impl ElementBuf {
     }
 }
 #[allow(dead_code)]
-fn write_attr<W: core::fmt::Write + ?Sized>(
+fn write_attr<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     name: &str,
     val: Option<&str>,
@@ -161,7 +163,7 @@ impl OptStr for str {
     }
 }
 #[allow(dead_code)]
-impl<T: OptStr + ?Sized> OptStr for &T {
+impl<T: OptStr + ?core::marker::Sized> OptStr for &T {
     fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
         (**self).as_opt_cow()
     }
@@ -370,7 +372,10 @@ impl XCss {
     pub fn new() -> Self {
         Self::default()
     }
-    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+    fn write_html<W: core::fmt::Write + ?core::marker::Sized>(
+        &self,
+        f: &mut W,
+    ) -> core::fmt::Result {
         Tag::XCss.record();
         self.0.write_to(f, "<x-css", "</x-css>")
     }
@@ -468,16 +473,22 @@ impl XCssStyle {
     /// No declarations.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        <Self as ::core::default::Default>::default()
     }
     #[must_use]
-    fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+    fn set(self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
-            self.0.retain(|(existing, _)| *existing != name);
-            self.0.push((name, value));
+        if value.contains([';', '{', '}', '\n', '\r']) || value.ends_with('\\') {
+            return self;
         }
-        self
+        Self(
+            self
+                .0
+                .into_iter()
+                .filter(|(existing, _)| *existing != name)
+                .chain(::core::iter::once((name, value)))
+                .collect(),
+        )
     }
     /// Sets `--border-radius`.
     ///
@@ -829,7 +840,7 @@ pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
     (result, head_tags(&used))
 }
 #[allow(dead_code)]
-fn write_escaped<W: core::fmt::Write + ?Sized>(
+fn write_escaped<W: core::fmt::Write + ?core::marker::Sized>(
     f: &mut W,
     value: &str,
 ) -> core::fmt::Result {

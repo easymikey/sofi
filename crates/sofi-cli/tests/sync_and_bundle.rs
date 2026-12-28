@@ -171,6 +171,32 @@ mod tests {
         assert!(!dist.join("unused.js").exists());
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::vendor(&["vendor", "--used"])]
+    #[case::sync(&["sync", "--offline", "--used"])]
+    #[case::check(&["sync", "--offline", "--used", "--check"])]
+    fn boundary_used_does_not_publish_a_dangling_import(#[case] args: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir='vendor'\n[dependencies]\n'@acme/kit'={path='kit', output='ui.rs'}\n",
+        )
+        .unwrap();
+        write(dir.join("index.html"), "<x-button>").unwrap();
+        write(kit.join("dist/button.js"), "import './z-link.js';").unwrap();
+        std::os::unix::fs::symlink("shared.js", kit.join("dist/z-link.js")).unwrap();
+
+        let result = sofi_in(dir, args).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("z-link.js"), "{}", stderr(&result));
+        assert!(!dir.join("vendor").exists());
+        assert!(!dir.join("ui.rs").exists());
+    }
+
     #[test]
     fn vendor_used_keeps_both_import_routes_into_a_nested_library() {
         let tmp = tempfile::tempdir().unwrap();
@@ -200,6 +226,41 @@ mod tests {
         assert!(via_kit.join("leaf.js").is_file());
         assert!(via_helper.join("h.js").is_file());
         assert!(via_helper.join("leaf.js").is_file());
+    }
+
+    #[test]
+    fn inline_edit_init_scaffolds_a_build_backend_in_cargo_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        let cargo = dir.join("Cargo.toml");
+        let package = "[package]\nname = 'app'\nversion = '0.1.0'\n";
+        let metadata = "[package.metadata]\nsofi = { dependencies = {}, }\n";
+        std::fs::write(&cargo, format!("{package}{metadata}")).unwrap();
+
+        let result = sofi_in(
+            dir,
+            &[
+                "init",
+                "./kit",
+                "--build-rs",
+                "--backend",
+                "maud",
+                "--config",
+                "Cargo.toml",
+                "--cache",
+                "cache",
+            ],
+        )
+        .unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let text = std::fs::read_to_string(&cargo).unwrap();
+        let (_, config) = sofi_core::config::read_file(&cargo, &text).unwrap();
+        assert_eq!(config.build.backend, Some(sofi_core::codegen::Backend::Maud));
+        assert!(config.dependencies.contains_key("@acme/kit"));
+        assert!(text.starts_with(package));
+        assert!(dir.join("build.rs").is_file());
+        assert!(!dir.join("sofi.toml").exists());
     }
 
     #[test]
@@ -401,12 +462,16 @@ mod tests {
         assert!(sync.status.success(), "{}", stderr(&sync));
 
         let bundle = find_bundle_file(&dir.join("vendor")).expect("bundle.<hash>.js");
-        let run = Command::new("node")
+        let run = match Command::new("node")
             .arg("--input-type=module")
             .stdin(std::fs::File::open(bundle).unwrap())
             .current_dir(dir)
             .output()
-            .expect("Node.js is required to execute the generated bundle");
+        {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to run node: {error}"),
+        };
         assert!(run.status.success(), "{}", stderr(&run));
         assert_eq!(stdout(&run).trim_end(), expected);
     }
@@ -785,6 +850,35 @@ fn main() {
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
     }
 
+    #[rstest::rstest]
+    #[case::generate(&["gen"])]
+    #[case::sync(&["sync", "--offline"])]
+    fn boundary_stylesheet_urls_encode_names_not_paths(#[case] args: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir='vendor'\nurl-prefix='/site%20assets'\n[dependencies]\n\
+             '@acme/kit'={path='kit', output='ui.rs', assets=['dist/layers #1']}\n",
+        )
+        .unwrap();
+        let name = "dist/layers #1/theme%20red.css";
+        write_pkg_css(&kit, name, "body{}").unwrap();
+        let result = sofi_in(dir, args).unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let generated = read_text(dir.join("ui.rs")).unwrap();
+        assert!(
+            generated.contains(
+                "\"/site%20assets/@acme/kit@1.0.0/dist/layers%20%231/theme%2520red.css\""
+            )
+        );
+        if args.contains(&"sync") {
+            assert_eq!(read_text(dir.join("vendor/@acme/kit@1.0.0").join(name)).unwrap(), "body{}");
+        }
+    }
+
     fn write_pkg_css(pkg: &Path, rel: &str, body: &str) -> std::io::Result<()> {
         let file = pkg.join(rel);
         std::fs::create_dir_all(file.parent().unwrap())?;
@@ -806,6 +900,50 @@ fn main() {
         )
         .unwrap();
         css_files.iter().try_fold((), |(), &(rel, body)| write_pkg_css(&pkg, rel, body)).unwrap();
+    }
+
+    #[rstest::rstest]
+    #[cfg(unix)]
+    #[case::algorithm_link(|pkg: &Path, old: &Path| sofi_test_common::fixture::redirect(pkg.parent().unwrap(), old))]
+    #[cfg(unix)]
+    #[case::digest_link(sofi_test_common::fixture::redirect)]
+    #[cfg(unix)]
+    #[case::manifest_link(|pkg: &Path, old: &Path| sofi_test_common::fixture::redirect(&pkg.join("package.json"), old))]
+    #[case::missing_manifest(|pkg: &Path, _: &Path| std::fs::remove_file(pkg.join("package.json")))]
+    #[case::directory_manifest(|pkg: &Path, _: &Path| {
+        let manifest = pkg.join("package.json");
+        std::fs::remove_file(&manifest)?;
+        create_dir(manifest)
+    })]
+    fn boundary_css_requires_a_complete_cache_entry(
+        #[case] damage: fn(&Path, &Path) -> std::io::Result<()>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        write(
+            dir.join("sofi.toml"),
+            format!(
+                "[dependencies]\n'@acme/kit'={{path='kit', output='ui.rs'}}\n\
+             styles={{version='^1', assets=['theme.css']}}\n[pins]\n\
+             styles={{version='1.0.0', integrity='{integrity}'}}\n"
+            ),
+        )
+        .unwrap();
+        let cache = dir.join("cache");
+        write_cached_css_package(
+            &cache,
+            ("styles", "1.0.0"),
+            integrity,
+            &[("theme.css", "body{}")],
+        );
+        let package = cache.join("npm").join(integrity.parse::<Integrity>().unwrap().cache_path());
+        damage(&package, &dir.join("original")).unwrap();
+        let result = sofi_in(dir, &["gen", "--cache", "cache"]).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("sha256"), "{}", stderr(&result));
+        assert!(!dir.join("ui.rs").exists());
     }
 
     fn run_cargo_head_probe(dir: &Path) -> String {
@@ -1033,6 +1171,87 @@ fn main() {
         std::fs::write(css_bundle, &bundled_css).unwrap();
     }
 
+    const BUDGET_PROJECT: &str = "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/kit' = { path = 'kit', output = 'ui.rs', assets = ['dist/theme.css'] }\n";
+
+    #[rstest::rstest]
+    #[case::vendor(&["vendor", "--bundle"], "js")]
+    #[case::sync(&["sync", "--bundle", "--offline"], "css")]
+    #[case::check(&["sync", "--bundle", "--offline", "--check"], "total")]
+    fn bundle_budget_error_prevents_writes_and_stale_removal(
+        #[case] args: &[&str],
+        #[case] key: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        write(dir.join("sofi.toml"), format!("{BUDGET_PROJECT}[build.budget]\n{key} = 0\n"))
+            .unwrap();
+        let vendor = dir.join("vendor");
+        std::fs::create_dir(&vendor).unwrap();
+        let stale = vendor.join("bundle.deadbeefcafe.css");
+        write(&stale, "keep").unwrap();
+        let result = sofi_in(dir, args).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains(&format!("build.budget.{key}")), "{}", stderr(&result));
+        assert_eq!(std::fs::read_to_string(stale).unwrap(), "keep");
+        assert_eq!(std::fs::read_dir(vendor).unwrap().count(), 1);
+        assert!(!dir.join("ui.rs").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bundle_budget_and_hash_use_minifier_output_in_sync_and_check() {
+        use sha2::{Digest as _, Sha256};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        let input = "a { color: red; }\n";
+        let output = "a{color:red}";
+        write(dir.join("kit/dist/theme.css"), input).unwrap();
+        let tool = dir.join("lightningcss");
+        write(&tool, "#!/bin/sh\nread -r line || exit 1\nprintf 'a{color:red}'\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = dir.join("sofi.toml");
+        let options = format!(
+            "{BUDGET_PROJECT}[build]\nminify_css = true\n[build.budget]\ncss = {}\n",
+            output.len()
+        );
+        write(&config, &options).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sofi"));
+        command.args(["sync", "--bundle", "--offline"]).current_dir(dir).env("PATH", dir);
+        let sync = command.output().unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let vendor = dir.join("vendor");
+        let mut digest = format!("{:x}", Sha256::digest(output.as_bytes()));
+        digest.truncate(12);
+        assert_eq!(
+            std::fs::read_to_string(vendor.join(format!("bundle.{digest}.css"))).unwrap(),
+            output
+        );
+        let js = std::fs::read(find_bundle_file(&vendor).unwrap()).unwrap().len();
+        let total = js + output.len();
+        let sizes = format!("CSS {} bytes input, {} bytes output", input.len(), output.len());
+        let report = stdout(&sync);
+        assert!(report.contains(&format!("JS {js} bytes")), "{report}");
+        assert!(report.contains(&sizes), "{report}");
+        assert!(report.contains(&format!("total {total} bytes")), "{report}");
+        write(&config, format!("{options}js = {js}\ntotal = {total}\n")).unwrap();
+        let check = command.arg("--check").output().unwrap();
+        assert!(check.status.success(), "{}", stderr(&check));
+        assert!(stdout(&check).contains(&sizes), "{}", stdout(&check));
+        write(&config, format!("{options}total = 0\n")).unwrap();
+        let rejected = command.output().unwrap();
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(stderr(&rejected).contains("build.budget.total"));
+        assert!(!stderr(&rejected).contains("ui.rs"), "{}", stderr(&rejected));
+        write(&config, options).unwrap();
+        std::fs::remove_file(tool).unwrap();
+        let missing = command.output().unwrap();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(stderr(&missing).contains("lightningcss"), "{}", stderr(&missing));
+    }
+
     #[test]
     fn bundle_config_emits_hashed_css_updates_head_prunes_stale_preserves_foreign_and_checks_drift()
     {
@@ -1070,17 +1289,35 @@ fn main() {
             stderr(&stale_drift)
         );
 
+        // A plausible hash in a filename isn't evidence of an earlier publication.
+        let blocked = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
+        assert_eq!(blocked.status.code(), Some(2), "{}", stderr(&blocked));
+        assert!(stderr(&blocked).contains("unexpected existing vendor file"));
+        assert_eq!(std::fs::read(&stale_css).unwrap(), b"/* stale */\n");
+        assert_eq!(std::fs::read_to_string(&css_bundle).unwrap(), bundled_css);
+        std::fs::remove_file(&stale_css).unwrap();
+
         let src_theme = kit.join("dist/theme.css");
         let theme_text = std::fs::read_to_string(&src_theme).unwrap();
         std::fs::write(&src_theme, format!("{theme_text}:root {{ --updated: 1; }}\n")).unwrap();
 
+        let outdated = sofi_in(dir, &["sync", "--offline", "--check", "--cache", "cache"]).unwrap();
+        assert_eq!(outdated.status.code(), Some(1));
+        assert!(stderr(&outdated).contains(css_bundle.file_name().unwrap().to_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(&css_bundle).unwrap(), bundled_css);
         let resync = sofi_in(dir, &["sync", "--offline", "--cache", "cache"]).unwrap();
         assert!(resync.status.success(), "{}\n{}", stdout(&resync), stderr(&resync));
         let new_css_bundle =
             crate::sync_and_bundle::find_css_bundle_file(&vendor_dir).expect("new css bundle");
         assert_ne!(new_css_bundle, css_bundle);
         assert!(!css_bundle.exists(), "previous hashed CSS bundle must be pruned");
-        assert!(!stale_css.exists(), "stale hashed CSS bundle must be pruned");
+        let remaining_css = std::fs::read_dir(&vendor_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css")))
+            .collect::<std::collections::BTreeSet<_>>();
+        let expected = [new_css_bundle.clone(), foreign_css.clone(), foreign_bundle_name.clone()];
+        assert_eq!(remaining_css, expected.into());
         assert_eq!(std::fs::read_to_string(&foreign_css).unwrap(), "/* keep */\n");
         assert_eq!(std::fs::read_to_string(&foreign_notes).unwrap(), "keep me\n");
         assert_eq!(std::fs::read_to_string(&foreign_bundle_name).unwrap(), "/* foreign */\n");

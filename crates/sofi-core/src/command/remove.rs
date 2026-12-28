@@ -7,23 +7,23 @@ use std::path::PathBuf;
 use sofi_types::{package_name::PackageName, pin::Pins, range::Version, validated::NonEmptyVec};
 
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, prune::pruned_line, read_document},
+    command::{
+        Command, Lockfile, PathLibraries, ProjectRoots, pinned, prune::pruned_line, read_document,
+    },
     config::{Config, ConfigDocument, Problem, Section, displayed_value, read_validated},
     diagnostics, error,
     plan::{Plan, Project, answer::Read, stage},
-    report::{Format, Report},
+    report::{Expected, FileChanges, Format, Report},
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct Remove {
     /// The dependency, as `[dependencies]` names it, for example `@acme/ui-kit`
     pub name: String,
     /// The config file to write
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
     /// How the results are printed: `text`, or `json` for one object per line
-    #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
 
@@ -43,11 +43,10 @@ impl Command for Remove {
 }
 
 /// Why the entry cannot be removed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The config file has entries, and not this one.
     #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(code(SOFI0909), help("the entries are {}", displayed_names(.entry_names)))]
     NotAnEntry {
         /// The name asked for.
         name: String,
@@ -58,13 +57,23 @@ pub enum Error {
     },
     /// The config file has no entry at all.
     #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(code(SOFI0907), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         name: String,
         /// The config file.
         path: PathBuf,
     },
+}
+
+impl diagnostics::Diagnostic for Error {
+    fn details(&self) -> diagnostics::Details<'_> {
+        use crate::diagnostics::Details;
+        match self {
+            Self::NotAnEntry { entry_names, .. } => Details::coded("SOFI0909")
+                .with_help(format!("the entries are {}", displayed_names(entry_names))),
+            Self::NoEntries { .. } => Details::registered("SOFI0907"),
+        }
+    }
 }
 
 // Removal can repair an invalid config, so these keys are not validated package names.
@@ -96,31 +105,30 @@ enum RemainingDependencies {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Removal {
     doc: ConfigDocument,
+    lockfile: Option<Lockfile>,
     /// The output file of the removed entry.
     output: Option<String>,
 }
 
 impl Removal {
     fn from_config(read: Read<Remove>) -> Result<(Self, RemainingDependencies), error::Error> {
-        let (Remove { name, .. }, _, doc, registries) = read_document(read)?;
+        let (Remove { name, .. }, _, doc, lockfile, registries) = read_document(read)?;
         require_entry(&name, &doc)?;
         let output = doc.output_of(&name);
         let doc = doc.without_dependency(&name)?;
         // Removing the last dotted key can also remove its implicit table on disk.
-        let remaining = match read_validated(doc.path(), &doc.text()) {
-            Ok((dir, file)) => RemainingDependencies::Resolve(Box::new(ProjectRoots::new(
-                Config::from_entries(dir, file, registries),
-                PathLibraries::from_config(&doc)?,
-                (),
-            ))),
-            Err(problems) => RemainingDependencies::KeepPins(problems),
-        };
-        Ok((Self { doc, output }, remaining))
+        let remaining = remaining_to_resolve(&doc, registries, lockfile.as_ref())?;
+        Ok((Self { doc, lockfile, output }, remaining))
     }
 
-    fn prune(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
-        let pruned = resolved_pins
-            .and_then(|found| prune_unused_pins(self.doc.stored_pins(), found, format));
+    fn prune(
+        self,
+        resolved_pins: Result<Pins, PruneWarning>,
+        format: Format,
+    ) -> Result<Report, error::Error> {
+        let stored =
+            self.lockfile.as_ref().map(|lock| &lock.pins).unwrap_or_else(|| self.doc.stored_pins());
+        let pruned = resolved_pins.and_then(|found| prune_unused_pins(stored, found, format));
         self.report(pruned.map_err(once), format)
     }
 
@@ -128,12 +136,14 @@ impl Removal {
         self,
         pruned: Result<(Pins, Vec<String>), impl IntoIterator<Item = PruneWarning>>,
         format: Format,
-    ) -> Report {
-        let Self { doc, output } = self;
-        let (doc, lines, warnings) = match pruned {
-            Ok((retained, lines)) => (doc.with_pins(&retained), lines, Vec::new()),
-            Err(warnings) => (
+    ) -> Result<Report, error::Error> {
+        let Self { doc, lockfile, output } = self;
+        let (doc, lock_edit, lines, warnings) = match (pruned, lockfile) {
+            (Ok((retained, lines)), Some(lock)) => (doc, lock.edit(&retained)?, lines, Vec::new()),
+            (Ok((retained, lines)), None) => (doc.with_pins(&retained), None, lines, Vec::new()),
+            (Err(warnings), _) => (
                 doc,
+                None,
                 Vec::new(),
                 warnings.into_iter().flat_map(|warning| warning.lines(format)).collect(),
             ),
@@ -144,11 +154,44 @@ impl Removal {
         };
         let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
         let (path, text) = doc.into_edit();
-        Report {
+        let changes = apply_lock_edit(
+            FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead),
+            lock_edit,
+        );
+        Ok(Report {
+            changes,
             lines: lines.into_iter().chain(stdout).chain(unused).collect(),
             stderr,
-            ..Report::config_edit(path, text)
+            ..Report::default()
+        })
+    }
+}
+
+fn remaining_to_resolve(
+    doc: &ConfigDocument,
+    registries: crate::npmrc::Registries,
+    lockfile: Option<&Lockfile>,
+) -> Result<RemainingDependencies, error::Error> {
+    let (dir, mut file) = match read_validated(doc.path(), &doc.text()) {
+        Ok(parsed) => parsed,
+        Err(problems) => return Ok(RemainingDependencies::KeepPins(problems)),
+    };
+    if let Some(lock) = lockfile {
+        file.pins = lock.pins.clone();
+    }
+    Ok(RemainingDependencies::Resolve(Box::new(ProjectRoots::new(
+        Config::from_entries(dir, file, registries),
+        PathLibraries::from_config(doc)?,
+        (),
+    ))))
+}
+
+fn apply_lock_edit(changes: FileChanges, lock_edit: Option<(PathBuf, String)>) -> FileChanges {
+    match lock_edit {
+        Some((lock_path, lock_text)) => {
+            changes.with_project_edit(lock_path, lock_text.into_bytes(), Expected::OriginalRead)
         }
+        None => changes,
     }
 }
 
@@ -167,7 +210,7 @@ fn plan_pruning(
             .and_then(move |roots, plan| resolve_remaining(removal, roots, plan, format)),
         RemainingDependencies::KeepPins(problems) => {
             let warnings = problems.into_iter().map(PruneWarning::Entry);
-            plan.map(|()| removal.report(Err(warnings), format)).report()
+            plan.try_map(move |()| removal.report(Err(warnings), format)).report()
         }
     }
 }
@@ -187,10 +230,12 @@ fn resolve_remaining(
                     .map(|resolved| Pins::from(&resolved.into_parts().1))
                     .map_err(|(_, error)| PruneWarning::Cause(Box::new(error.into())))
             })
-            .map(|pins| removal.prune(pins, format))
+            .try_map(|pins| removal.prune(pins, format))
             .report(),
         Err(error) => plan
-            .map(|()| removal.report(Err(once(PruneWarning::Cause(Box::new(error)))), format))
+            .try_map(move |()| {
+                removal.report(Err(once(PruneWarning::Cause(Box::new(error)))), format)
+            })
             .report(),
     }
 }
@@ -203,7 +248,9 @@ fn prune_unused_pins(
     let retained = resolved
         .into_iter()
         .map(|(name, pin)| match stored.get(&name) {
-            Some(kept) if kept.version == pin.version => Ok((name, kept.clone())),
+            Some(kept) if pinned::same_version(&kept.version, &pin.version) => {
+                Ok((name, kept.clone()))
+            }
             _ => Err(PruneWarning::UnpinnedVersion(name, pin.version)),
         })
         .collect::<Result<Pins, _>>()?;
@@ -270,9 +317,9 @@ impl PruneWarning {
 }
 
 // A context-only wrapper may carry the message while its typed cause has the code.
-fn warning_code(error: &dyn miette::Diagnostic) -> Option<String> {
+fn warning_code(error: &dyn diagnostics::Diagnostic) -> Option<String> {
     core::iter::successors(Some(error), |cause| cause.diagnostic_source())
-        .find_map(|cause| cause.code().map(|code| code.to_string()))
+        .find_map(|cause| cause.code().map(str::to_owned))
 }
 
 #[derive(serde::Serialize)]
@@ -513,6 +560,7 @@ remote = "^2""#,
     }
 
     #[rstest]
+    #[case::guarantee_different_build(CONFIG.replace("3.0.0", "3.0.0+stored"), LIT)]
     #[case::hand_edited_range(CONFIG.replace("^3", "^2"), LIT_2)]
     #[case::missing_pin(CONFIG.replace("lit = { version = \"3.0.0\"", "old = { version = \"3.0.0\""), LIT)]
     fn removing_keeps_all_pins_and_warns_when_the_remaining_pins_cannot_satisfy_the_tree(
@@ -569,7 +617,7 @@ remote = "^2""#,
         let links = core::iter::successors(Some(head), |e| e.source());
         assert_eq!(links.map(ToString::to_string).collect::<Vec<_>>(), chain);
         let (cause, expected) = cause;
-        let shown = miette::Diagnostic::help(&cause).map(|text| text.to_string());
+        let shown = crate::diagnostics::Diagnostic::help(&cause).map(|text| text.to_string());
         assert_eq!(shown, Some(expected.to_owned()));
         Ok(())
     }

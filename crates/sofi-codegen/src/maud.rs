@@ -1,9 +1,14 @@
+mod completions;
+
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::codegen::DataAttributeName;
 
 use crate::{
-    backend::{BackendOutput, Children, Content, ElementCode, Equality, Generator, ModuleCode},
+    backend::{
+        BackendOutput, Children, Content, ElementCode, Equality, Generator, ModuleCode,
+        script_markup_helpers,
+    },
     engine::global_attributes,
     guard,
     ir::ValueKind,
@@ -106,7 +111,12 @@ impl Generator for TypedMaud {
         let output = Maud.module_items(module);
         let tokens = &output.tokens;
         let schema = schema(module);
-        BackendOutput { tokens: quote! { #tokens #schema }, ..output }
+        let binding = crate::engine::ui_binding(&quote! {
+            $sofi::$binder!(crate::ui $(, $mode)?);
+            self::__sofi_schema!(@imports);
+        });
+        let completions = completions::emit(module);
+        BackendOutput { tokens: quote! { #tokens #schema #binding #completions }, ..output }
     }
 }
 
@@ -131,40 +141,13 @@ fn bundle_head(url: &str, stylesheets: &[String], elements: &[ElementCode<'_>]) 
     }
 }
 
-/// Maud markup for a page that registers tags through import maps.
 fn script_markup(tag: &Ident) -> TokenStream {
-    quote! {
-        /// [`script_tags`] as maud markup.
-        #[must_use]
-        pub fn script_tags_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(script_tags(tags))
-        }
-
-        /// [`import_map`] as maud markup.
-        #[must_use]
-        pub fn import_map_markup() -> maud::PreEscaped<&'static str> {
-            maud::PreEscaped(IMPORT_MAP_TAG)
-        }
-
-        /// [`preload_tags`] as maud markup.
-        #[must_use]
-        pub fn preload_tags_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(preload_tags(tags))
-        }
-
-        /// [`head_tags`] as maud markup.
-        #[must_use]
-        pub fn head_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(head_tags(tags))
-        }
-
-        /// [`render_page`] with its head tags wrapped as maud markup.
-        #[must_use]
-        pub fn render_page_markup<R>(render: impl FnOnce() -> R) -> (R, maud::Markup) {
-            let (out, head) = render_page(render);
-            (out, maud::PreEscaped(head))
-        }
-    }
+    script_markup_helpers(
+        tag,
+        "as maud markup",
+        (&quote!(maud::Markup), &quote!(maud::PreEscaped<&'static str>), &quote!(maud::PreEscaped)),
+        &quote!(IMPORT_MAP_TAG),
+    )
 }
 
 fn schema(module: &ModuleCode<'_>) -> TokenStream {
@@ -180,11 +163,19 @@ fn schema(module: &ModuleCode<'_>) -> TokenStream {
         row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
     });
     let export_name = format_ident!("__sofi_schema_{hash:016x}");
+    // An explicit import would also shadow a builder re-exported by a single-kit bundle.
+    let markup = match module.markup_import {
+        crate::backend::MarkupImport::Emit => Some(quote! { __sofi_import_markup!(); }),
+        crate::backend::MarkupImport::Shadowed => None,
+    };
     quote! {
         #[doc(hidden)]
-        pub trait __SofiElement: Sized {
+        pub trait __SofiElement: core::marker::Sized {
+            #[must_use]
             fn __sofi_raw_flag(self, name: &'static str, flag: bool) -> Self;
+            #[must_use]
             fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self;
+            #[must_use]
             fn __sofi_children(self, children: impl maud::Render) -> Self;
         }
         #[doc(hidden)]
@@ -192,8 +183,9 @@ fn schema(module: &ModuleCode<'_>) -> TokenStream {
         #[allow(unused_macros, reason = "templates are optional")]
         macro_rules! #export_name {
             ($sofi:ident, $kit:path; $($markup:tt)*) => {
-                $sofi::lower_maud! { $kit; [{ #globals }; #data #(#rows)*] $($markup)* }
+                $sofi::lower_maud! { $kit; $sofi; [{ #globals }; #data #(#rows)*] $($markup)* }
             };
+            (@imports) => { #markup };
         }
         #[doc(hidden)]
         #[allow(unused_imports, reason = "templates are optional")]
@@ -211,9 +203,12 @@ fn schema_row(code: &ElementCode<'_>) -> TokenStream {
         quote! { #attr #setter #flag }
     });
     let excluded = code.global_schema;
-    let slots = code.element.named_slots().map(|(slot, _)| slot);
-    let children =
-        code.children == Children::Default || code.element.named_slots().next().is_some();
+    let mut names = code.element.named_slots().map(|(slot, _)| slot).peekable();
+    let has_named = names.peek().is_some();
+    let has_default = code.children == Children::Default;
+    // Empty lists disable slot checking for kits without declared named slots.
+    let slots = names.chain((has_default && has_named).then_some(""));
+    let children = has_default || has_named;
     quote! { #tag #ty #children [#excluded] [#(#slots)*] { #(#attrs)* } }
 }
 
@@ -243,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_emits_declared_named_slots_per_element() {
+    fn schema_forwards_runtime_and_emits_mixed_slots_per_element() {
         let module = Module::Path(ModulePath::new("./card.js"));
         let slotted = Element {
             slots: vec![
@@ -262,7 +257,10 @@ mod tests {
             .unwrap()
             .root
             .included();
-        assert!(generated.contains(r#"["header" "footer"]"#), "{generated}");
-        assert!(generated.contains(r#""x-badge" XBadge true[] []"#), "{generated}");
+        assert!(generated.contains(r#"["header" "footer" ""]"#), "{generated}");
+        let tokens = generated.parse::<proc_macro2::TokenStream>().unwrap().to_string();
+        let header = quote::quote! { $kit; $sofi; }.to_string();
+        assert!(tokens.contains(&header), "{generated}");
+        assert!(tokens.contains(r#""x-badge" XBadge true [] []"#), "{generated}");
     }
 }

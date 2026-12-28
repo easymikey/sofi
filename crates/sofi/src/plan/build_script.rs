@@ -99,7 +99,7 @@ fn rerun_lines(
 fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
     if let Input::Absent { path } = input {
         return Some(
-            sofi_fs::absent_watch_path(path, out)
+            crate::files::watch::absent_watch_path(path, out)
                 .map_err(|source| Error::Write { path: out.into(), source }),
         );
     }
@@ -326,7 +326,17 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let plan = Codegen::file("a.rs", html::Elements::new("bad\npath.json")).quiet();
         let mut lines = Vec::new();
-        assert!(run_in(&plan, Ok(out.path().to_owned()), &mut lines).is_err());
+        let errors: Vec<_> =
+            run_in(&plan, Ok(out.path().to_owned()), &mut lines).unwrap_err().into_iter().collect();
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [Error::Read { path, source }]
+                    if path == Path::new("bad\npath.json")
+                        && source.kind() == std::io::ErrorKind::NotFound
+            ),
+            "{errors:?}"
+        );
         assert_eq!(
             lines,
             b"cargo::warning=not watched, the path has a line break: \"bad\\npath.json\"\n"

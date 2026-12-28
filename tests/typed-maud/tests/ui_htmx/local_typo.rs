@@ -8,5 +8,5 @@ mod kit {
 }
 
 fn main() {
-    let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icon="x" hx-psot="/x";);
+    let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; kit-notice icon="x" hx-psot="/x";);
 }

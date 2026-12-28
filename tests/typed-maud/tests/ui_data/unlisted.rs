@@ -8,7 +8,7 @@ mod kit {
 }
 
 fn main() {
-    let _ = kitgen::maud_html!(ui; div data-other="x" {});
-    let _ = kitgen::maud_html!(ui; x-card data-di=[Some("a")];);
-    let _ = kitgen::maud_html!(ui; kit-notice data-unlisted[true];);
+    let _ = kitgen::maud_html!(htmx; ui; div data-other="x" {});
+    let _ = kitgen::maud_html!(htmx; ui; x-card data-di=[Some("a")];);
+    let _ = kitgen::maud_html!(htmx; ui; kit-notice data-unlisted[true];);
 }

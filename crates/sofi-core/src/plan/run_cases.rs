@@ -1,7 +1,11 @@
 //! Whole runs of a plan over answers built by hand: the pure core without a
 //! shell, as `run` sees it.
 
-use alloc::{collections::BTreeMap, sync::Arc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use rstest::rstest;
@@ -16,7 +20,7 @@ use sofi_types::{
 use crate::{
     TestResult,
     advisory::AdvisoryRecord,
-    cli::{Round, pending_requests, round_error, round_report, run, sofi_toml_only},
+    cli::{Prune, Round, pending_requests, round_error, round_report, run, sofi_toml_only},
     command::{Command, audit::Audit, update::Update},
     config::Config,
     elements::{Manifest, ManifestComparison, ManifestComparisons},
@@ -31,7 +35,7 @@ use crate::{
         answer::{Read, Resolved},
     },
     report::{ExitStatus, FileChanges, Format, Report, Write},
-    resolve::{PreferredVersions, Requirements},
+    resolve::{self, Packuments, PreferredVersions, Requirements},
     secret::Text,
 };
 
@@ -176,6 +180,44 @@ fn a_dry_run_reads_as_ever_and_writes_nothing() {
     assert_eq!(report_output(CountBytes { dry_run: true }, &responses), Some((preview, 0)));
 }
 
+struct NestedPrune {
+    prune: Prune,
+    write: Write,
+}
+
+impl Command for NestedPrune {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        project.ready(self.prune).then::<Prune>()
+    }
+
+    fn write(&self) -> Write {
+        self.write
+    }
+}
+
+#[rstest]
+#[case::inner(Write::Apply, true)]
+#[case::outer(Write::Preview, false)]
+#[case::both(Write::Preview, true)]
+#[case::apply(Write::Apply, false)]
+fn nested_prune_respects_dry_run(#[case] write: Write, #[case] dry_run: bool) {
+    let config = r#"[dependencies]
+[pins]
+icons = { version = "2.0.0", integrity = "sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+"#;
+    let responses = file("app/sofi.toml", config);
+    let prune = Prune { config: "app/sofi.toml".into(), format: Format::Text, dry_run };
+    let nested = NestedPrune { prune, write };
+    let report = round_report(crate::execute(nested, &responses, Verbosity::Normal)).unwrap();
+    if dry_run || write == Write::Preview {
+        assert!(report.changes.is_empty());
+        assert_eq!(report.lines, ["would write app/sofi.toml", "- icons 2.0.0"]);
+    } else {
+        assert!(report.changes.written_bytes(Path::new("app/sofi.toml")).is_some());
+        assert_eq!(report.lines, ["- icons 2.0.0"]);
+    }
+}
+
 #[test]
 fn a_file_that_is_not_there_reads_as_empty() {
     let missing = File::Missing { path: "a.txt".into() };
@@ -264,6 +306,88 @@ fn packument_json(deps: &[(&str, &str)]) -> String {
     .to_string()
 }
 
+const STORED_INTEGRITY: &str = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+fn pin_line(name: &str, version: &str) -> String {
+    format!("{name} = {{ version = '{version}', integrity = '{STORED_INTEGRITY}' }}\n")
+}
+
+fn kit_project(range: &str, pins: &[(&str, &str)]) -> Responses {
+    let pins: String = pins.iter().map(|(name, version)| pin_line(name, version)).collect();
+    let config = format!("[dependencies]\nkit = '{range}'\n[pins]\n{pins}");
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let dist = serde_json::json!({
+        "tarball": "https://r/kit.tgz",
+        "integrity": "sha256-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    });
+    let kit = serde_json::json!({"versions": {
+        "1.0.0": {"dist": dist, "dependencies": {"icons": "^1"}},
+        "2.0.0": {"dist": dist}
+    }});
+    let packument = [("kit", kit.to_string()), ("icons", packument_json(&[]))]
+        .into_iter()
+        .map(|(name, json)| ((name.parse().unwrap(), registry.clone()), Ok(json.as_str().into())))
+        .collect();
+    Responses { packument, ..file("app/sofi.toml", &config) }
+}
+
+fn audit() -> Audit {
+    Audit { config: "app/sofi.toml".into(), format: Format::Text }
+}
+
+fn prune() -> Prune {
+    Prune { config: "app/sofi.toml".into(), format: Format::Text, dry_run: false }
+}
+
+#[rstest]
+#[case::edited_range("^2", &[("kit", "1.0.0"), ("icons", "1.0.0")], "kit@2.0.0")]
+#[case::no_pins("^2", &[], "kit@2.0.0")]
+#[case::missing_transitive_pin("^1", &[("kit", "1.0.0")], "icons@1.0.0")]
+#[case::missing_release("^1", &[("kit", "1.1.0"), ("icons", "1.0.0")], "kit@1.0.0")]
+#[case::guarantee_different_build("^2", &[("kit", "2.0.0+local")], "kit@2.0.0")]
+fn pinned_tree_rejects_a_replacement_before_advisories_or_edits(
+    #[case] range: &str,
+    #[case] pins: &[(&str, &str)],
+    #[case] required: &str,
+    #[values(audit(), prune())] command: impl Command,
+) {
+    let round = crate::execute(command, &kit_project(range, pins), Verbosity::Normal);
+    let Round::Done { result: Err(error), events, .. } = round else {
+        panic!("expected a pin error, got {round:?}");
+    };
+    assert!(!events.iter().any(|event| matches!(event, Event::Auditing { .. })));
+    assert!(error.to_string().contains(required), "{error}");
+    let diagnostic = crate::diagnostics::for_error(error.as_ref()).unwrap();
+    assert_eq!((diagnostic.code, diagnostic.help), ("SOFI0912", "run sofi update"));
+}
+
+#[rstest]
+fn pinned_tree_preserves_resolution_errors(#[values(audit(), prune())] command: impl Command) {
+    let project = kit_project("^3", &[("kit", "3.0.0")]);
+    let error = round_error(crate::execute(command, &project, Verbosity::Normal)).unwrap();
+    assert!(matches!(error, error::Error::Resolve(resolve::Error::Conflict { .. })));
+}
+
+#[test]
+fn pinned_tree_ignores_only_unreachable_pins() {
+    let responses = kit_project("^2", &[("kit", "2.0.0"), ("icons", "1.0.0")]);
+    let round = crate::execute(audit(), &responses, Verbosity::Normal);
+    let id = PackageId { name: "kit".parse().unwrap(), version: Version::parse("2.0.0").unwrap() };
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let expected = Requests::from([Request::Advisories { id, registry }]);
+    assert_eq!(pending_requests(round).map(|(requests, _)| requests), Some(expected));
+
+    let report = round_report(crate::execute(prune(), &responses, Verbosity::Normal)).unwrap();
+    assert_eq!(report.lines, ["- icons 1.0.0"]);
+    let bytes = report.changes.written_bytes(Path::new("app/sofi.toml")).unwrap();
+    let text = core::str::from_utf8(bytes).unwrap();
+    let edited: serde_json::Value = toml_edit::de::from_str(text).unwrap();
+    assert_eq!(
+        edited["pins"],
+        serde_json::json!({"kit": {"version": "2.0.0", "integrity": STORED_INTEGRITY}})
+    );
+}
+
 fn tree_packuments(registry: &Registry) -> TestResult<PackumentMap> {
     [
         ("root", packument_json(&[("dep-a", "^1"), ("dep-b", "^1"), ("dep-c", "^1")])),
@@ -314,6 +438,212 @@ fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> T
         .collect::<Result<_, ParseError>>()?;
     assert_eq!(wave, expected);
     Ok(())
+}
+
+fn root_with_fallback() -> String {
+    let dist = serde_json::json!({
+        "tarball": "https://r/p.tgz",
+        "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    });
+    serde_json::json!({"versions": {
+        "2.0.0": {"dist": dist, "dependencies": {"mid": "^1"}},
+        "1.0.0": {"dist": dist, "dependencies": {"fallback": "^1"}}
+    }})
+    .to_string()
+}
+
+fn assert_fallback(round: Round, registry: Registry, expected: &[&str]) -> TestResult {
+    let Round::Requests { requests, events } = round else {
+        return Err("expected a request for the fallback branch".into());
+    };
+    assert_eq!(
+        requests,
+        Requests::from([Request::Packument { name: "fallback".parse()?, registry }])
+    );
+    let lookups = expected
+        .iter()
+        .map(|name| Ok(Event::LookingUp { name: name.parse()?, registry: RegistryUrl::npmjs() }))
+        .collect::<Result<Vec<_>, ParseError>>()?;
+    assert_eq!(events, lookups);
+    Ok(())
+}
+
+#[rstest]
+#[case::invalid_dependency("invalid")]
+#[case::valid_dependency("^1")]
+fn a_late_conflict_replays_the_root_before_requesting_its_fallback(
+    #[case] unreachable: &str,
+) -> TestResult {
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let packument = [
+        ("root", root_with_fallback()),
+        ("mid", packument_json(&[("leaf", "^2")])),
+        ("leaf", packument_json(&[("unreachable", unreachable)])),
+    ]
+    .into_iter()
+    .map(|(name, json)| Ok(((name.parse()?, registry.clone()), Ok(json.as_str().into()))))
+    .collect::<Result<_, ParseError>>()?;
+    let config = "[dependencies]\nroot = \"*\"\n";
+    let responses = Responses { packument, ..file("app/sofi.toml", config) };
+    let round = run(ListResolvedPins, &responses, Verbosity::Normal);
+    assert_fallback(round, registry, &["root", "mid", "leaf", "fallback"])
+}
+
+/// Stops asking after two rounds so a missing progress guard fails rather than hanging the suite.
+struct StalledPreferences {
+    registries: Registries,
+    requested: BTreeSet<PackageName>,
+    rounds: core::sync::atomic::AtomicUsize,
+}
+
+impl Resolvable for StalledPreferences {
+    fn requirements(&self) -> Requirements {
+        Vec::new()
+    }
+
+    fn preferred_versions(&self) -> PreferredVersions {
+        PreferredVersions::new()
+    }
+
+    fn preferred_versions_for_tree(
+        &self,
+        _: &Packuments,
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
+        match self.rounds.fetch_add(1, core::sync::atomic::Ordering::Relaxed) {
+            0 | 1 => ControlFlow::Continue(self.requested.clone()),
+            _ => ControlFlow::Break(Ok(self.preferred_versions())),
+        }
+    }
+
+    fn registries(&self) -> &Registries {
+        &self.registries
+    }
+}
+
+impl Command for StalledPreferences {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        project.ready(self).resolve().map(|_| Report::default()).report()
+    }
+}
+
+#[rstest]
+#[case::empty(None)]
+#[case::repeated(Some("lit"))]
+fn guarantee_preference_requests_must_make_progress(#[case] requested: Option<&str>) {
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let answers = Responses {
+        packument: [(("lit".parse().unwrap(), registry), Ok(LIT.into()))].into(),
+        ..Responses::default()
+    };
+    let inputs = StalledPreferences {
+        registries: Registries::default(),
+        requested: requested.into_iter().map(|name| name.parse().unwrap()).collect(),
+        rounds: core::sync::atomic::AtomicUsize::new(0),
+    };
+    let failure = round_error(run(inputs, &answers, Verbosity::Normal));
+    std::assert_matches!(failure, Some(error::Error::Resolve(resolve::Error::Unsettled)));
+}
+
+/// Prefer the older root only after the registry has answered for `mid`.
+struct PreferAfterMid(Registries);
+
+impl Resolvable for PreferAfterMid {
+    fn requirements(&self) -> Requirements {
+        let requirement =
+            resolve::Requirement { range: "*".parse().unwrap(), by: resolve::Requester::Project };
+        vec![("root".parse().unwrap(), requirement)]
+    }
+
+    fn preferred_versions(&self) -> PreferredVersions {
+        PreferredVersions::new()
+    }
+
+    fn preferred_versions_for_tree(
+        &self,
+        packuments: &Packuments,
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
+        let mid = "mid".parse::<PackageName>().unwrap();
+        let version = Version::parse("1.0.0").unwrap();
+        let pins = [(mid.clone(), version.clone())].into();
+        let available = resolve::tree_of_wave(&[mid].into(), &pins, packuments);
+        let known = matches!(available, ControlFlow::Break(Ok(_)));
+        let preferred = known.then_some(("root".parse().unwrap(), version));
+        ControlFlow::Break(Ok(preferred.into_iter().collect()))
+    }
+
+    fn registries(&self) -> &Registries {
+        &self.0
+    }
+}
+
+impl Command for PreferAfterMid {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        project.ready(self).resolve().map(|_| Report::default()).report()
+    }
+}
+
+#[test]
+fn a_new_preference_restarts_the_chain_before_requesting_the_leaf() -> TestResult {
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let packument = [("root", root_with_fallback()), ("mid", packument_json(&[("leaf", "^1")]))]
+        .into_iter()
+        .map(|(name, json)| Ok(((name.parse()?, registry.clone()), Ok(json.as_str().into()))))
+        .collect::<Result<_, ParseError>>()?;
+    let responses = Responses { packument, ..Responses::default() };
+    let round = run(PreferAfterMid(Registries::default()), &responses, Verbosity::Normal);
+    assert_fallback(round, registry, &["root", "mid", "fallback"])
+}
+
+fn assert_chain_lookups(events: &[Event], count: usize) -> TestResult {
+    assert_eq!(events.len(), count);
+    for (i, event) in events.iter().enumerate() {
+        let name = format!("p{i:05}").parse()?;
+        assert_eq!(event, &Event::LookingUp { name, registry: RegistryUrl::npmjs() });
+    }
+    Ok(())
+}
+
+#[test]
+fn the_last_step_allows_a_lookup_but_not_another_choice() -> TestResult {
+    const LIMIT: usize = 10_000;
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
+    let key = |i: usize| -> Result<_, ParseError> {
+        Ok((format!("p{i:05}").parse::<PackageName>()?, registry.clone()))
+    };
+    let edge = |next: usize| packument_json(&[(&format!("p{next:05}"), "^1")]);
+    let packument = (0..LIMIT - 1)
+        .map(|i| Ok((key(i)?, Ok(edge(i + 1).as_str().into()))))
+        .collect::<Result<PackumentMap, ParseError>>()?;
+    let mut responses =
+        Responses { packument, ..file("app/sofi.toml", "[dependencies]\np00000 = \"^1\"\n") };
+    let search = |answers: &Responses| run(ListResolvedPins, answers, Verbosity::Normal);
+    responses
+        .packument
+        .entry(key(LIMIT - 1)?)
+        .insert_entry(Ok(packument_json(&[]).as_str().into()));
+    let Round::Done { result: Ok(report), events: solved, .. } = search(&responses) else {
+        return Err("expected a solution at the step limit".into());
+    };
+    assert_eq!(report.lines.len(), LIMIT);
+    for (i, line) in report.lines.iter().enumerate() {
+        assert_eq!(line, &format!("p{i:05} 1.0.0"));
+    }
+    assert_chain_lookups(&solved, LIMIT)?;
+
+    responses.packument.entry(key(LIMIT - 1)?).insert_entry(Ok(edge(LIMIT).as_str().into()));
+    let Round::Requests { requests, events: pending } = search(&responses) else {
+        return Err("expected the missing packument after the last choice".into());
+    };
+    let (name, route) = key(LIMIT)?;
+    assert_eq!(requests, Requests::from([Request::Packument { name, registry: route }]));
+    assert_chain_lookups(&pending, LIMIT + 1)?;
+
+    responses.packument.entry(key(LIMIT)?).insert_entry(Ok(edge(LIMIT + 1).as_str().into()));
+    let Round::Done { result: Err(error), events, .. } = search(&responses) else {
+        return Err("expected the step limit before another lookup".into());
+    };
+    assert!(matches!(*error, error::Error::Resolve(resolve::Error::Unsettled)));
+    assert_chain_lookups(&events, LIMIT + 1)
 }
 
 #[test]
@@ -500,14 +830,16 @@ fn advisory_entry(
 
 fn audit_pool() -> TestResult<Responses> {
     let (registry, mut pool) = tree_responses()?;
-    let config = "[dependencies]\nroot = \"^1\"\n";
+    let packages = ["root", "dep-a", "dep-b", "dep-c", "leaf"];
+    let pins: String = packages.iter().map(|name| pin_line(name, "1.0.0")).collect();
+    let config = format!("[dependencies]\nroot = '^1'\n[pins]\n{pins}");
     pool.read = sofi_toml_only([(
         "sofi.toml".into(),
         Ok(File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None }),
     )]);
     pool.npmrc = [("".into(), Ok(Text::new(String::new())))].into_iter().collect();
     let v1 = Version::parse("1.0.0")?;
-    pool.advisories = ["root", "dep-a", "dep-b", "dep-c", "leaf"]
+    pool.advisories = packages
         .into_iter()
         .map(|name| advisory_entry(name, &v1, &registry))
         .collect::<Result<_, ParseError>>()?;

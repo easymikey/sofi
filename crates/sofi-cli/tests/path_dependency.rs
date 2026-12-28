@@ -97,9 +97,51 @@ mod tests {
             .collect::<Vec<String>>()
     }
 
+    #[rstest]
+    #[case::broken_json(b"{", "SOFI0526")]
+    #[case::wrong_type(br#"{"customElements":false}"#, "SOFI0526")]
+    #[case::null_field(br#"{"customElements":null}"#, "SOFI0526")]
+    #[case::not_an_object(b"[]", "SOFI0526")]
+    #[case::not_utf8(b"\xff", "SOFI0100")]
+    fn cached_package_kind_rejects_bad_metadata(#[case] bytes: &[u8], #[case] code: &str) {
+        let config = format!("[dependencies]\nlit = '^3'\n{}", lit_pin().unwrap());
+        let project = project(&config).unwrap();
+        let root = project.path();
+        let file = cache_lit(root).unwrap().join("package.json");
+        std::fs::write(&file, bytes).unwrap();
+
+        let output = sofi_in(root, &["fetch"]).unwrap();
+        let error = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(error.contains(code) && error.contains("package.json"), "{error}");
+        assert_eq!(std::fs::read_to_string(root.join("sofi.toml")).unwrap(), config);
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+    }
+
+    #[test]
+    fn cached_package_kind_reports_the_first_metadata_failure_in_request_order() {
+        let sri = crate::support::tarball_integrity("lit/lit-3.1.0.tgz").unwrap();
+        let config = format!(
+            "[dependencies]\nlit = '^3'\nalpha = '^3'\n{}alpha = {{ version = '3.1.0', integrity = '{sri}' }}\n",
+            lit_pin().unwrap()
+        );
+        let project = project(&config).unwrap();
+        let root = project.path();
+        let alpha = crate::support::cached_dir(root, "alpha").unwrap();
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::write(alpha.join("package.json"), br#"{"customElements":false}"#).unwrap();
+        std::fs::write(cache_lit(root).unwrap().join("package.json"), b"\xff").unwrap();
+
+        let result = sofi_in(root, &["fetch"]).unwrap();
+        let error = stderr(&result);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(error.contains("SOFI0526") && error.contains("customElements"), "{error}");
+        assert!(!error.contains("SOFI0100"), "{error}");
+        assert_eq!(std::fs::read_to_string(root.join("sofi.toml")).unwrap(), config);
+    }
+
     #[test]
     fn a_path_dependency_generates_what_its_manifest_generates() {
-        // given a library directory and a config naming it as a dependency
         let library = ui_kit();
         let pin = lit_pin().unwrap();
         let by_flag = tempfile::tempdir().unwrap();
@@ -110,7 +152,6 @@ mod tests {
         cache_lit(by_config.path()).unwrap();
         cache_lit(by_flag.path()).unwrap();
 
-        // when sofi gen runs with the config, and with the manifest as a flag
         let configured = gen_in(by_config.path(), &[]).unwrap();
         let flagged = gen_in(
             by_flag.path(),
@@ -125,11 +166,67 @@ mod tests {
         )
         .unwrap();
 
-        // then both write the same file
         assert!(configured.status.success(), "{}", stderr(&configured));
         assert!(flagged.status.success(), "{}", stderr(&flagged));
         // but for the import map, which names the pins and not the lock's tree
         assert_eq!(body(by_config.path()), body(by_flag.path()));
+    }
+
+    #[rstest]
+    #[case::out_of_range(
+        r#""dependencies":{"lit":"^4"}"#,
+        "SOFI0523",
+        "the pin 3.3.1 does not satisfy ^4"
+    )]
+    #[case::invalid_range(r#""peerDependencies":{"lit":"not a range"}"#, "SOFI0401", "lit")]
+    #[case::not_a_range(r#""dependencies":{"lit":123}"#, "SOFI0526", "package.json")]
+    fn gen_path_requirements_reject_bad_dependencies(
+        #[case] fields: &str,
+        #[case] code: &str,
+        #[case] detail: &str,
+    ) {
+        let project = owned_project();
+        let root = project.path();
+        let config = format!(
+            "[dependencies]\nui = {{ path = 'ui', output = 'ui.rs' }}\n{}",
+            lit_pin().unwrap()
+        );
+        std::fs::write(root.join("sofi.toml"), &config).unwrap();
+        let json = format!(r#"{{"name":"ui","customElements":"c.json",{fields}}}"#);
+        std::fs::write(root.join("ui/package.json"), json).unwrap();
+        cache_lit(root).unwrap();
+
+        let result = gen_in(root, &[]).unwrap();
+        let error = stderr(&result);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(error.contains(code) && error.contains(detail), "{error}");
+        assert!(!root.join("ui.rs").exists());
+        assert_eq!(std::fs::read_to_string(root.join("sofi.toml")).unwrap(), config);
+    }
+
+    #[test]
+    fn gen_path_requirements_allow_a_local_source_and_an_optional_peer_without_pins() {
+        let project = owned_project();
+        let root = project.path();
+        std::fs::write(
+            root.join("sofi.toml"),
+            "[dependencies]\nui = { path = 'ui', output = 'ui.rs' }\npeer = { path = 'peer' }\n",
+        )
+        .unwrap();
+        std::fs::create_dir(root.join("peer")).unwrap();
+        std::fs::write(root.join("peer/package.json"), r#"{"name":"peer","version":"1.0.0"}"#)
+            .unwrap();
+        std::fs::write(
+            root.join("ui/package.json"),
+            r#"{
+            "name":"ui", "customElements":"c.json", "dependencies":{"peer":"^1"},
+            "peerDependencies":{"unused":"^1"}, "peerDependenciesMeta":{"unused":{"optional":true}}
+        }"#,
+        )
+        .unwrap();
+        let result = gen_in(root, &[]).unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        assert!(root.join("ui.rs").is_file());
     }
 
     fn served(root: &Path, imports: &serde_json::Value, key: &str) -> TestResult<String> {
@@ -225,7 +322,6 @@ mod tests {
 
     #[test]
     fn vendor_copies_the_path_library_and_its_pinned_packages() {
-        // given a path library without a lock that depends on a cached, pinned lit
         let pin = lit_pin().unwrap();
         let project = project(&format!(
             "[dependencies]\n\"@acme/ui\" = {{ path = \"ui\", output = \"src/ui.rs\" }}\n{pin}"
@@ -240,7 +336,6 @@ mod tests {
         let lit = cache_lit(project.path()).unwrap();
         std::fs::write(lit.join("index.js"), "export {}").unwrap();
 
-        // when sofi vendor runs
         let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
             .args(["vendor", "out", "--cache"])
             .arg(project.path().join("cache"))
@@ -248,7 +343,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // then the library and the pinned package are copied side by side
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(project.path().join("out/@acme/ui@1.0.0/index.js").is_file());
         assert!(project.path().join("out/lit@3.3.1/index.js").is_file());
@@ -256,7 +350,6 @@ mod tests {
 
     #[test]
     fn vendor_copies_a_library_of_thousands_of_files() {
-        // given a path library of 3000 one-byte files
         let project = project_with_library(
             r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
         )
@@ -265,12 +358,327 @@ mod tests {
             .try_for_each(|n| std::fs::write(project.path().join(format!("ui/f{n}.js")), "x"))
             .unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then it succeeds and copies them all
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(project.path().join("out/ui@1.0.0/f2999.js").is_file());
+    }
+
+    #[rstest]
+    #[case::same("vendor/ui@1.0.0")]
+    #[case::nested("vendor/ui@1.0.0/source")]
+    #[case::parent("vendor")]
+    #[cfg(unix)]
+    #[case::alias("alias/ui@1.0.0")]
+    fn bundle_cleanup_rejects_source_overlap(#[case] source: &str) {
+        let project = project(&format!(
+            "[vendor]\ndir = 'vendor'\n[dependencies]\nui = {{ path = '{source}' }}\n"
+        ))
+        .unwrap();
+        let root = project.path();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("vendor", root.join("alias")).unwrap();
+        let vendor = root.join("vendor");
+        std::fs::create_dir(&vendor).unwrap();
+        let library = root.join(source);
+        std::fs::create_dir_all(&library).unwrap();
+        let manifest = r#"{"name":"ui","version":"1.0.0","main":"index.js"}"#;
+        std::fs::write(library.join("package.json"), manifest).unwrap();
+        std::fs::write(library.join("index.js"), "export {}").unwrap();
+
+        let result = sofi_in(root, &["sync", "--bundle", "--offline"]).unwrap();
+
+        assert!(library.join("index.js").is_file(), "{}", stderr(&result));
+        assert_eq!(std::fs::read_to_string(library.join("package.json")).unwrap(), manifest);
+        assert!(crate::sync_and_bundle::find_bundle_file(&vendor).is_none());
+        assert_eq!(result.status.code(), Some(2));
+        assert!(stderr(&result).contains("overlap"), "{}", stderr(&result));
+    }
+
+    #[test]
+    fn bundle_cleanup_allows_a_sibling_with_the_same_prefix() {
+        let project = project(
+            "[vendor]\ndir = 'vendor'\n[dependencies]\nui = { path = 'vendor/ui@1.0.0-src' }\n",
+        )
+        .unwrap();
+        let root = project.path();
+        let source = root.join("vendor/ui@1.0.0-src");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"name":"ui","version":"1.0.0","main":"index.js"}"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("index.js"), "export {}").unwrap();
+        let initial = sofi_in(root, &["sync", "--offline"]).unwrap();
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        let old = root.join("vendor/ui@1.0.0/index.js");
+        assert!(old.is_file());
+
+        let check = || sofi_in(root, &["sync", "--bundle", "--offline", "--check"]).unwrap();
+        let drift = check();
+        assert_eq!(drift.status.code(), Some(1), "{}", stderr(&drift));
+        assert!(stderr(&drift).contains("index.js"));
+        assert!(old.is_file());
+        let bundled = sofi_in(root, &["sync", "--bundle", "--offline"]).unwrap();
+        assert!(bundled.status.success(), "{}", stderr(&bundled));
+        assert!(!old.exists());
+        assert_eq!(std::fs::read(source.join("index.js")).unwrap(), b"export {}");
+        assert_eq!(check().status.code(), Some(0));
+    }
+
+    #[rstest]
+    #[case::foreign("notes.txt")]
+    #[case::edited("index.js")]
+    fn bundle_cleanup_preserves_user_bytes(#[case] name: &str) {
+        let project =
+            project("[vendor]\ndir = 'vendor'\n[dependencies]\nui = { path = 'ui' }\n").unwrap();
+        let root = project.path();
+        std::fs::create_dir(root.join("ui")).unwrap();
+        std::fs::write(
+            root.join("ui/package.json"),
+            r#"{"name":"ui","version":"1.0.0","main":"index.js"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("ui/index.js"), "export {}").unwrap();
+        let initial = sofi_in(root, &["sync", "--offline"]).unwrap();
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        let package = root.join("vendor/ui@1.0.0");
+        assert_eq!(std::fs::read(package.join("index.js")).unwrap(), b"export {}");
+        assert!(!package.join("notes.txt").exists());
+        let user = package.join(name);
+        std::fs::write(&user, "user bytes").unwrap();
+
+        let check = sofi_in(root, &["sync", "--offline", "--bundle", "--check"]).unwrap();
+        assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
+        assert_eq!(std::fs::read(&user).unwrap(), b"user bytes");
+        let result = sofi_in(root, &["sync", "--offline", "--bundle"]).unwrap();
+        assert!(
+            user.is_file(),
+            "lost {name}; check: {}; sync: {}",
+            stderr(&check),
+            stderr(&result)
+        );
+        assert_eq!(std::fs::read(user).unwrap(), b"user bytes");
+    }
+
+    fn owned_project() -> tempfile::TempDir {
+        let project =
+            project("[vendor]\ndir = 'vendor'\n[dependencies]\nui = { path = 'ui' }\n").unwrap();
+        let source = project.path().join("ui");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"name":"ui","version":"1.0.0","main":"index.js","customElements":"c.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("c.json"), r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"index.js","declarations":[{"kind":"class","name":"Ui","tagName":"x-ui","customElement":true}]}]}"#).unwrap();
+        std::fs::write(source.join("index.js"), "export {}").unwrap();
+        project
+    }
+
+    fn owned_command(root: &Path, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .args(args)
+            .args(["--cache", "cache"])
+            .env("XDG_STATE_HOME", root.join("state"))
+            .current_dir(root)
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::vendor(&["vendor", "vendor/"])]
+    #[case::used(&["vendor", "vendor/.", "--used"])]
+    #[case::check(&["sync", "--offline", "--bundle", "--check"])]
+    #[case::modules(&["sync", "--offline"])]
+    #[case::bundle(&["sync", "--offline", "--bundle"])]
+    fn boundary_vendor_root_link_is_not_an_output(#[case] args: &[&str]) {
+        let project = owned_project();
+        let root = project.path();
+        let outside = root.join("elsewhere");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "mine").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("vendor")).unwrap();
+
+        let result = owned_command(root, args);
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("SOFI0104"), "{}", stderr(&result));
+        assert!(root.join("vendor").is_symlink());
+        assert_eq!(std::fs::read(outside.join("keep")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 1);
+        assert!(!root.join("state").exists());
+    }
+
+    fn receipt(root: &Path) -> std::path::PathBuf {
+        std::fs::read_dir(root.join("state/sofi/vendor-v1"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap()
+    }
+
+    #[rstest]
+    #[case::sync(&["sync", "--offline"])]
+    #[case::vendor(&["vendor", "vendor"])]
+    fn vendor_ownership_follows_actual_publication_in_both_directions(#[case] initial: &[&str]) {
+        let project = owned_project();
+        let root = project.path();
+        let preview = owned_command(root, &["sync", "--offline", "--check"]);
+        assert_eq!(preview.status.code(), Some(1));
+        assert!(!root.join("state").exists());
+        assert!(!root.join("vendor").exists());
+        let published = owned_command(root, initial);
+        assert!(published.status.success(), "{}", stderr(&published));
+        let module = root.join("vendor/ui@1.0.0/index.js");
+        assert!(module.is_file());
+        let history = std::fs::read(receipt(root)).unwrap();
+        let repeated = owned_command(root, initial);
+        assert!(repeated.status.success(), "{}", stderr(&repeated));
+        let check = owned_command(root, &["sync", "--offline", "--check", "--bundle"]);
+        assert_eq!(check.status.code(), Some(1));
+        assert!(module.is_file());
+        assert_eq!(std::fs::read(receipt(root)).unwrap(), history);
+        let bundled = owned_command(root, &["sync", "--offline", "--bundle"]);
+        assert!(bundled.status.success(), "{}", stderr(&bundled));
+        let bundle = crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).unwrap();
+        assert!(!module.exists());
+        let restored = owned_command(root, &["sync", "--offline"]);
+        assert!(restored.status.success(), "{}", stderr(&restored));
+        assert!(module.is_file());
+        assert!(!bundle.exists());
+    }
+
+    #[rstest]
+    #[case::lost_history(|_: &Path, history: &Path| std::fs::remove_file(history).unwrap())]
+    #[case::untrusted_paths(|_: &Path, history: &Path| std::fs::write(history, r#"{"../ui/index.js":"owned"}"#).unwrap())]
+    #[case::false_digest(|_: &Path, history: &Path| std::fs::write(history, format!(r#"{{"{}":"{}"}}"#, "0".repeat(64), "1".repeat(64))).unwrap())]
+    #[case::replacement(|path: &Path, _: &Path| {
+        let saved = std::fs::read(path).unwrap();
+        let mut replacement = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+        io::Write::write_all(&mut replacement, &saved).unwrap();
+        replacement.as_file().set_permissions(std::fs::metadata(path).unwrap().permissions()).unwrap();
+        let _file = replacement.persist(path).unwrap();
+    })]
+    fn vendor_ownership_requires_valid_history_and_original_file(#[case] alter: fn(&Path, &Path)) {
+        let project = owned_project();
+        let root = project.path();
+        let initial = owned_command(root, &["sync", "--offline"]);
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        let module = root.join("vendor/ui@1.0.0/index.js");
+        alter(&module, &receipt(root));
+        let check = owned_command(root, &["sync", "--offline", "--check", "--bundle"]);
+        assert_eq!(check.status.code(), Some(1));
+        let result = owned_command(root, &["sync", "--offline", "--bundle"]);
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).is_none());
+        assert_eq!(std::fs::read(module).unwrap(), b"export {}");
+        assert_eq!(std::fs::read(root.join("ui/index.js")).unwrap(), b"export {}");
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::same_bytes_and_permissions(false)]
+    #[case::mode_only(true)]
+    fn vendor_ownership_rejects_foreign_matches_and_changed_permissions(#[case] published: bool) {
+        let project = owned_project();
+        let root = project.path();
+        let module = root.join("vendor/ui@1.0.0/index.js");
+        if !published {
+            std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+            std::fs::write(&module, "export {}").unwrap();
+            std::fs::set_permissions(&module, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let initial = owned_command(root, &["sync", "--offline"]);
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        if published {
+            std::fs::set_permissions(&module, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let result = owned_command(root, &["sync", "--offline", "--bundle"]);
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("SOFI0805"), "{}", stderr(&result));
+        assert_eq!(std::fs::read(&module).unwrap(), b"export {}");
+        let expected = if published { 0o600 } else { 0o644 };
+        assert_eq!(std::fs::metadata(module).unwrap().permissions().mode() & 0o777, expected);
+        assert!(crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vendor_ownership_rejects_a_link_inside_an_owned_package_before_writes() {
+        let project = owned_project();
+        let root = project.path();
+        let initial = owned_command(root, &["sync", "--offline"]);
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        let package = root.join("vendor/ui@1.0.0");
+        let link = package.join("linked");
+        std::os::unix::fs::symlink(root.join("ui"), &link).unwrap();
+        let result = owned_command(root, &["sync", "--offline", "--bundle"]);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(stderr(&result).contains("linked"));
+        assert!(link.is_symlink());
+        assert!(package.join("index.js").is_file());
+        assert!(root.join("ui/index.js").is_file());
+        assert!(crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).is_none());
+    }
+
+    #[test]
+    fn vendor_ownership_does_not_remove_an_edited_bundle_on_unbundle() {
+        let project = owned_project();
+        let root = project.path();
+        let published = owned_command(root, &["vendor", "vendor", "--bundle"]);
+        assert!(published.status.success(), "{}", stderr(&published));
+        let bundle = crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).unwrap();
+        std::fs::write(&bundle, "edited").unwrap();
+        let preview = owned_command(root, &["sync", "--offline", "--check"]);
+        assert_eq!(preview.status.code(), Some(1));
+        let result = owned_command(root, &["sync", "--offline"]);
+        assert_eq!(result.status.code(), Some(2), "{}", stderr(&result));
+        assert!(stderr(&result).contains("SOFI0805"), "{}", stderr(&result));
+        assert_eq!(std::fs::read(bundle).unwrap(), b"edited");
+        assert!(!root.join("vendor/ui@1.0.0/index.js").exists());
+    }
+
+    #[rstest]
+    #[case::check(&["sync", "--offline", "--bundle", "--check"])]
+    #[case::publish(&["sync", "--offline", "--bundle"])]
+    fn vendor_walk_rejects_an_unlistable_package_before_publication(#[case] args: &[&str]) {
+        let project = owned_project();
+        let root = project.path();
+        let dir = root.join("vendor");
+        std::fs::create_dir(&dir).unwrap();
+        let blocked = dir.join("ui@1.0.0");
+        std::fs::write(&blocked, "keep").unwrap();
+
+        let result = owned_command(root, args);
+        let error = stderr(&result);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(error.contains("ui@1.0.0") && error.contains("cannot read"), "{error}");
+        assert_eq!(std::fs::read(blocked).unwrap(), b"keep");
+        assert!(crate::sync_and_bundle::find_bundle_file(&dir).is_none());
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::check(&["sync", "--offline", "--bundle", "--check"])]
+    #[case::publish(&["sync", "--offline", "--bundle"])]
+    fn vendor_walk_reports_an_unreadable_subdirectory(#[case] args: &[&str]) {
+        let project = owned_project();
+        let root = project.path();
+        let folder = root.join("vendor/ui@1.0.0/private");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes"), "keep").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Privileged accounts can still list a directory with no permissions.
+        let result = std::fs::read_dir(&folder).is_err().then(|| owned_command(root, args));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let Some(result) = result else { return };
+        let error = stderr(&result);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(error.contains("private") && error.contains("cannot read"), "{error}");
+        assert_eq!(std::fs::read(folder.join("notes")).unwrap(), b"keep");
+        assert!(crate::sync_and_bundle::find_bundle_file(&root.join("vendor")).is_none());
     }
 
     fn bundle_config(assets: &str) -> String {
@@ -349,7 +757,6 @@ mod tests {
 
     #[test]
     fn vendor_copies_the_listed_assets_of_a_path_library_whatever_they_are() {
-        // given a path library that lists its icons directory as assets
         let project = project(
             "[dependencies]\n\"ui\" = { path = \"ui\", output = \"src/ui.rs\", assets = [\"icons\"] }\n[pins]\n",
         )
@@ -364,10 +771,8 @@ mod tests {
         std::fs::write(project.path().join("ui/icons/sub/a.svg"), "<svg/>").unwrap();
         std::fs::write(project.path().join("ui/other.svg"), "<svg/>").unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then the icons are copied under the library, and other svg files are not
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(project.path().join("out/ui@1.0.0/icons/sub/a.svg").is_file());
         assert!(!project.path().join("out/ui@1.0.0/other.svg").exists());
@@ -375,7 +780,6 @@ mod tests {
 
     #[test]
     fn vendor_refuses_an_asset_the_library_lacks() {
-        // given a path library that lists a directory it does not have
         let project = project(
             "[dependencies]\n\"ui\" = { path = \"ui\", output = \"src/ui.rs\", assets = [\"icons\"] }\n[pins]\n",
         )
@@ -387,10 +791,8 @@ mod tests {
         )
         .unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then it fails naming the entry and the path
         assert!(!output.status.success());
         assert!(
             stderr(&output).contains("ui lists the asset icons and the package has no such file"),
@@ -401,13 +803,10 @@ mod tests {
 
     #[test]
     fn vendor_refuses_a_pin_the_cache_lacks() {
-        // given a pinned lit that was never fetched
         let project = project(&format!("[dependencies]\n{}", lit_pin().unwrap())).unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then it fails and says to fetch
         assert!(!output.status.success());
         assert!(
             stderr(&output).contains("  × lit@3.3.1 is not in the cache\n  help: run sofi fetch"),
@@ -418,7 +817,6 @@ mod tests {
 
     #[test]
     fn vendor_into_the_path_library_leaves_its_own_output_out() {
-        // given a path library whose demo serves from a directory inside it
         let project = project(
             "[dependencies]\n\"@acme/ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n[pins]\n",
         )
@@ -431,11 +829,9 @@ mod tests {
         .unwrap();
         std::fs::write(project.path().join("ui/index.js"), "export {}").unwrap();
 
-        // when sofi vendor runs into it twice
         vendor(project.path(), "ui/public").unwrap();
         let second = vendor(project.path(), "ui/public").unwrap();
 
-        // then the second run writes nothing and nothing nests
         assert!(second.status.success(), "{}", stderr(&second));
         assert!(
             String::from_utf8(second.stdout).unwrap().contains("@acme/ui@1.0.0: 0 files written")
@@ -490,16 +886,13 @@ mod tests {
 
     #[test]
     fn vendor_refuses_a_library_version_that_leaves_the_directory() {
-        // given a library whose version climbs out of the vendor directory
         let project = project_with_library(
             r#"{ "name": "ui", "version": "1/../../escaped", "customElements": "c.json" }"#,
         )
         .unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then it fails naming the package.json and writes nothing outside out
         assert!(!output.status.success());
         assert!(stderr(&output).contains("package.json"), "{}", stderr(&output));
         assert!(!project.path().join("escaped").exists());
@@ -508,7 +901,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn vendor_fails_on_a_source_file_it_cannot_read() {
-        // given a library file without read permission
         let project = project_with_library(
             r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
         )
@@ -516,10 +908,8 @@ mod tests {
         let file = project.path().join("ui/index.js");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        // when sofi vendor runs
         let output = vendor(project.path(), "out").unwrap();
 
-        // then it fails instead of reporting success
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(!output.status.success(), "{}", stderr(&output));
         assert!(stderr(&output).contains("index.js"), "{}", stderr(&output));

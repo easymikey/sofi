@@ -94,6 +94,62 @@ mod tests {
     }
 
     #[test]
+    fn lazy_fields_keep_the_scope_where_their_types_were_written() {
+        let dir = fixture(
+            r#"{"modules":[{"path":"entry.js","declarations":[{
+                "name":"Widget", "customElement":true, "tagName":"x-widget",
+                "attributes":[{"name":"config", "type":{
+                    "text":"{ value: Choice, local: Local['value'] }",
+                    "references":[{"name":"Choice", "module":"public.js"}]
+                }}],
+                "events":[{"name":"submit", "type":{"text":"CustomEvent<{ count: Count }>"}}]
+            }]}, {"path":"extra.js", "declarations":[]}]}"#,
+            &[
+                ("entry.d.ts", "type Choice = string; export type Local = { value: Choice };"),
+                ("public.d.ts", "export type Choice = number;"),
+                ("extra.d.ts", "export type Count = number;"),
+            ],
+        );
+        let generated = Elements::<Html>::new(dir.path().join("custom-elements.json"))
+            .types(dir.path())
+            .meta(true)
+            .generate()
+            .unwrap();
+        assert_eq!(generated.diagnostics, []);
+        run(
+            &generated,
+            quote! {
+                let _widget = XWidget::new().config(XWidgetConfig {
+                    value: 2.0,
+                    local: String::new(),
+                });
+                let _detail = XWidgetSubmitDetail { count: 1.0 };
+            },
+        );
+    }
+
+    #[test]
+    fn indexing_a_union_preserves_distinct_tuple_arms() {
+        let dir = fixture(
+            r#"{"modules":[{"path":"entry.js","declarations":[{
+                "name":"Widget", "customElement":true, "tagName":"x-widget",
+                "attributes":[
+                    {"name":"forward", "type":{"text":"(['a,false:false:s:b'] | ['a','b'])['length']"}},
+                    {"name":"reverse", "type":{"text":"(['a','b'] | ['a,false:false:s:b'])['length']"}}
+                ]
+            }]}]}"#,
+            &[],
+        );
+        let generated = generate::<Html>(dir.path());
+        assert_eq!(generated.diagnostics, []);
+        let sofi::custom_data::CustomDataElements(elements) = (&generated).into();
+        let attributes = &elements[0].attributes;
+        let named = |name| attributes.iter().find(|attr| attr.name == name).unwrap();
+        assert_eq!(named("forward").values, ["1", "2"]);
+        assert_eq!(named("reverse").values, ["2", "1"]);
+    }
+
+    #[test]
     fn local_renamed_type_exports_resolve_to_the_declared_enum() {
         let dir = fixture(
             r#"{"modules": [{"path": "entry.js", "declarations": [

@@ -5,22 +5,23 @@ use axum::{
     extract::Path,
     routing::{delete, get, post},
 };
-use maud::{DOCTYPE, Markup, html};
+use maud::DOCTYPE;
 use serde::Deserialize;
 use tower_http::services::ServeDir;
 
 mod ui {
     #![allow(dead_code)]
-    include!(concat!(env!("OUT_DIR"), "/elements.rs"));
+    sofi::include_ui!(crate::ui, "/elements.rs", htmx);
 }
 
-use ui::{MyCardEvent, MyCounterEvent, Tag, import_map_markup, script_tags_markup};
+use crate::ui::prelude::{
+    Markup, MyCardEvent, MyCounterEvent, Tag, html, hx_swap, import_map_markup, script_tags_markup,
+};
 
 mod kit {
-    use maud::{Markup, html};
-    use sofi::components::Attrs;
+    use sofi::prelude::*;
 
-    #[sofi::component]
+    #[component]
     pub fn action(label: &str, attrs: Attrs) -> Markup {
         attrs.apply(html! { button type="button" { (label) } })
     }
@@ -33,7 +34,7 @@ static NEXT_CARD: AtomicU32 = AtomicU32::new(3);
 
 /// A card that asks the server to delete it when its close event fires.
 fn card(id: u32) -> Markup {
-    sofi::maud_html! { ui;
+    html! {
         my-card id=(format!("card-{id}")) heading=(format!("Card {id}")) closable
             hx-delete=(format!("/cards/{id}")) hx-trigger=(MyCardEvent::CardClose.as_str())
             hx-target="this" hx-swap="outerHTML" {
@@ -43,8 +44,8 @@ fn card(id: u32) -> Markup {
 }
 
 async fn page() -> Markup {
-    let append = sofi::hx_swap!("beforeend");
-    sofi::maud_html! { ui;
+    let append = hx_swap!("beforeend");
+    html! {
         (DOCTYPE)
         html lang="en" {
             head {

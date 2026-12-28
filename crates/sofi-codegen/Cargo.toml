@@ -16,7 +16,7 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 all-features = true
 
 [features]
-assets = ["dep:mime_guess"]
+assets = []
 engine = [
     "dep:css-tokenize",
     "dep:deunicode",
@@ -27,7 +27,6 @@ engine = [
     "sofi-types/model",
 ]
 maud = ["engine"]
-askama = ["engine"]
 leptos = ["pretty"]
 dioxus = ["pretty"]
 pretty = ["engine", "dep:prettyplease", "syn/full"]
@@ -38,7 +37,6 @@ build = ["engine", "assets"]
 css-tokenize = { workspace = true, optional = true }
 deunicode = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
-mime_guess = { workspace = true, optional = true }
 prettyplease = { workspace = true, optional = true }
 proc-macro2.workspace = true
 quote.workspace = true
@@ -48,6 +46,7 @@ syn = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
+insta.workspace = true
 rstest.workspace = true
 syn = { workspace = true, features = ["full"] }
 

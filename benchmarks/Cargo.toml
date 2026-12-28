@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "sofi-benchmarks"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[[bin]]
+name = "sofi-assets-probe"
+path = "assets/main.rs"
+
+[[bench]]
+name = "mentions"
+harness = false
+
+[[bench]]
+name = "generation"
+harness = false
+
+[features]
+allocations = []
+
+[dependencies]
+divan = "=0.1.21"
+sofi = { path = "../crates/sofi", default-features = false, features = ["build", "tooling"] }
+sofi-codegen = { path = "../crates/sofi-codegen", default-features = false, features = ["build", "maud", "pretty"] }
+
+[dev-dependencies]
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+warnings = { level = "deny", priority = -1 }

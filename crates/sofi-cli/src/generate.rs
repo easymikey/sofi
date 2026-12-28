@@ -33,75 +33,78 @@ use crate::{
     shell::filesystem::read_text,
 };
 
-/// Checked generation inputs. Config entries get their layouts when the plan reads them.
-enum Invocation<'a> {
-    Config,
-    Manifests(ManifestFlags<'a>),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FeaturePrinting {
+    Omit,
+    Print,
 }
 
-struct ManifestFlags<'a> {
-    first: &'a PathBuf,
-    rest: &'a [PathBuf],
-    output: &'a Path,
-    layout: FlagLayout,
-}
-
-#[derive(Clone, Copy)]
 enum FlagLayout {
     File,
     Modules,
-    Features { print: bool },
+    Features(FeaturePrinting),
 }
 
-fn resolve_invocation(args: &Generate) -> Result<Invocation<'_>, Vec<Error>> {
-    if args.uses_config_jobs() {
-        return Ok(Invocation::Config);
-    }
-    let (first, rest) =
-        args.manifests.split_first().ok_or_else(|| flags_without_manifests(args))?;
-    let output = args.output.as_deref().ok_or_else(|| vec![Error::MissingOutput])?;
-    let layout = match (args.layout.unwrap_or(Layout::File), args.print_features) {
-        (Layout::File, false) => FlagLayout::File,
-        (Layout::Modules, false) => FlagLayout::Modules,
-        (Layout::Features, print) => FlagLayout::Features { print },
-        (layout, true) => {
-            let problem = Nested(Box::new(Error::PrintFeatures { layout: layout.name() }));
-            return Err(vec![Error::Flags { problem }]);
+impl TryFrom<(Layout, FeaturePrinting)> for FlagLayout {
+    type Error = Error;
+
+    fn try_from((layout, print): (Layout, FeaturePrinting)) -> Result<Self, Error> {
+        let incompatible = || Error::PrintFeatures { layout: layout.name() };
+        match (layout, print) {
+            (Layout::File, FeaturePrinting::Omit) => Ok(Self::File),
+            (Layout::Modules, FeaturePrinting::Omit) => Ok(Self::Modules),
+            (Layout::Features, print) => Ok(Self::Features(print)),
+            (Layout::File | Layout::Modules, FeaturePrinting::Print) => Err(incompatible()),
         }
-    };
-    Ok(Invocation::Manifests(ManifestFlags { first, rest, output, layout }))
+    }
 }
 
 /// Runs explicit generation. Config generation goes through the core's plan.
-pub(crate) fn plan_flags(args: &Generate) -> Option<Report> {
-    let result = match resolve_invocation(args) {
-        Ok(Invocation::Config) => return None,
-        Ok(Invocation::Manifests(input)) => job_from_flags(&input, args).map(|job| {
-            let options = RunOptions {
-                check: args.check,
-                features: matches!(input.layout, FlagLayout::Features { print: true }),
-                format: args.format,
-            };
-            plan_manifests(job, args, options)
-        }),
-        Err(problems) => Err(problems),
-    };
-    Some(result.unwrap_or_else(|problems| report::render_errors(problems, args.format)))
+pub(crate) fn plan_flags(args: Generate) -> Report {
+    let format = args.format;
+    plan_manifests(args).unwrap_or_else(|problems| report::render_errors(problems, format))
 }
 
-fn plan_manifests(job: Job, args: &Generate, options: RunOptions) -> Report {
-    let selected_job =
-        job.used_in(args.used.then(|| Arc::new(UsedMentions::scan_project(Path::new("."), None))));
-    let requested =
-        CustomDataOutputs { html: args.vscode_data.clone(), css: args.css_data.clone() };
-    let jobs = std::iter::once(("--output", &selected_job));
-    let editor_paths = match check_editor_paths(jobs, &requested) {
-        Ok(outputs) => outputs.filter(|_| !options.check),
-        Err(problems) => return report::render_errors(problems.into_vec(), options.format),
+fn plan_manifests(mut args: Generate) -> Validated<Report, Error> {
+    let manifests = NonEmptyVec::try_from(std::mem::take(&mut args.manifests))
+        .map_err(|()| flags_without_manifests(&args))?;
+    let output = args.output.ok_or_else(|| NonEmptyVec::from(Error::MissingOutput))?;
+    let flag_error = |error| Error::Flags { problem: Nested(Box::new(error)) };
+    let layout = args.layout.unwrap_or(Layout::File);
+    let printing = if args.print_features { FeaturePrinting::Print } else { FeaturePrinting::Omit };
+    let mode = FlagLayout::try_from((layout, printing))
+        .map_err(|error| NonEmptyVec::from(flag_error(error)))?;
+    let settings = codegen::CodegenSettings {
+        output,
+        types: args.types,
+        backend: args.backend.unwrap_or(codegen::Backend::Html),
+        loader: args.loader.unwrap_or_default(),
+        layout,
+        only: args.only,
+        except: args.except,
+        rename: args.rename,
+        strip_prefix: args.strip_prefix,
+        meta: args.bindings.meta,
+        serde: args.bindings.serde,
+        tokens: args.tokens,
+        used: args.used,
+        import_base: None,
     };
-    let response =
-        configured::plan_outputs(&[(String::from("--output"), selected_job)], editor_paths);
-    options.report_response(response)
+    let inputs = job::Inputs { manifests, settings, pins: None };
+    let job = Job::prepare(inputs, read_module_name)
+        .map_err(|problems| problems.map(flag_error))?
+        .cache(args.cache.map(Cache::new))
+        .used_in(args.used.then(|| Arc::new(UsedMentions::scan_project(Path::new("."), None))));
+    let requested = CustomDataOutputs { html: args.vscode_data, css: args.css_data };
+    let editor_paths = check_editor_paths(std::iter::once(("--output", &job)), &requested)?
+        .filter(|_| !args.check);
+    let options = RunOptions {
+        check: args.check,
+        features: matches!(mode, FlagLayout::Features(FeaturePrinting::Print)),
+        format: args.format,
+    };
+    let response = configured::plan_outputs(&[(String::from("--output"), job)], editor_paths);
+    Ok(options.report_response(response))
 }
 
 /// Editor outputs that do not overlap one another or a Rust output.
@@ -133,12 +136,15 @@ impl<'a> OutputPath<'a> {
     }
 }
 
-fn resolved_output(path: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn resolved_output(path: &Path) -> Result<PathBuf, Error> {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     absolute.components().try_fold(PathBuf::new(), resolve_component)
 }
 
 fn resolve_component(base: PathBuf, component: Component<'_>) -> Result<PathBuf, Error> {
+    if component == Component::CurDir {
+        return Ok(base);
+    }
     if component == Component::ParentDir {
         return Ok(base.parent().map(Path::to_owned).unwrap_or(base));
     }
@@ -217,8 +223,8 @@ pub(crate) fn output_path_errors(config: &Path, named_jobs: &[(String, Job)]) ->
 }
 
 /// Reports flags that need explicit manifests rather than configuration entries.
-fn flags_without_manifests(args: &Generate) -> Vec<Error> {
-    [
+fn flags_without_manifests(args: &Generate) -> NonEmptyVec<Error> {
+    let flags = [
         ("--output", args.output.is_some()),
         ("--types", args.types.is_some()),
         ("--only", !args.only.is_empty()),
@@ -234,46 +240,8 @@ fn flags_without_manifests(args: &Generate) -> Vec<Error> {
     ]
     .into_iter()
     .filter(|(_, given)| *given)
-    .map(|(flag, _)| Error::FlagWithConfig { flag })
-    .collect()
-}
-
-fn job_from_flags(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<Error>> {
-    let layout = match input.layout {
-        FlagLayout::File => Layout::File,
-        FlagLayout::Modules => Layout::Modules,
-        FlagLayout::Features { .. } => Layout::Features,
-    };
-    Job::prepare(
-        job::Inputs {
-            manifests: std::iter::once(input.first).chain(input.rest).cloned().collect(),
-            settings: codegen::CodegenSettings {
-                output: input.output.to_path_buf(),
-                types: args.types.clone(),
-                backend: args.backend.unwrap_or(codegen::Backend::Html),
-                loader: args.loader.unwrap_or_default(),
-                layout,
-                only: args.only.clone(),
-                except: args.except.clone(),
-                rename: args.rename.clone(),
-                strip_prefix: args.strip_prefix.clone(),
-                meta: args.bindings.meta,
-                serde: args.bindings.serde,
-                tokens: args.tokens.clone(),
-                used: args.used,
-                import_base: None,
-            },
-            pins: None,
-        },
-        read_module_name,
-    )
-    .map(|job| job.cache(args.cache.clone().map(Cache::new)))
-    .map_err(|problems| {
-        problems
-            .into_iter()
-            .map(|problem| Error::Flags { problem: Nested(Box::new(problem)) })
-            .collect()
-    })
+    .map(|(flag, _)| Error::FlagWithConfig { flag });
+    NonEmptyVec::try_from_iter(flags).unwrap_or_else(|| NonEmptyVec::from(Error::NoManifests))
 }
 
 /// The text of the `--vscode-data` and `--css-data` files that were asked for,
@@ -351,7 +319,7 @@ pub(crate) fn read_module_name(manifest: &Path) -> String {
 fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
     // `Job` refuses a stem that is not UTF-8, so the default is for no stem.
     let name = package_json
-        .and_then(|text| serde_json::from_str::<PackageJson>(text).ok())
+        .and_then(|text| text.parse::<PackageJson>().ok())
         .and_then(|package| package.name)
         .and_then(|name| name.as_str().rsplit('/').next().map(str::to_owned))
         .or_else(|| manifest.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
@@ -363,15 +331,21 @@ fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
 mod tests {
     use std::path::Path;
 
+    use crate::{Cli, Subcommand};
     use clap::Parser as _;
     use rstest::rstest;
     #[cfg(unix)]
     use sofi_core::exchange::CustomDataOutputs;
-    use sofi_core::{Cli, Subcommand, report::ExitStatus};
+    use sofi_core::report::ExitStatus;
 
-    #[cfg(unix)]
     use crate::error::Error;
-    use crate::generate::{module_name, plan_flags};
+    use crate::generate::{module_name, plan_flags, plan_manifests};
+
+    #[test]
+    fn an_empty_explicit_request_names_the_missing_input() {
+        let problems = plan_manifests(sofi_core::cli::Generate::default()).unwrap_err();
+        assert_eq!(problems.into_vec(), [Error::NoManifests]);
+    }
 
     #[rstest]
     #[case::drift("css.json", ExitStatus::Failure)]
@@ -382,14 +356,15 @@ mod tests {
     ) {
         let temp = tempfile::tempdir().unwrap();
         let cli = Cli::try_parse_from(["sofi", "gen", "--check"]).unwrap();
-        let Subcommand::Generate(mut args) = cli.command else { panic!("expected gen") };
+        let Subcommand::Generate(args) = cli.command else { panic!("expected gen") };
+        let mut args = sofi_core::cli::Generate::from(*args);
         args.manifests = vec!["../../tests/fixtures/button.json".into()];
         args.output = Some(temp.path().join("button.rs"));
         // Clap rejects these flags together, but callers can supply them directly.
         args.vscode_data = Some(temp.path().join("editor.json"));
         args.css_data = Some(temp.path().join(css));
 
-        let report = plan_flags(&args).unwrap();
+        let report = plan_flags(args);
         assert_eq!(report.status, expected, "{:?}", report.stderr);
         assert!(report.changes.is_empty());
     }
@@ -403,7 +378,7 @@ mod tests {
         std::os::unix::fs::symlink("real/nested", root.join("alias")).unwrap();
 
         let direct = root.join("real/output.rs");
-        let through_alias = root.join("absent/../alias/../output.rs");
+        let through_alias = root.join("absent/../alias/.././output.rs");
         assert_eq!(
             crate::generate::resolved_output(&through_alias).unwrap(),
             crate::generate::resolved_output(&direct).unwrap()

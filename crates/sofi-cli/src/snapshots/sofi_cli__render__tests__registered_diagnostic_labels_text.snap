@@ -1,0 +1,12 @@
+---
+source: crates/sofi-cli/src/render.rs
+expression: rendered
+---
+  × invalid entry
+   ╭─[sofi.toml:2:9]
+ 2 │ oops
+   · ──┬─
+   ·   ╰── bad path
+   ╰────
+  help: Check the usage line and run the subcommand with --help to see accepted values.
+        Run `sofi explain SOFI0001` for details.

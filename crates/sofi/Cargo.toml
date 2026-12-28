@@ -20,7 +20,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 build = [
     "packages",
     "tooling",
+    "dep:css-tokenize",
     "dep:data-encoding",
+    "dep:flate2",
     "dep:oxc_codegen",
     "dep:oxc_minifier",
     "dep:oxc_semantic",
@@ -29,7 +31,7 @@ build = [
     "dep:sofi-core",
 ]
 axum = ["build"]
-default = ["pretty", "packages"]
+default = ["maud-macro"]
 codegen = [
     "dep:oxc_allocator",
     "dep:oxc_ast",
@@ -41,30 +43,21 @@ codegen = [
     "dep:oxc_syntax",
     "dep:serde",
     "dep:serde_json",
+    "dep:sha2",
     "dep:sofi-codegen",
     "sofi-codegen/engine",
-    "dep:sofi-fs",
     "dep:sofi-types",
     "sofi-types/model",
     "dep:thiserror",
     "dep:wildmatch",
 ]
 maud = ["codegen", "sofi-codegen/maud"]
-maud-macro = ["dep:sofi-macros"]
-# Experimental: validate `hx-*` attribute names and `hx-swap` values.
-experimental-htmx = ["maud-macro", "sofi-macros/experimental-htmx", "sofi-types/htmx"]
-# Experimental: local `kit-*` components and `#[component]`; the API may change.
-experimental-components = [
-    "maud-macro",
-    "dep:maud",
-    "dep:sofi-types",
-    "sofi-macros/experimental-components",
-]
-askama = ["codegen", "sofi-codegen/askama"]
+maud-macro = ["dep:maud", "dep:sofi-macros", "dep:sofi-types"]
+htmx = ["maud-macro", "sofi-macros/htmx", "sofi-types/htmx"]
 leptos = ["pretty", "sofi-codegen/leptos"]
 dioxus = ["pretty", "sofi-codegen/dioxus"]
 pretty = ["codegen", "sofi-codegen/pretty"]
-packages = ["codegen", "sofi-fs/packages", "dep:toml_edit"]
+packages = ["codegen", "dep:tempfile", "dep:toml_edit"]
 tooling = [
     "codegen",
     "dep:proc-macro2",
@@ -75,7 +68,9 @@ tooling = [
 ]
 
 [dependencies]
+css-tokenize = { workspace = true, optional = true }
 data-encoding = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 maud = { version = "0.27", default-features = false, optional = true }
 oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
@@ -94,17 +89,18 @@ serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 sofi-codegen = { workspace = true, optional = true }
 sofi-core = { workspace = true, default-features = false, features = ["config"], optional = true }
-sofi-fs = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 syn = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 toml_edit = { workspace = true, optional = true }
 wildmatch = { workspace = true, optional = true }
 
 [dev-dependencies]
 data-encoding.workspace = true
+insta.workspace = true
 maud = "0.27"
 rstest.workspace = true
 sha2.workspace = true

@@ -384,7 +384,6 @@ mod tests {
 
     #[test]
     fn fetch_reads_the_npmrc_beside_the_config() {
-        // given a config in app/ whose .npmrc names a registry nothing listens on
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         std::fs::create_dir(&app).unwrap();
@@ -398,7 +397,6 @@ mod tests {
         .unwrap();
         std::fs::write(app.join(".npmrc"), "registry=http://127.0.0.1:1/\n").unwrap();
 
-        // when sofi fetch runs from the directory above
         let output = bin()
             .args(["fetch", "--config", "app/sofi.toml", "--cache"])
             .arg(tmp.path().join("cache"))
@@ -407,7 +405,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // then it asks that registry
         assert!(stderr(&output).contains("127.0.0.1:1"), "{}", stderr(&output));
     }
 
@@ -880,7 +877,7 @@ mod tests {
         .unwrap();
         assert_eq!(flags.status.code(), Some(2));
         let text = stderr(&flags);
-        assert!(text.contains("--backend") && text.contains("--only"), "{text}");
+        assert!(text.find("--only").unwrap() < text.find("--backend").unwrap(), "{text}");
         assert_eq!(text.matches("SOFI0957").count(), 2, "{text}");
         let output =
             gen_config(dir, entries, &["-o".as_ref(), dir.join("x.rs").as_os_str()]).unwrap();
@@ -969,6 +966,18 @@ mod tests {
         let typo = diff(&["--only", "typo-*"]).unwrap();
         assert_eq!(typo.status.code(), Some(2));
         assert!(stderr(&typo).contains("--only"), "{}", stderr(&typo));
+    }
+
+    #[rstest::rstest]
+    #[case::diff(&["diff", "empty.json", "empty.json"], "SOFI0511")]
+    #[case::lint(&["lint", "--manifest", "empty.json", "lint/page.html"], "SOFI0510")]
+    fn empty_manifests_are_empty_selections_only_for_diff(
+        #[case] args: &[&str],
+        #[case] code: &str,
+    ) {
+        let output =
+            bin().current_dir(fixture("")).args(args).args(["--format", "json"]).output().unwrap();
+        assert_eq!(json_error(&output)["code"], code);
     }
 
     #[test]
@@ -1253,6 +1262,7 @@ mod tests {
         .unwrap();
         assert_eq!(output.status.code(), Some(2));
         let text = stderr(&output);
+        assert!(text.find("SOFI0952").unwrap() < text.find("SOFI0530").unwrap(), "{text}");
         let heads = text.lines().filter(|line| *line == "  × cannot generate from the flags given");
         let causes = text.lines().filter(|line| line.starts_with("  ╰─▶ "));
         assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 10), "{text}");
@@ -1513,7 +1523,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::root(&["--help"], "explain")]
+    #[case::root(&["help"], "explain")]
     #[case::help(&["help", "explain"], "--list")]
     #[case::version(&["--version"], env!("CARGO_PKG_VERSION"))]
     #[case::completions(&["completions", "bash"], "explain")]
@@ -1575,9 +1585,35 @@ mod tests {
         assert!(text.contains("SOFI0958") && !text.contains("secret"), "{text}");
     }
 
+    fn listed_commands(top: &str) -> Vec<&str> {
+        top.lines()
+            .skip_while(|line| *line != "Commands:")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.split_whitespace().next())
+            .collect()
+    }
+
+    #[rstest::rstest]
+    #[case::short("-h")]
+    #[case::long("--help")]
+    fn root_help_lists_only_the_main_commands(#[case] flag: &str) {
+        let top = help(&[flag]);
+        assert!(top.contains("`sofi help`"), "{top}");
+        let main = ["new", "init", "add", "remove", "update", "sync", "build", "lint"];
+        assert_eq!(listed_commands(&top), main);
+    }
+
     #[test]
     fn help_screens_list_the_commands_and_show_examples() {
-        let top = help(&["--help"]);
+        let top = help(&["help"]);
+        let listed = listed_commands(&top);
+        assert!(
+            sofi_cli::cli::binary_command()
+                .get_subcommands()
+                .all(|command| listed.contains(&command.get_name())),
+            "{top}"
+        );
         let headings = ["Commands:", "Options:", "Examples:", "Documentation:"];
         assert!(headings.iter().all(|heading| top.contains(heading)), "{top}");
         let generate = help(&["gen", "--help"]);
@@ -1596,7 +1632,7 @@ mod tests {
     #[case::missing_required_name(&["-v", "remove", "-v"], "--verbose")]
     fn repeated_global_flags_fail_before_io(#[case] args: &[&str], #[case] flag: &str) {
         let args = args.iter().copied().chain(["--config", "missing.toml"]);
-        let error = sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.clone()))
+        let error = sofi_cli::Cli::try_parse_from(core::iter::once("sofi").chain(args.clone()))
             .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
         let output = bin().args(args).output().unwrap();
@@ -1614,7 +1650,7 @@ mod tests {
         #[case] text: &str,
     ) {
         let error =
-            sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.iter().copied()))
+            sofi_cli::Cli::try_parse_from(core::iter::once("sofi").chain(args.iter().copied()))
                 .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
         let output = bin().args(args).output().unwrap();
@@ -1646,11 +1682,10 @@ mod tests {
         let value = OsStr::from_bytes(b"ui-\xff");
         let path =
             [OsStr::new("sofi"), "-q".as_ref(), "fetch".as_ref(), "--manifest".as_ref(), value];
-        assert!(sofi_core::Cli::try_parse_from(path).unwrap().quiet);
+        assert!(sofi_cli::Cli::try_parse_from(path).unwrap().quiet);
         let args = [OsStr::new("-q"), "man".as_ref(), value];
-        let error =
-            sofi_core::Cli::try_parse_from(core::iter::once(OsStr::new("sofi")).chain(args))
-                .unwrap_err();
+        let error = sofi_cli::Cli::try_parse_from(core::iter::once(OsStr::new("sofi")).chain(args))
+            .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidUtf8);
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
@@ -1797,12 +1832,12 @@ mod tests {
     )]
     #[case::backend_core(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "core"],
-        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n",
         "SOFI0001"
     )]
     #[case::backend_react(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
-        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n",
         "SOFI0001"
     )]
     fn invalid_arguments_preserve_clap_messages(
@@ -2133,7 +2168,6 @@ mod tests {
 
     #[rstest::rstest]
     #[case::maud_renders("maud", "impl maud::Render for SlButton")]
-    #[case::askama_safe("askama", "impl ::askama::filters::HtmlSafe for SlButton")]
     #[case::dioxus_module("dioxus", "pub mod components")]
     #[case::dioxus_component("dioxus", "pub fn SlButton(")]
     #[case::leptos_module("leptos", "pub mod components")]
@@ -2145,7 +2179,6 @@ mod tests {
 
     #[rstest::rstest]
     #[case::maud("maud")]
-    #[case::askama("askama")]
     #[case::components("pub mod components")]
     fn the_html_backend_adds_nothing_else(#[case] absent: &str) {
         let tmp = tempfile::tempdir().unwrap();

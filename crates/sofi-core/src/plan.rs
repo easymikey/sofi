@@ -56,20 +56,22 @@ use sofi_types::{
 
 use crate::{
     advisory::{self, Advisory, AdvisoryRecord},
-    cli::{self, Round},
-    command::{Command, generate::work::Generations, vendor::VendorPlans},
+    cli::Round,
+    command::{Command, vendor::VendorPlans},
     config::{self, Config},
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, Query, ReadFile, ReadNpmrc, Request, Requests, Responses},
+    exchange::{
+        CacheKeys, CodegenRequest, Query, ReadFile, ReadNpmrc, Request, Requests, Responses,
+    },
     fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::{Registries, Registry},
     plan::{
         answer::{
             Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed,
-            Read, Resolved, Vendored,
+            Read, Resolved, SelectedConfig, Vendored,
         },
         stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted},
     },
@@ -124,7 +126,7 @@ pub trait Resolvable {
     /// The preferences the search keeps, when which ones depends on packuments (the
     /// tree of a name follows the preferences through them): the packument it
     /// needs first, or the preferences. The search calls it again with each packument
-    /// it brings.
+    /// it brings. A request without any new name fails with [`resolve::Error::Unsettled`].
     fn preferred_versions_for_tree(
         &self,
         _packuments: &Packuments,
@@ -168,16 +170,23 @@ impl<E: Into<error::Error>> From<E> for Stop {
 }
 
 /// Why a search that a command survives found nothing.
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, thiserror::Error)]
 pub enum ResolutionFailure {
     /// The search itself failed.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Search(#[from] resolve::Error),
     /// A registry did not hand a packument over.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     Registry(#[from] RegistryError),
+}
+
+impl crate::diagnostics::Diagnostic for ResolutionFailure {
+    fn details(&self) -> crate::diagnostics::Details<'_> {
+        match self {
+            Self::Search(inner) => inner.details(),
+            Self::Registry(inner) => inner.details(),
+        }
+    }
 }
 
 impl From<ResolutionFailure> for error::Error {
@@ -271,7 +280,7 @@ pub type Project<'w> = Plan<'w, (), stage::Start>;
 /// ```
 ///
 /// What the types refuse (an effect twice, out of order, or an answer made by
-/// hand) is pinned by the `compile_fail` doctests of `tests/compile_fail.md`.
+/// hand) is checked by the compile-fail tests in `tests/compile_fail/`.
 #[derive(Debug)]
 #[must_use = "a plan is a run in flight: go on from it, or return it from `Command::plan`"]
 pub struct Plan<'w, T, S = stage::Reported> {
@@ -281,28 +290,22 @@ pub struct Plan<'w, T, S = stage::Reported> {
     stage: PhantomData<S>,
 }
 
-impl<'w> Plan<'w, (), stage::Start> {
-    /// A project nothing is known of but what the shell has brought so far.
-    /// It takes the token only `cli` can make, so no other file of the
-    /// crate opens a second project.
-    pub(crate) const fn open(
-        responses: &'w Responses,
-        verbosity: Verbosity,
-        _: &cli::Opening,
-    ) -> Self {
-        let shell = Shell { responses, verbosity, events: Stack::new() };
-        Self { shell, format: Format::Text, outcome: Ok(()), stage: PhantomData }
-    }
-
-    /// The whole plan of `command`: a value, nothing written yet, or what the
-    /// shell has to bring before the plan can go on.
-    pub(crate) fn plan<C: Command>(self, command: C) -> Round {
-        let (format, write) = (command.format(), command.write());
-        let Plan { shell: Shell { mut events, .. }, outcome, .. } =
-            command.plan(Self { format, ..self });
-        let event_batches: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
-        round(outcome, event_batches.into_iter().rev().flatten().collect(), format, write)
-    }
+/// Executes one pass of a typed command against the available responses.
+///
+/// # Examples
+/// ```
+/// use sofi_core::{cli::Generate, event::Verbosity, Responses, Round, execute};
+/// let round = execute(Generate::default(), &Responses::default(), Verbosity::Normal);
+/// assert!(matches!(round, Round::Requests { .. }));
+/// ```
+#[must_use]
+pub fn execute<C: Command>(command: C, responses: &Responses, verbosity: Verbosity) -> Round {
+    let format = command.format();
+    let shell = Shell { responses, verbosity, events: Stack::new() };
+    let project = Project { shell, format, outcome: Ok(()), stage: PhantomData };
+    let Plan { shell: Shell { mut events, .. }, outcome, .. } = command_plan(command, project);
+    let event_batches: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
+    round(outcome, event_batches.into_iter().rev().flatten().collect(), format)
 }
 
 impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
@@ -468,16 +471,6 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(vendor_all)
     }
 
-    /// Effect: asks the generator what the jobs the value names would write.
-    /// This uses the plan's generator step.
-    pub fn generate(self) -> Plan<'w, Generated<T>, stage::GeneratorAnswered>
-    where
-        S: BeforeGenerator,
-        T: Generations,
-    {
-        self.step(generate_all)
-    }
-
     /// The plan of the command `C` the value is: one command inside
     /// another. The command is always named (`.then::<Add>()`), so the file
     /// says who runs whom and a command that reaches itself shows.
@@ -486,7 +479,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         S: Settled,
         T: Into<C>,
     {
-        self.and_then(|command, rest| command.into().plan(rest.restart()))
+        self.and_then(|command, rest| command_plan(command.into(), rest.restart()))
     }
 
     /// Pure, and the last step of every plan: what the value wants written
@@ -519,6 +512,35 @@ impl<'w, S: Stage> Plan<'w, (), S> {
     }
 }
 
+impl<'w, T, S: Stage> Plan<'w, (CodegenRequest, T), S> {
+    /// Sends the request to the shell and keeps only the accompanying value for reporting.
+    /// Use [`crate::cli::Generate`] to derive jobs from a config instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_core::{Project, exchange::CodegenRequest};
+    /// fn request(project: Project<'_>, jobs: CodegenRequest) {
+    ///     let path = jobs.config.clone();
+    ///     let _answered = project.ready((jobs, path)).generate().map(|answer| answer.into_parts());
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0277
+    /// use sofi_core::{Project, exchange::CodegenRequest};
+    /// fn twice(project: Project<'_>, jobs: CodegenRequest) {
+    ///     let _again = project.ready((jobs.clone(), ())).generate()
+    ///         .map(|_| (jobs, ())).generate();
+    /// }
+    /// ```
+    pub fn generate(self) -> Plan<'w, Generated<T>, stage::GeneratorAnswered>
+    where
+        S: BeforeGenerator,
+    {
+        self.step(|shell, (req, value)| Ok(Generated { value, response: shell.query(req)? }))
+    }
+}
+
 impl<'w, S: Stage> Plan<'w, LintRequest, S> {
     /// Checks the markup against the manifest's elements as the plan's generator step.
     pub fn lint(self) -> Plan<'w, Linted, stage::GeneratorAnswered>
@@ -539,12 +561,10 @@ impl<'w> Plan<'w, Config, stage::Configured> {
 }
 
 /// How a plan ended, for the shell: what to bring, or what to do and say.
-fn round(outcome: Result<Report, Stop>, events: Vec<Event>, format: Format, write: Write) -> Round {
+fn round(outcome: Result<Report, Stop>, events: Vec<Event>, format: Format) -> Round {
     match outcome {
         Err(Stop::Requests(requests)) => Round::Requests { requests, events },
-        Ok(report) => {
-            Round::Done { result: Ok(apply_write_mode(report, write, format)), format, events }
-        }
+        Ok(report) => Round::Done { result: Ok(report), format, events },
         Err(Stop::Failed(error)) => Round::Done { result: Err(Box::new(error)), format, events },
         Err(Stop::Unconfigured { path, .. }) => {
             let error = error::Error::from(file::Error::Missing { path });
@@ -553,11 +573,14 @@ fn round(outcome: Result<Report, Stop>, events: Vec<Event>, format: Format, writ
     }
 }
 
-/// `report` as it is, or as the lines that say what would have been written.
-fn apply_write_mode(report: Report, write: Write, format: Format) -> Report {
+// Apply the write policy at every command boundary, including nested commands.
+fn command_plan(command: impl Command, project: Project<'_>) -> Plan<'_, Report> {
+    let format = project.format;
+    let write = command.write();
+    let plan = command.plan(project);
     match write {
-        Write::Apply => report,
-        Write::Preview => report.preview(format),
+        Write::Apply => plan,
+        Write::Preview => plan.map(|report| report.preview(format)),
     }
 }
 
@@ -582,18 +605,50 @@ fn read_config_file(shell: &mut Shell<'_>, config_path: &Path) -> Result<File, S
     Ok(config::select_config_file(sofi_file, cargo_file)?)
 }
 
-/// Loads the selected config file and its adjacent `.npmrc` in one round.
+fn should_read_lockfile(file: &File) -> Option<PathBuf> {
+    let File::Found { path, bytes, .. } = file else {
+        return None;
+    };
+    if path.file_name() != Some(std::ffi::OsStr::new("Cargo.toml")) {
+        return None;
+    }
+    let text = core::str::from_utf8(bytes).ok()?;
+    (!config::has_inline_cargo_pins(text)).then(|| path.with_file_name("sofi.lock"))
+}
+
+/// Reads `config_path` (with `Cargo.toml` fallback) and any external `sofi.lock`.
+fn read_config_and_lock(
+    shell: &mut Shell<'_>,
+    config_path: &Path,
+) -> Result<(File, Option<File>), Stop> {
+    let file = read_config_file(shell, config_path)?;
+    let lockfile = should_read_lockfile(&file).map(|path| shell.read(&path)).transpose()?;
+    Ok((file, lockfile))
+}
+
+fn read_lock_pins(lockfile: Option<File>) -> Result<Option<Pins>, Stop> {
+    let Some(file @ File::Found { .. }) = lockfile else {
+        return Ok(None);
+    };
+    let (path, text) = file.into_text()?;
+    config::read_lockfile(&path, &text).map(Some).map_err(Stop::from)
+}
+
+/// Loads the selected config file, any external `sofi.lock`, and its adjacent `.npmrc`.
 fn load_config(shell: &mut Shell<'_>, config_path: &Path) -> Result<Config, Stop> {
     let config_dir = config_path.parent().unwrap_or(Path::new(""));
-    let (file, registries) =
-        zip_answers(read_config_file(shell, config_path), shell.registries(config_dir))?;
-    match file.into_text() {
-        Ok((selected_path, text)) => {
-            Config::read(&selected_path, &text, registries).map_err(Stop::from)
-        }
-        Err(file::Error::Missing { path }) => Err(Stop::Unconfigured { path, registries }),
-        Err(error) => Err(error.into()),
+    let ((file, lockfile), registries) =
+        zip_answers(read_config_and_lock(shell, config_path), shell.registries(config_dir))?;
+    let (selected_path, text) = match file.into_text() {
+        Ok(found) => found,
+        Err(file::Error::Missing { path }) => return Err(Stop::Unconfigured { path, registries }),
+        Err(error) => return Err(error.into()),
+    };
+    let (dir, mut entries) = config::read_file(&selected_path, &text).map_err(Stop::from)?;
+    if let Some(pins) = read_lock_pins(lockfile)? {
+        entries.pins = pins;
     }
+    Ok(Config::from_entries(dir, entries, registries))
 }
 
 /// The search of `value`; a search that fails fails the plan.
@@ -650,12 +705,17 @@ fn advisories_of(
 
 /// The files `value` names, batching config, extra files, and `.npmrc` together.
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
-    let config = value.config().map(|path| read_config_file(shell, path)).transpose();
+    let config_and_lock = value.config().map(|path| read_config_and_lock(shell, path)).transpose();
     let files = shell
         .query_all(value.paths().into_iter().map(ReadFile))
         .and_then(|results| results.into_iter().collect::<Result<Vec<_>, _>>().map_err(Stop::from));
     let registries = value.npmrc().map(|dir| shell.registries(&dir)).transpose();
-    let ((config, files), registries) = zip_answers(zip_answers(config, files), registries)?;
+    let ((config_and_lock, files), registries) =
+        zip_answers(zip_answers(config_and_lock, files), registries)?;
+    let config = config_and_lock.map(|(config, lockfile)| match lockfile {
+        Some(lock) => SelectedConfig::WithLock { config, lock },
+        None => SelectedConfig::Inline(config),
+    });
     Ok(Read { value, config, files, registries: registries.unwrap_or_default() })
 }
 
@@ -722,12 +782,6 @@ fn compare_manifest_pairs<T: ManifestComparisons>(
     Ok(ComparedManifests { value, diffs })
 }
 
-/// What the generator plans for the jobs `value` names.
-fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Generated<T>, Stop> {
-    let response = shell.query(value.request())?;
-    Ok(Generated { value, response })
-}
-
 /// Runs an optional vendor/bundle request in the shell without changing the stage.
 fn vendor_all<T: VendorPlans>(shell: &mut Shell<'_>, value: T) -> Result<Vendored<T>, Stop> {
     let response = value.vendor_request().map(|req| shell.query(req)).transpose()?;
@@ -746,8 +800,9 @@ fn resolve_packages(
     inputs: &impl Resolvable,
     mut packuments: Packuments,
 ) -> Result<Result<Resolution, ResolutionFailure>, Stop> {
+    let mut prefix = None;
     loop {
-        let step = resolution_step(inputs, &packuments);
+        let step = resolution_step(inputs, &packuments, &mut prefix);
         let missing = match step {
             ControlFlow::Break(result) => return Ok(result.map_err(ResolutionFailure::from)),
             ControlFlow::Continue(missing) => missing,
@@ -762,13 +817,26 @@ fn resolve_packages(
 fn resolution_step(
     inputs: &impl Resolvable,
     packuments: &Packuments,
+    prefix: &mut Option<resolve::ChainPrefix>,
 ) -> ControlFlow<Result<Resolution, resolve::Error>, BTreeSet<PackageName>> {
     match inputs.preferred_versions_for_tree(packuments) {
         ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
         ControlFlow::Break(Ok(preferred_versions)) => {
-            resolve::resolve_wave(&inputs.requirements(), &preferred_versions, packuments)
+            let requirements = inputs.requirements();
+            match resolve::missing_chain_dependency(
+                prefix,
+                &requirements,
+                &preferred_versions,
+                packuments,
+            ) {
+                Some(name) => ControlFlow::Continue(BTreeSet::from([name])),
+                None => resolve::resolve_wave(&requirements, &preferred_versions, packuments),
+            }
         }
-        ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
+        ControlFlow::Continue(missing) if packuments.needs_any(&missing) => {
+            ControlFlow::Continue(missing)
+        }
+        ControlFlow::Continue(_) => ControlFlow::Break(Err(resolve::Error::Unsettled)),
     }
 }
 

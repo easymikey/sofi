@@ -202,45 +202,34 @@ local = {{ path = "local" }}
 
     #[rstest]
     #[case::two_named(
-        "[registries.second]\nurl = 'https://second.example.com/'\nscopes = ['@acme']"
+        "[registries.first]\nurl = 'https://first.example.com/'\nscopes = ['@acme']\n\
+         [registries.second]\nurl = 'https://second.example.com/'\nscopes = ['@acme']\n"
     )]
     #[case::named_and_inline(
-        "[dependencies]\n'@acme/icons' = { version = '^1', registry = 'https://second.example.com/' }"
+        "[registries.first]\nurl = 'https://first.example.com/'\nscopes = ['@acme']\n\
+         [dependencies]\n'@acme/icons' = { version = '^1', registry = 'https://second.example.com/' }\n"
     )]
-    fn named_registries_cannot_route_one_scope_differently(#[case] conflicting: &str) {
+    #[case::two_inline(
+        "[dependencies]\n\
+         \"@acme/ui-kit\" = { version = \"~1.0.0\", registry = \"http://127.0.0.1:1\" }\n\
+         \"@acme/icons\" = { version = \"^1\", registry = \"http://127.0.0.1:2\" }\n"
+    )]
+    fn named_registries_cannot_route_one_scope_differently(#[case] config: &str) {
         let project = tempfile::tempdir().unwrap();
-        let config = format!(
-            "[registries.first]\nurl = 'https://first.example.com/'\nscopes = ['@acme']\n{conflicting}\n"
-        );
-        std::fs::write(project.path().join("sofi.toml"), config).unwrap();
+        let path = project.path().join("sofi.toml");
+        std::fs::write(&path, config).unwrap();
         let output = sofi(project.path(), &["update"]).unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr(&output).contains("conflicting registry URLs for @acme"));
-    }
-
-    #[test]
-    fn two_toml_registries_cannot_route_one_scope_differently() {
-        let project = tempfile::tempdir().unwrap();
-        let config = r#"[dependencies]
-"@acme/ui-kit" = { version = "~1.0.0", registry = "http://127.0.0.1:1" }
-"@acme/icons" = { version = "^1", registry = "http://127.0.0.1:2" }
-"#;
-        std::fs::write(project.path().join("sofi.toml"), config).unwrap();
-        let output = sofi(project.path(), &["update"]).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("conflicting registry URLs for @acme"));
-        assert_eq!(std::fs::read_to_string(project.path().join("sofi.toml")).unwrap(), config);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), config);
     }
 
     #[test]
     fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() {
-        // given a registry with several versions of the kit and of lit
         let registry = MiniRegistry::start(None).unwrap();
 
-        // when the kit is asked for with a tilde range
         let output = registry.add(&["@acme/ui-kit@~1.0.0"], None).unwrap();
 
-        // then the kit stays on 1.0.0 and its packages are pinned at their highest
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
     }
@@ -256,14 +245,10 @@ local = {{ path = "local" }}
 
     #[test]
     fn every_pinned_package_comes_with_its_integrity_and_is_downloaded() {
-        // given a registry
         let registry = MiniRegistry::start(None).unwrap();
 
-        // when the kit is added
         let added = registry.add(&["@acme/ui-kit@^1"], None).unwrap();
 
-        // then lit is pinned with a sha512 integrity and its tarball is in the
-        // cache
         let config = std::fs::read_to_string(added.project.path().join("sofi.toml")).unwrap();
         assert!(config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"), "{config}");
         assert_eq!(added_pins(&added).get(1).map(String::as_str), Some("@acme/ui-kit@1.1.0"));
@@ -272,13 +257,10 @@ local = {{ path = "local" }}
 
     #[test]
     fn two_libraries_that_need_different_lit_majors_conflict_naming_both() {
-        // given a kit that needs lit 3.1 and a legacy library that needs lit 2
         let registry = MiniRegistry::start(None).unwrap();
 
-        // when both are asked for
         let output = registry.add(&["@acme/ui-kit@^1", "@acme/legacy"], None).unwrap();
 
-        // then nothing is pinned and the error names lit and both requesters
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr(&output).contains(
             "no version of lit satisfies ^2.0.0 asked by @acme/legacy@1.0.0 and ^3.1.0 asked by @acme/ui-kit@1.1.0"
@@ -287,15 +269,12 @@ local = {{ path = "local" }}
 
     #[test]
     fn a_registry_that_wants_a_token_is_named_when_there_is_none_or_it_is_wrong() {
-        // given a registry that requires a token
         let registry = MiniRegistry::start(Some("s3cret")).unwrap();
 
-        // when a library is resolved without a token or with a wrong one
         let without = registry.add(&["lit"], None).unwrap();
         let wrong = registry.add(&["lit"], Some("nope")).unwrap();
         let right = registry.add(&["lit"], Some("s3cret")).unwrap();
 
-        // then the first two fail naming the registry host, the last one resolves
         let refusal = format!("{} returned HTTP 401 for lit", registry.host());
         assert_eq!(without.status.code(), Some(2));
         assert!(stderr(&without).contains(&refusal));
@@ -333,8 +312,6 @@ local = {{ path = "local" }}
 
     #[test]
     fn a_scope_goes_to_its_registry_with_the_token_and_the_rest_to_the_public_one() {
-        // given a private registry for @acme that wants a token, a public one for
-        // the rest, and the token in the environment
         let public = MiniRegistry::start(None).unwrap();
         let token = "s3cret${LITERAL}";
         let private = MiniRegistry::start(Some(token)).unwrap();
@@ -345,11 +322,8 @@ local = {{ path = "local" }}
             private.host()
         );
 
-        // when the kit and, through it, its icons and lit are added
         let output = add(&npmrc, "", &[("ACME_TOKEN", token)], &["@acme/ui-kit@^1"]).unwrap();
 
-        // then the three packages are pinned, the private registry was asked with
-        // the token, and the public one, asked for lit only, never saw the token
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
         let bearer = Some(format!("Bearer {token}"));
@@ -372,14 +346,11 @@ local = {{ path = "local" }}
 
     #[test]
     fn a_scope_without_a_token_line_says_which_line_to_add() {
-        // given a private registry for @acme and an .npmrc without its token
         let private = MiniRegistry::start(Some("s3cret")).unwrap();
         let npmrc = format!("@acme:registry={}\n", private.url);
 
-        // when the kit is resolved
         let output = add(&npmrc, "", &[], &["@acme/ui-kit"]).unwrap();
 
-        // then the error names the host and package, and the help the exact line
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
@@ -393,15 +364,12 @@ local = {{ path = "local" }}
 
     #[test]
     fn a_token_variable_that_is_not_set_is_named() {
-        // given a token line that reads ACME_TOKEN, which the environment lacks
         let public = MiniRegistry::start(None).unwrap();
         let npmrc =
             format!("registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n", public.url, public.host());
 
-        // when anything is resolved
         let output = add(&npmrc, "", &[], &["lit"]).unwrap();
 
-        // then the error names the variable and nothing was requested
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr(&output).contains("ACME_TOKEN"));
         assert!(
@@ -413,31 +381,68 @@ local = {{ path = "local" }}
 
     #[test]
     fn the_project_npmrc_wins_over_home_and_home_fills_in_what_it_lacks() {
-        // given a project that sets the registry only and a home that sets a dead
-        // registry and the token
         let private = MiniRegistry::start(Some("s3cret")).unwrap();
         let project = format!("registry={}\n", private.url);
         let home =
             format!("registry=http://127.0.0.1:1\n//{}/:_authToken=s3cret\n", private.host());
 
-        // when lit is resolved
         let output = add(&project, &home, &[], &["lit"]).unwrap();
 
-        // then the project's registry is asked with the home's token
         assert_eq!(added_pins(&output), ["lit@3.3.1"]);
     }
 
     #[test]
     fn a_token_is_never_shown_on_stderr() {
-        // given a private registry and a wrong token for it
         let registry = MiniRegistry::start(Some("s3cret")).unwrap();
 
-        // when a package is added with the wrong token and with the right one
         let wrong = registry.add(&["lit"], Some("hunter2")).unwrap();
         let right = registry.add(&["@acme/ui-kit"], Some("s3cret")).unwrap();
 
-        // then neither run shows its token on stderr
         assert!(!stderr(&wrong).contains("hunter2"), "{}", stderr(&wrong));
         assert!(!stderr(&right).contains("s3cret"), "{}", stderr(&right));
+    }
+
+    #[test]
+    fn env_registry_token_authenticates_cargo_metadata_registry_without_npmrc() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let registry = MiniRegistry::start(Some("s3cret")).unwrap();
+        std::fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.0.0\"\n\n[package.metadata.sofi]\nregistry = {:?}\n",
+                registry.url,
+            ),
+        )
+        .unwrap();
+
+        let added = Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .current_dir(path)
+            .env_clear()
+            .env("HOME", path)
+            .env("SOFI_REGISTRY_TOKEN", "s3cret")
+            .args(["add", "lit@3.3.1", "--cache"])
+            .arg(path.join("cache"))
+            .output()
+            .unwrap();
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert_eq!(added_pins(&added), ["lit@3.3.1"]);
+
+        std::fs::remove_dir_all(path.join("cache")).unwrap();
+        let fetched = Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .current_dir(path)
+            .env_clear()
+            .env("HOME", path)
+            .env("SOFI_REGISTRY_TOKEN", "s3cret")
+            .args(["fetch", "--cache"])
+            .arg(path.join("cache"))
+            .output()
+            .unwrap();
+        assert!(fetched.status.success(), "{}", stderr(&fetched));
+        assert!(stdout(&fetched).contains("lit 3.3.1"), "{}", stdout(&fetched));
+        assert!(!path.join(".npmrc").exists());
+        assert!(
+            registry.authorizations().iter().all(|auth| auth.as_deref() == Some("Bearer s3cret"))
+        );
     }
 }

@@ -1,56 +1,23 @@
-//! Resolve package.json exports against the conditions of a package consumer.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
+//! Resolves `package.json` `exports` against consumer conditions.
 
-use alloc::collections::BTreeSet;
+use alloc::{borrow::Cow, collections::BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-/// The text is not a valid `exports` subpath (`"."` or `"./..."`).
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not an export subpath")]
-pub struct InvalidExportSubpath(String);
-
-/// A validated `exports` subpath (`"."` or `"./<non-empty safe segments>"`),
-/// parsed once.
+/// Rejects text that is not a safe relative package path.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::exports::{ExportSubpath, InvalidExportSubpath};
-/// # fn main() -> Result<(), InvalidExportSubpath> {
-/// let sub: ExportSubpath = "./button".parse()?;
-/// assert_eq!(sub.as_str(), "./button");
-/// assert!("../x".parse::<ExportSubpath>().is_err());
-/// # Ok(())
-/// # }
+/// use sofi_types::exports::{InvalidPackagePath, PackagePath};
+/// assert!("../x".parse::<PackagePath>().is_err());
 /// ```
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(try_from = "String")]
-pub struct ExportSubpath(Box<str>);
-
-impl_str_newtype!(
-    ExportSubpath,
-    err = InvalidExportSubpath,
-    parse = parse_subpath,
-    doc = "The subpath as written."
-);
-
-fn parse_subpath(text: &str) -> Result<ExportSubpath, InvalidExportSubpath> {
-    is_valid_subpath(text)
-        .then(|| ExportSubpath(text.into()))
-        .ok_or_else(|| InvalidExportSubpath(text.to_owned()))
-}
-
-/// The text is not a safe relative package path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a valid package path")]
 pub struct InvalidPackagePath(String);
 
-/// A validated relative package path without a leading `./` (e.g.
-/// `"dist/index.js"`), guaranteed to stay inside a package directory.
+/// Holds a validated relative package path without a leading `./`.
 ///
 /// # Examples
 ///
@@ -60,7 +27,6 @@ pub struct InvalidPackagePath(String);
 /// # fn main() -> Result<(), InvalidPackagePath> {
 /// let target: PackagePath = "./dist/index.js".parse()?;
 /// assert_eq!(target.as_str(), "dist/index.js");
-/// assert!(target.is_url_verbatim());
 /// assert_eq!(target.join_under(Path::new("/pkg")), Path::new("/pkg/dist/index.js"));
 /// # Ok(())
 /// # }
@@ -75,17 +41,40 @@ impl_str_newtype!(
     PackagePath,
     err = InvalidPackagePath,
     parse = parse_package_path,
-    doc = "The canonical package-relative path without a leading `./`."
+    doc = "Returns the canonical package-relative path without a leading `./`."
 );
 
 impl PackagePath {
-    /// Whether this path can be placed verbatim in an import-map URL.
+    /// Returns `true` when this path can be placed verbatim in an import-map URL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::exports::{InvalidPackagePath, PackagePath};
+    /// # fn main() -> Result<(), InvalidPackagePath> {
+    /// let target: PackagePath = "dist/index.js".parse()?;
+    /// assert!(target.is_url_verbatim());
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn is_url_verbatim(&self) -> bool {
         safe_url_path(&self.0)
     }
 
     /// Joins this validated relative path under a package `root` directory.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::path::Path;
+    /// # use sofi_types::exports::{InvalidPackagePath, PackagePath};
+    /// # fn main() -> Result<(), InvalidPackagePath> {
+    /// let target: PackagePath = "dist/index.js".parse()?;
+    /// assert_eq!(target.join_under(Path::new("/pkg")), Path::new("/pkg/dist/index.js"));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn join_under(&self, root: &Path) -> PathBuf {
         root.join(&*self.0)
@@ -104,10 +93,6 @@ impl From<PackagePath> for String {
     }
 }
 
-fn is_valid_subpath(text: &str) -> bool {
-    text == "." || text.strip_prefix("./").is_some_and(has_safe_relative_segments)
-}
-
 fn normalize_package_path(text: &str) -> Option<&str> {
     let rel = text.strip_prefix("./").unwrap_or(text);
     (has_safe_relative_segments(rel)
@@ -121,8 +106,15 @@ fn has_safe_relative_segments(rest: &str) -> bool {
         && rest.split('/').all(|segment| !segment.is_empty() && is_inner_segment(segment))
 }
 
-/// The path `exports` gives `subpath` (`.` or `./sub`); an object of
-/// conditions gives its first key that is one of `conditions`.
+/// Resolves `subpath` (`.` or `./sub`) in `exports` against `conditions`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::exports::{BROWSER, export_target};
+/// let exports = serde_json::json!({ ".": { "browser": "./dist/index.js" } });
+/// assert_eq!(export_target(&exports, ".", BROWSER).as_deref(), Some("./dist/index.js"));
+/// ```
 #[must_use]
 pub fn export_target(exports: &Value, subpath: &str, conditions: &[&str]) -> Option<String> {
     let map = exports.as_object().filter(|map| map.keys().any(|key| key.starts_with('.')));
@@ -140,12 +132,18 @@ pub fn export_target(exports: &Value, subpath: &str, conditions: &[&str]) -> Opt
     .and_then(ExportTarget::path)
 }
 
-/// The conditions a browser matches in `exports`.
+/// Lists the conditions a browser matches in `exports`.
 pub const BROWSER: &[&str] = &["browser", "import", "default"];
 
-/// The subpath (`./sub`) under which `exports` exposes the package file
-/// `file` (`./dir/file.js`): the first concrete candidate that resolves
-/// back to `file` under [`export_target`], after exact and pattern precedence.
+/// Finds the first concrete `exports` subpath resolving back to `file`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::exports::{BROWSER, reverse_export};
+/// let exports = serde_json::json!({ "./button": "./dist/button.js" });
+/// assert_eq!(reverse_export(&exports, "./dist/button.js", BROWSER).as_deref(), Some("./button"));
+/// ```
 #[must_use]
 pub fn reverse_export(exports: &Value, file: &str, conditions: &[&str]) -> Option<String> {
     exports
@@ -161,8 +159,6 @@ pub fn reverse_export(exports: &Value, file: &str, conditions: &[&str]) -> Optio
         })
 }
 
-/// The `exports` key `key` with its `*` filled when its `target` matches
-/// `file`.
 fn subpath_of(key: &str, target: &str, file: &str) -> Option<String> {
     let Some((prefix, _)) = target.split_once('*') else {
         return (target == file).then(|| key.to_owned());
@@ -174,9 +170,8 @@ fn subpath_of(key: &str, target: &str, file: &str) -> Option<String> {
     (target.replace('*', capture) == file).then(|| key.replacen('*', capture, 1))
 }
 
-/// Exact browser subpaths and wildcard subpaths inferred from shipped files.
 #[must_use]
-pub fn browser_export_keys(exports: &Value, files: &BTreeSet<String>) -> BTreeSet<String> {
+pub(crate) fn browser_export_keys(exports: &Value, files: &BTreeSet<String>) -> BTreeSet<String> {
     let entries =
         exports.as_object().into_iter().flatten().filter(|(key, _)| key.starts_with("./"));
     let exact = entries.clone().filter(|(key, _)| !key.contains('*')).map(|(key, _)| key.clone());
@@ -191,8 +186,6 @@ pub fn browser_export_keys(exports: &Value, files: &BTreeSet<String>) -> BTreeSe
         .collect()
 }
 
-/// The target of the `exports` key with one `*` that matches `subpath` with
-/// the longest prefix, then the longest key.
 fn pattern_target(
     map: &serde_json::Map<String, Value>,
     subpath: &str,
@@ -208,10 +201,8 @@ fn pattern_target(
         .and_then(|(_, captured, target)| resolve_conditions(target, Some(captured), conditions))
 }
 
-/// What a target of `exports` gives, when it gives anything.
 enum ExportTarget {
     Path(String),
-    /// `null`: nothing is exported and no sibling is tried.
     Null,
 }
 
@@ -224,10 +215,6 @@ impl ExportTarget {
     }
 }
 
-/// What `target` gives: nothing (`None`: the next sibling is tried), `null` or
-/// a path. A string is a path when it is inside the package; an array gives
-/// its first path and an empty one `null`; an object gives its first key that
-/// is one of `conditions`. `captured` replaces each `*` of a pattern's target.
 fn resolve_conditions(
     target: &Value,
     captured: Option<&str>,
@@ -253,24 +240,62 @@ fn resolve_conditions(
     }
 }
 
-/// Whether `path` starts with `./` and has no segment after it that decodes
-/// to `.`, `..` or `node_modules`, or that hides a separator as `%2F` or
-/// `%5C`, so it stays inside the package, as in Node's resolver.
+/// Returns `true` when `path` starts with `./` and stays inside the package after percent-decoding.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::exports::is_package_target;
+/// assert!(is_package_target("./dist/index.js"));
+/// assert!(!is_package_target("./%2e%2e/secret"));
+/// ```
 #[must_use]
 pub fn is_package_target(path: &str) -> bool {
     path.strip_prefix("./").is_some_and(|rest| rest.split(['/', '\\']).all(is_inner_segment))
 }
 
-/// Whether the path `segment`, once percent-decoded, is not `.`, `..` or
-/// `node_modules` (any case) and holds no `/` or `\`.
 fn is_inner_segment(segment: &str) -> bool {
-    let decoded = percent_encoding::percent_decode_str(segment).decode_utf8_lossy();
-    !decoded.contains(['/', '\\'])
-        && !matches!(decoded.as_ref(), "." | "..")
-        && !decoded.eq_ignore_ascii_case("node_modules")
+    let decoded = percent_decode_bytes(segment);
+    !decoded.iter().any(|b| matches!(b, b'/' | b'\\'))
+        && !matches!(decoded.as_ref(), b"." | b"..")
+        && !decoded.eq_ignore_ascii_case(b"node_modules")
 }
 
-/// Whether a package-relative path can be used verbatim in an import-map URL.
+fn percent_decode_bytes(segment: &str) -> Cow<'_, [u8]> {
+    if !segment.contains('%') {
+        return Cow::Borrowed(segment.as_bytes());
+    }
+    Cow::Owned(
+        core::iter::from_fn({
+            let mut rest = segment;
+            move || next_decoded_byte(&mut rest)
+        })
+        .collect(),
+    )
+}
+
+fn next_decoded_byte(rest: &mut &str) -> Option<u8> {
+    let (&first, tail) = rest.as_bytes().split_first()?;
+    if first == b'%'
+        && let Some(hex) = rest.get(1..3)
+        && let Ok(decoded) = u8::from_str_radix(hex, 16)
+    {
+        *rest = rest.get(3..).unwrap_or_default();
+        return Some(decoded);
+    }
+    *rest = core::str::from_utf8(tail).unwrap_or_default();
+    Some(first)
+}
+
+/// Returns `true` when a package-relative path can be used verbatim in an import-map URL.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::exports::safe_url_path;
+/// assert!(safe_url_path("dist/index.js"));
+/// assert!(!safe_url_path("dist/a%20b.js"));
+/// ```
 #[must_use]
 pub fn safe_url_path(path: &str) -> bool {
     path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
@@ -278,8 +303,15 @@ pub fn safe_url_path(path: &str) -> bool {
         && !path.contains(char::is_control)
 }
 
-/// The file of the package that its bare name loads in a browser: `exports`
-/// for `.`, else `module`, `main`, `index.js`.
+/// Resolves the package's bare-specifier browser entry (`exports["."]` -> `module` -> `main` -> `"index.js"`).
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::exports::browser_entry;
+/// let manifest = serde_json::json!({ "module": "./dist/index.js" });
+/// assert_eq!(browser_entry(&manifest), "dist/index.js");
+/// ```
 #[must_use]
 pub fn browser_entry(package_json: &Value) -> String {
     let exported =
@@ -297,103 +329,59 @@ pub fn browser_entry(package_json: &Value) -> String {
 mod tests {
     use std::path::Path;
 
-    use crate::exports::{
-        BROWSER, ExportSubpath, PackagePath, browser_entry, export_target, reverse_export,
-    };
+    use rstest::rstest;
+
+    use crate::exports::{BROWSER, PackagePath, browser_entry, export_target, reverse_export};
 
     #[test]
-    fn empty_module_does_not_hide_main() {
+    fn falls_back_past_empty_module_to_main() {
         let manifest = serde_json::json!({"module": "", "main": "./main.js"});
+
         assert_eq!(browser_entry(&manifest), "main.js");
     }
 
-    #[rstest::rstest]
-    #[case("./dist/button.js", "./public/button")]
-    #[case("./dist/ui/card.js", "./public/ui/card")]
-    #[case("./dist/index.js", "./index")]
-    fn reverse_skips_shadowed_candidates_and_continues_to_a_public_alias(
-        #[case] file: &str,
-        #[case] key: &str,
-    ) {
+    #[rstest]
+    #[case::shadowed_null("./dist/button.js", "./public/button")]
+    #[case::shadowed_wildcard("./dist/ui/card.js", "./public/ui/card")]
+    #[case::unshadowed_wildcard("./dist/index.js", "./index")]
+    fn skips_shadowed_exports_for_public_alias(#[case] file: &str, #[case] key: &str) {
         let exports = serde_json::json!({
             "./*": "./dist/*.js", "./button": null,
             "./ui/*": "./other/*.js", "./public/*": "./dist/*.js"
         });
+
         assert_eq!(reverse_export(&exports, file, BROWSER).as_deref(), Some(key));
         assert_eq!(export_target(&exports, key, BROWSER).as_deref(), Some(file));
     }
 
-    #[rstest::rstest]
+    #[rstest]
     #[case::utf8("./menu-%C3%A9.js", Some("./menu-%C3%A9.js"))]
     #[case::malformed("./%zz%2", Some("./%zz%2"))]
     #[case::single_pass("./%252F", Some("./%252F"))]
     #[case::hidden_separator("./%C3%A9%2fother", None)]
     #[case::invalid_utf8_before_separator("./%FF%5Cother", None)]
-    fn export_targets_decode_once_for_validation_only(
+    fn decodes_export_targets_once_for_validation(
         #[case] target: &str,
         #[case] expected: Option<&str>,
     ) {
-        assert_eq!(export_target(&serde_json::json!(target), ".", BROWSER).as_deref(), expected);
+        let exports = serde_json::json!(target);
+
+        assert_eq!(export_target(&exports, ".", BROWSER).as_deref(), expected);
     }
 
-    #[rstest::rstest]
-    fn valid_export_subpaths_roundtrip(
-        #[values(".", "./index.js", "./dist/button.js", "./*", "./a%20b/c.js")] text: &str,
-    ) {
-        let sub: ExportSubpath = text.parse().unwrap();
-        assert_eq!(sub.to_string(), text);
-        assert_eq!(sub.as_str(), text);
-        assert_eq!(sub.as_ref(), text);
-        assert_eq!(&*sub, text);
-        assert_eq!(ExportSubpath::try_from(text).unwrap(), sub);
-        assert_eq!(ExportSubpath::try_from(text.to_owned()).unwrap(), sub);
-        assert_eq!(sub.to_string().parse::<ExportSubpath>().unwrap(), sub);
-        let json = serde_json::to_string(&sub).unwrap();
-        assert_eq!(serde_json::from_str::<ExportSubpath>(&json).unwrap(), sub);
-    }
-
-    #[rstest::rstest]
-    fn invalid_export_subpaths_are_rejected_by_from_str_and_serde(
-        #[values(
-            "",
-            "index.js",
-            "./",
-            ".//a",
-            "./a/",
-            "../x",
-            "./..",
-            "./.",
-            "./a/../b",
-            "./a/%2f..",
-            "./a/%2F..",
-            "./a%5cb",
-            "./a\\b",
-            "./node_modules/a",
-            "./%6eode_modules/a",
-            "./Node%5Fmodules/a",
-            "/etc/passwd"
-        )]
-        text: &str,
-    ) {
-        assert!(text.parse::<ExportSubpath>().is_err(), "expected {text:?} to fail FromStr");
-        let quoted = serde_json::to_string(text).unwrap();
-        assert!(
-            serde_json::from_str::<ExportSubpath>(&quoted).is_err(),
-            "expected {text:?} to fail serde"
-        );
-    }
-
-    #[rstest::rstest]
-    #[case("./dist/index.js", "dist/index.js", true)]
-    #[case("dist/index.js", "dist/index.js", true)]
-    #[case("index.js", "index.js", true)]
-    #[case("./a%20b/c.js", "a%20b/c.js", false)]
-    fn valid_package_paths_normalize_and_roundtrip(
+    #[rstest]
+    #[case::leading_dot_slash("./dist/index.js", "dist/index.js", true)]
+    #[case::nested("dist/index.js", "dist/index.js", true)]
+    #[case::top_level("index.js", "index.js", true)]
+    #[case::percent_encoded("./a%20b/c.js", "a%20b/c.js", false)]
+    fn normalizes_and_roundtrips_package_paths(
         #[case] raw: &str,
         #[case] canonical: &str,
         #[case] url_verbatim: bool,
     ) {
         let target: PackagePath = raw.parse().unwrap();
+        let json = serde_json::to_string(&target).unwrap();
+
         assert_eq!(target.as_str(), canonical);
         assert_eq!(target.to_string(), canonical);
         assert_eq!(target.as_ref(), canonical);
@@ -402,39 +390,34 @@ mod tests {
         assert_eq!(target.join_under(Path::new("/pkg")), Path::new("/pkg").join(canonical));
         assert_eq!(PackagePath::try_from(raw).unwrap(), target);
         assert_eq!(PackagePath::try_from(raw.to_owned()).unwrap(), target);
-        assert_eq!(target.to_string().parse::<PackagePath>().unwrap(), target);
-        let json = serde_json::to_string(&target).unwrap();
         assert_eq!(json, serde_json::to_string(canonical).unwrap());
         assert_eq!(serde_json::from_str::<PackagePath>(&json).unwrap(), target);
     }
 
-    #[rstest::rstest]
-    fn invalid_package_paths_are_rejected_by_from_str_and_serde(
-        #[values(
-            "",
-            ".",
-            "./",
-            "./.",
-            "././a.js",
-            ".//a",
-            "a//b",
-            "a/",
-            "../x",
-            "./..",
-            "a/../b",
-            "./a/%2f..",
-            "./a%5cb",
-            "a\\b",
-            "./a\\b",
-            "./node_modules/a",
-            "node_modules/a",
-            "./%6eode_modules/a",
-            "/etc/passwd"
-        )]
-        text: &str,
-    ) {
-        assert!(text.parse::<PackagePath>().is_err(), "expected {text:?} to fail FromStr");
+    #[rstest]
+    #[case::empty("")]
+    #[case::dot(".")]
+    #[case::dot_slash("./")]
+    #[case::dot_slash_dot("./.")]
+    #[case::redundant_dot("././a.js")]
+    #[case::double_slash(".//a")]
+    #[case::inner_double_slash("a//b")]
+    #[case::trailing_slash("a/")]
+    #[case::parent("../x")]
+    #[case::dot_parent("./..")]
+    #[case::inner_parent("a/../b")]
+    #[case::encoded_slash("./a/%2f..")]
+    #[case::encoded_backslash("./a%5cb")]
+    #[case::backslash("a\\b")]
+    #[case::dot_backslash("./a\\b")]
+    #[case::dot_node_modules("./node_modules/a")]
+    #[case::node_modules("node_modules/a")]
+    #[case::encoded_node_modules("./%6eode_modules/a")]
+    #[case::absolute("/etc/passwd")]
+    fn rejects_invalid_package_paths(#[case] text: &str) {
         let quoted = serde_json::to_string(text).unwrap();
+
+        assert!(text.parse::<PackagePath>().is_err(), "expected {text:?} to fail FromStr");
         assert!(
             serde_json::from_str::<PackagePath>(&quoted).is_err(),
             "expected {text:?} to fail serde"

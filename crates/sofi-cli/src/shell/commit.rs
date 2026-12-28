@@ -9,16 +9,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sha2::{Digest as _, Sha256};
+use sofi::cli_files::OutputSnapshot;
 use sofi_core::{
     event::Event,
     file::{self, Cause},
     report::{Expected, FileChanges, FileOp, FileRole, WritePolicy},
 };
-use sofi_fs::OutputSnapshot;
 use tempfile::TempPath;
 
-use crate::shell::filesystem;
+use crate::shell::{commit::vendor_ownership::Publication, filesystem};
+
+mod vendor_ownership;
 
 #[cfg(test)]
 mod tests;
@@ -30,20 +31,55 @@ type ProjectReads = BTreeMap<PathBuf, Result<file::File, file::Error>>;
 pub(crate) fn apply(
     changes: FileChanges,
     reads: &ProjectReads,
-    mut emit: impl FnMut(Event),
+    emit: impl FnMut(Event),
 ) -> Result<Summary, file::Error> {
-    let checked = changes
-        .into_ops()
+    commit(checked(changes, reads)?, None, emit)
+}
+
+pub(crate) fn apply_vendor(
+    changes: FileChanges,
+    responses: &sofi_core::Responses,
+    project: &Path,
+    emit: impl FnMut(Event),
+) -> Result<Summary, sofi_core::error::Error> {
+    let ops = checked(changes, &responses.read)?;
+    let publication = vendor_ownership::begin(
+        &ops,
+        responses,
+        project,
+        vendor_ownership::state_home().as_deref(),
+    )?;
+    Ok(commit(ops, publication, emit)?)
+}
+
+fn checked(
+    changes: FileChanges,
+    reads: &ProjectReads,
+) -> Result<Vec<Operation<'_, PendingWrite>>, file::Error> {
+    changes
         .into_iter()
         .map(|(path, op)| preflight(resolve(path, op, reads)?))
         .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+fn commit(
+    checked: Vec<Operation<'_, PendingWrite>>,
+    mut publication: Option<Publication>,
+    mut emit: impl FnMut(Event),
+) -> Result<Summary, file::Error> {
     let mut staged = checked.into_iter().map(Operation::stage).collect::<Result<Vec<_>, _>>()?;
     // Stable ordering keeps path order within each publication group.
     staged.sort_by_key(Operation::order);
-    staged.into_iter().try_fold(Summary::default(), |counts, op| {
-        publish(op).map(|result| record(counts, result, &mut emit))
-    })
+    let prepared =
+        publication.as_mut().map(|owner| vendor_ownership::prepare(owner, &staged)).transpose()?;
+    let summary = staged.into_iter().try_fold(Summary::default(), |counts, op| {
+        publish(op, publication.as_ref()).map(|result| record(counts, result, &mut emit))
+    })?;
+    if let Some(receipt) = prepared {
+        receipt.publish()?;
+    }
+    Ok(summary)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -75,7 +111,7 @@ struct ProjectEdit<'reads> {
 // Removal always checks the root and can never expect a missing file.
 enum OutputGuard {
     PathOnly(PathBuf),
-    Unchanged { root: PathBuf, digest: [u8; 32] },
+    Unchanged { root: PathBuf, snapshot: OutputSnapshot },
 }
 
 enum WriteGuard {
@@ -160,16 +196,14 @@ fn resolve(
 
 impl OutputGuard {
     fn unchanged(root: PathBuf, text: &str) -> Self {
-        Self::Unchanged { root, digest: Sha256::digest(text.as_bytes()).into() }
+        Self::Unchanged { root, snapshot: OutputSnapshot::from(text.as_bytes()) }
     }
 }
 
 fn verify_output(guard: &OutputGuard, path: &Path) -> Result<(), file::Error> {
     match guard {
         OutputGuard::PathOnly(root) => filesystem::reject_output_symlinks(root, path),
-        OutputGuard::Unchanged { root, digest } => {
-            verify_snapshot(root, path, OutputSnapshot::Present(*digest))
-        }
+        OutputGuard::Unchanged { root, snapshot } => verify_snapshot(root, path, *snapshot),
     }
 }
 
@@ -192,6 +226,12 @@ impl WriteGuard {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum WriteDisposition {
+    Skip,
+    Write,
+}
+
 fn preflight(
     op: Operation<'_, PendingWrite>,
 ) -> Result<Option<Operation<'_, PendingWrite>>, file::Error> {
@@ -199,21 +239,23 @@ fn preflight(
         Operation::Project(edit) => {
             filesystem::verify_project_edit(&edit.path, edit.expected, edit.original)?;
         }
-        Operation::Write(write) if can_skip_write(write)? => return Ok(None),
+        Operation::Write(write) if write_disposition(write)? == WriteDisposition::Skip => {
+            return Ok(None);
+        }
         Operation::Write(_) => {}
         Operation::Remove { path, guard } => verify_output(guard, path)?,
     }
     Ok(Some(op))
 }
 
-fn can_skip_write(write: &PendingWrite) -> Result<bool, file::Error> {
+fn write_disposition(write: &PendingWrite) -> Result<WriteDisposition, file::Error> {
     // Reconciliation has already compared the bytes; only its snapshot needs checking.
     write.target.guard.verify(&write.target.path)?;
     if matches!(
         write.target.guard,
         WriteGuard::CreateNew(_) | WriteGuard::Require(OutputGuard::Unchanged { .. })
     ) {
-        return Ok(false);
+        return Ok(WriteDisposition::Write);
     }
     let path = &write.target.path;
     let existing = fs::metadata(path);
@@ -224,13 +266,17 @@ fn can_skip_write(write: &PendingWrite) -> Result<bool, file::Error> {
         });
     }
     match &write.source {
-        Source::Bytes(bytes) => {
-            Ok(write.mode.is_none() && existing.is_ok() && filesystem::output_matches(path, bytes)?)
+        Source::Bytes(bytes)
+            if write.mode.is_none()
+                && existing.is_ok()
+                && filesystem::output_matches(path, bytes)? == filesystem::OutputMatch::Matches =>
+        {
+            Ok(WriteDisposition::Skip)
         }
         Source::Copy(from) if fs::symlink_metadata(from).is_ok_and(|meta| meta.is_symlink()) => {
             Err(file::Error::Symlink { link: from.clone() })
         }
-        Source::Copy(_) => Ok(false),
+        Source::Bytes(_) | Source::Copy(_) => Ok(WriteDisposition::Write),
     }
 }
 
@@ -283,16 +329,32 @@ impl Operation<'_, StagedWrite> {
 }
 
 fn publish_project(edit: ProjectEdit<'_>) -> Result<Outcome, file::Error> {
-    let changed = filesystem::replace_project_file(edit.original, &edit.bytes)?;
-    Ok(if changed { Outcome::Written(edit.path) } else { Outcome::Unchanged })
+    match filesystem::replace_project_file(edit.original, &edit.bytes)? {
+        filesystem::FileEditOutcome::Replaced => Ok(Outcome::Written(edit.path)),
+        filesystem::FileEditOutcome::Unchanged => Ok(Outcome::Unchanged),
+    }
 }
 
-fn publish(op: Operation<'_, StagedWrite>) -> Result<Outcome, file::Error> {
+fn verify_removal(
+    owner: Option<&Publication>,
+    guard: &OutputGuard,
+    path: &Path,
+) -> Result<(), file::Error> {
+    if let (Some(owner), OutputGuard::PathOnly(root)) = (owner, guard) {
+        return owner.recheck(root, path);
+    }
+    verify_output(guard, path)
+}
+
+fn publish(
+    op: Operation<'_, StagedWrite>,
+    publication: Option<&Publication>,
+) -> Result<Outcome, file::Error> {
     match op {
         Operation::Project(edit) => publish_project(edit),
         Operation::Write(write) => write.persist().map(Outcome::Written),
         Operation::Remove { path, guard } => {
-            verify_output(&guard, &path)?;
+            verify_removal(publication, &guard, &path)?;
             fs::remove_file(&path).map_err(|error| write_error(&path, &error))?;
             Ok(Outcome::Removed)
         }

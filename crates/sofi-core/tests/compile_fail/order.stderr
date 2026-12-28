@@ -2,9 +2,9 @@ error[E0277]: already started: `config` and `ready` open a plan, and only one of
  --> tests/compile_fail/order.rs:4:54
   |
 4 |     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
-  |                                                      ^^^^^^ this plan is at `Configured`
+  |                                                      ^^^^^^ this plan is at `sofi_core::plan::stage::Configured`
   |
-  = help: the trait `Unstarted` is not implemented for `Configured`
+  = help: the trait `Unstarted` is not implemented for `sofi_core::plan::stage::Configured`
   = note: a second file is a `.read()` of a value with `impl file::Paths`
 help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
  --> src/plan/stage.rs
@@ -68,7 +68,7 @@ error[E0599]: no method named `or_default` found for struct `Plan<'_, (), sofi_c
 12 |     let _plan = project.or_default();
    |                         ^^^^^^^^^^ method not found in `Plan<'_, (), sofi_core::plan::stage::Start>`
    |
-   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, sofi_core::plan::stage::Configured>`
 
 error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core::config::Config, Loaded>` in the current scope
   --> tests/compile_fail/order.rs:16:67
@@ -76,7 +76,7 @@ error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core:
 16 |     let _plan = project.config("sofi.toml".as_ref()).or_default().or_default();
    |                                                                   ^^^^^^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Loaded>`
    |
-   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, sofi_core::plan::stage::Configured>`
 
 error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core::config::Config, Loaded>` in the current scope
   --> tests/compile_fail/order.rs:20:75
@@ -84,7 +84,7 @@ error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core:
 20 |     let _plan = project.config("sofi.toml".as_ref()).map(|config| config).or_default();
    |                                                                           ^^^^^^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Loaded>`
    |
-   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, sofi_core::plan::stage::Configured>`
 
 error[E0277]: too late for `resolve` at `sofi_core::plan::stage::Resolved`: it goes once, before `.fetch()`
   --> tests/compile_fail/order.rs:24:66
@@ -100,8 +100,8 @@ help: the following other types implement trait `sofi_core::plan::stage::Unresol
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
+   |                   `sofi_core::plan::stage::Configured`
 ...
    | / stages! {
    | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
@@ -121,11 +121,11 @@ note: required by a bound in `Plan::<'w, R, S>::resolve`
    |            ^^^^^^^^^^ required by this bound in `Plan::<'w, R, S>::resolve`
    = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no method named `audit` found for struct `Plan<'_, sofi_core::config::Config, Configured>` in the current scope
+error[E0599]: no method named `audit` found for struct `Plan<'_, sofi_core::config::Config, sofi_core::plan::stage::Configured>` in the current scope
   --> tests/compile_fail/order.rs:28:54
    |
 28 |     let _plan = project.config("sofi.toml".as_ref()).audit();
-   |                                                      ^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Configured>`
+   |                                                      ^^^^^ method not found in `Plan<'_, sofi_core::config::Config, sofi_core::plan::stage::Configured>`
    |
    = note: the method was found for `Plan<'w, sofi_core::plan::answer::Resolved<T>, S>`
 
@@ -175,9 +175,9 @@ help: the following other types implement trait `Unfetched`
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
    |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Configured`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {
@@ -212,9 +212,9 @@ help: the following other types implement trait `Unfetched`
    |                   impl $mark for $d at {}
    |                   ^^^^^^^^^^^^^^^^^^^^
    |                   |
-   |                   `Configured`
    |                   `Loaded`
    |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Configured`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {
@@ -245,9 +245,9 @@ error[E0277]: too late for a generator step at `GeneratorAnswered`: run `compare
    = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
    = note: supply all manifest pairs at once with `impl elements::ManifestComparisons` when comparing manifests
    = help: the following other types implement trait `BeforeGenerator`:
-             Configured
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::compare_manifests`
@@ -269,10 +269,10 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Read<Loaded>`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
-             Configured
              GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::read`
@@ -294,6 +294,7 @@ error[E0277]: `read` needs paths: `sofi_core::plan::answer::Read<P>` names no fi
    = help: the trait `Paths` is not implemented for `sofi_core::plan::answer::Read<P>`
    = note: `.read()` goes on a value with `impl file::Paths`, at a value that holds one
    = help: the following other types implement trait `Paths`:
+             Prune
              RegistryAdd
              RegistryDefault
              RegistrySet
@@ -301,7 +302,6 @@ error[E0277]: `read` needs paths: `sofi_core::plan::answer::Read<P>` names no fi
              sofi_core::cli::Audit
              sofi_core::cli::Fetch
              sofi_core::cli::Generate
-             sofi_core::cli::Lint
            and $N others
 note: required by a bound in `Plan::<'w, T, S>::read`
   --> src/plan.rs
@@ -322,10 +322,10 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Listed<Loaded>`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
-             Configured
              GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::list`
@@ -365,10 +365,10 @@ error[E0277]: no `read`, `list`, `then` or `report` at `Reported`
    = help: the trait `Settled` is not implemented for `Reported`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
-             Configured
              GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::report`
@@ -390,10 +390,10 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Start`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
-             Configured
              GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Configured
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::report`

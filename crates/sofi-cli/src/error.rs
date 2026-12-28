@@ -11,11 +11,6 @@ use sofi_core::{
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error(transparent)]
-#[diagnostic(code(SOFI0001))]
-pub(crate) struct BuildArguments(pub(crate) clap::Error);
-
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
-#[error(transparent)]
 #[diagnostic(code(SOFI0505))]
 pub(crate) struct BuildOutput(pub(crate) std::io::Error);
 
@@ -30,7 +25,7 @@ pub(crate) enum Error {
     /// A problem of the config file's text.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Config(#[from] config::Error),
+    Config(Leaf<config::Error>),
     /// A problem of the job the command-line flags give.
     #[error("cannot generate from the flags given")]
     #[diagnostic(forward(problem))]
@@ -139,7 +134,7 @@ pub(crate) enum Error {
     /// The library's package.json cannot be read.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    File(#[from] file::Error),
+    File(Leaf<file::Error>),
     /// The package.json has no `customElements` field inside the package.
     #[error("{} has no customElements field inside the package", path.display())]
     #[diagnostic(code(SOFI0528))]
@@ -181,5 +176,31 @@ impl From<config::Problem> for Error {
 impl From<config::Error> for Nested<Error> {
     fn from(error: config::Error) -> Self {
         Self(Box::new(error.into()))
+    }
+}
+
+/// Generation jobs only embed single file and configuration errors.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub(crate) struct Leaf<E>(E);
+
+impl<E: sofi_core::diagnostics::Diagnostic + 'static> miette::Diagnostic for Leaf<E> {
+    fn code(&self) -> Option<Box<dyn std::fmt::Display + '_>> {
+        Some(Box::new(self.0.code()?))
+    }
+    fn help(&self) -> Option<Box<dyn std::fmt::Display + '_>> {
+        Some(Box::new(self.0.help()?))
+    }
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Self::Config(Leaf(error))
+    }
+}
+
+impl From<file::Error> for Error {
+    fn from(error: file::Error) -> Self {
+        Self::File(Leaf(error))
     }
 }

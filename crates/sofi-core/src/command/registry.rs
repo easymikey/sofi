@@ -5,96 +5,50 @@ use std::path::{Path, PathBuf};
 use sofi_types::registry_url::RegistryUrl;
 
 use crate::{
-    cli::RegistryValueParser,
     command::Command,
     config::{self, ConfigDocument, NamedRegistryEdit, read_file},
     error,
     file::{self, File, Paths},
+    npmrc::TlsVerification,
     plan::{Plan, Project, answer::Read},
     report::Report,
 };
 
-/// Commands for the npm registry routes recorded in the Sofi config.
-#[derive(Debug, Clone, clap::Subcommand)]
-pub enum RegistryCommand {
-    /// Set the npm registry for one scope
-    #[command(
-        long_about = "Set the npm registry for one scope\n\n\
-            Routes direct and transitive packages in this scope to the URL. Writes the active Sofi config, preserving other scope routes, the default registry URL and pins. The destination keeps its existing TLS policy unless --no-strict-ssl is supplied.",
-        after_help = "Examples:\n  $ sofi registry set @acme https://npm.acme.dev/\n  $ sofi registry set @acme-icons https://npm.acme.dev/ --config Cargo.toml\n\nExit status: 0 done, 2 error."
-    )]
-    Set(RegistrySet),
-    /// Write a named npm registry and its scope routes
-    #[command(
-        long_about = "Write a named npm registry and its scope routes\n\n\
-            Writes [registries.<name>] in sofi.toml or Cargo metadata. Run it again with the same name to replace its URL and scopes. The registry applies to every package in the listed scopes, including transitive dependencies. Certificate verification is enabled unless --no-strict-ssl is set.",
-        after_help = "Examples:\n  $ sofi registry add acme --url https://npm.acme.dev/ --scope @acme\n  $ sofi registry add acme --url https://npm.acme.dev/ --scope @acme --scope @acme-icons --config Cargo.toml\n\nExit status: 0 done, 2 error."
-    )]
-    Add(RegistryAdd),
-    /// Set the npm registry for packages without a scope route
-    #[command(
-        long_about = "Set the npm registry for packages without a scope route\n\n\
-            Writes registry in sofi.toml or Cargo metadata. Named registries and their scope routes remain in the config.",
-        after_help = "Examples:\n  $ sofi registry default https://npm.acme.dev/repository/npm-group/\n  $ sofi registry default https://npm.acme.dev/ --config Cargo.toml\n\nExit status: 0 done, 2 error."
-    )]
-    Default(RegistryDefault),
-}
-
 /// The arguments of `sofi registry set`.
-///
-/// # Examples
-///
-/// ```
-/// use clap::Parser;
-/// use sofi_core::Cli;
-///
-/// let _cli = Cli::try_parse_from(["sofi", "registry", "set", "@acme", "https://npm.example/"])?;
-/// # Ok::<(), clap::Error>(())
-/// ```
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct RegistrySet {
     /// The npm scope to route, such as @acme
-    scope: String,
+    pub scope: String,
     /// The URL of the npm registry
-    #[arg(value_name = "URL", value_parser = RegistryValueParser)]
-    url: RegistryUrl,
+    pub url: RegistryUrl,
     /// Skip TLS certificate verification for all requests to this registry URL
-    #[arg(long)]
-    no_strict_ssl: bool,
+    pub no_strict_ssl: bool,
     /// The config file to write
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
+    pub config: PathBuf,
 }
 
 /// The flags of `sofi registry add`.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct RegistryAdd {
     /// The name of this registry in the Sofi config
-    #[arg(value_parser = clap::builder::NonEmptyStringValueParser::new())]
-    name: String,
+    pub name: String,
     /// The URL of the npm registry
-    #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
-    url: RegistryUrl,
+    pub url: RegistryUrl,
     /// An npm scope this registry serves. Repeat for further scopes
-    #[arg(long = "scope", value_name = "SCOPE", required = true)]
-    scopes: Vec<String>,
+    pub scopes: Vec<String>,
     /// Skip TLS certificate verification for this registry
-    #[arg(long)]
-    no_strict_ssl: bool,
+    pub no_strict_ssl: bool,
     /// The config file to write
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
+    pub config: PathBuf,
 }
 
 /// The flags of `sofi registry default`.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone)]
 pub struct RegistryDefault {
     /// The URL of the npm registry
-    #[arg(value_name = "URL", value_parser = RegistryValueParser)]
-    url: RegistryUrl,
+    pub url: RegistryUrl,
     /// The config file to write
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
+    pub config: PathBuf,
 }
 
 impl Command for RegistrySet {
@@ -105,7 +59,12 @@ impl Command for RegistrySet {
 
 impl Command for RegistryAdd {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.ready(self).read().try_map(|read| edit_config(read, add_registry)).report()
+        project
+            .ready(self)
+            .try_map(require_scopes)
+            .read()
+            .try_map(|read| edit_config(read, add_registry))
+            .report()
     }
 }
 
@@ -137,18 +96,29 @@ fn set_scope(
     document: ConfigDocument,
     flags: &RegistrySet,
 ) -> Result<ConfigDocument, config::Error> {
-    document.with_scope_registry(&flags.scope, &flags.url, flags.no_strict_ssl)
+    let tls =
+        if flags.no_strict_ssl { TlsVerification::Relaxed } else { TlsVerification::Required };
+    document.with_scope_registry(&flags.scope, &flags.url, tls)
+}
+
+fn require_scopes(flags: RegistryAdd) -> Result<RegistryAdd, config::Error> {
+    if flags.scopes.is_empty() {
+        return Err(config::Error::InvalidPackageScope);
+    }
+    Ok(flags)
 }
 
 fn add_registry(
     document: ConfigDocument,
     flags: &RegistryAdd,
 ) -> Result<ConfigDocument, config::Error> {
+    let tls =
+        if flags.no_strict_ssl { TlsVerification::Relaxed } else { TlsVerification::Required };
     document.with_named_registry(&NamedRegistryEdit {
         name: &flags.name,
         url: &flags.url,
         scopes: &flags.scopes,
-        strict_ssl: !flags.no_strict_ssl,
+        tls,
     })
 }
 
@@ -178,4 +148,33 @@ fn edit_config<C: Paths>(
     let text = edit(document, &flags)?.text();
     read_file(&path, &text)?;
     Ok(Report::config_edit(path, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use sofi_types::registry_url::RegistryUrl;
+
+    use crate::{
+        Responses,
+        cli::{RegistryAdd, round_error},
+        config::{self, Problem},
+        error,
+        event::Verbosity,
+        execute,
+    };
+
+    #[test]
+    fn empty_scopes_are_rejected_before_reading_the_config() {
+        let flags = RegistryAdd {
+            name: "example".into(),
+            url: RegistryUrl::npmjs(),
+            scopes: Vec::new(),
+            no_strict_ssl: false,
+            config: "sofi.toml".into(),
+        };
+        let error = round_error(execute(flags, &Responses::default(), Verbosity::Normal)).unwrap();
+        assert!(
+            matches!(error, error::Error::Config { problems } if matches!(problems.as_slice(), [Problem::File(config::Error::InvalidPackageScope)]))
+        );
+    }
 }

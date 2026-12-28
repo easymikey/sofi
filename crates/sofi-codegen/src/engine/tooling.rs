@@ -4,7 +4,7 @@ use sofi_types::{codegen::Loader, element::TagName};
 
 use crate::{
     backend::Backend,
-    engine::{self, global_attributes, ident, plan},
+    engine::{self, Generated, PreparedModule, global_attributes, ident, plan, scripts},
     ir::{Element, JsPropertyType},
 };
 
@@ -29,6 +29,44 @@ pub fn builder_names(
     plan::builder_names(elements, backend, (loader == Loader::ImportMap, strip_prefix, meta))
 }
 
+/// Allocates registration variants in manifest order, after explicit filters but before usage pruning.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::engine::tooling::variant_names;
+/// let tags = ["x_card-panel".parse()?, "x-card-panel".parse()?];
+/// assert_eq!(variant_names(&tags).collect::<Vec<_>>(), ["XCardPanel", "XCardPanel2"]);
+/// # Ok::<(), sofi_types::element::InvalidTagName>(())
+/// ```
+pub fn variant_names(tags: &[TagName]) -> impl Iterator<Item = String> {
+    let mut taken = ident::Names::default();
+    tags.iter().map(move |tag| scripts::allocate(&mut taken, tag))
+}
+
+/// Emits a pruned module retaining the registration variants of the original selection.
+/// Pass the same ordered manifest tags as for [`variant_names`], excluding dependency-only tags.
+///
+/// # Errors
+///
+/// Returns the same errors as [`PreparedModule::emit`].
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::{Html, engine::{PreparedModule, tooling::emit_pruned}};
+/// let module = PreparedModule::new("kit.json", &[]);
+/// let output = emit_pruned(&module, &Html, &[])?;
+/// # Ok::<(), sofi_types::codegen::Error>(())
+/// ```
+pub fn emit_pruned(
+    module: &PreparedModule<'_>,
+    backend: &impl Backend,
+    tags: &[TagName],
+) -> Result<Generated, sofi_types::codegen::Error> {
+    engine::emit(module, backend, tags).map_err(|error| error.in_manifest(module.source))
+}
+
 /// Computes the base registration variant for a manifest tag before collision numbering.
 ///
 /// # Examples
@@ -43,7 +81,7 @@ pub fn variant_base(tag: &TagName) -> String {
     ident::pascal(tag.as_str())
 }
 
-/// Returns the emitted Rust type spelling for a JavaScript setter.
+/// Returns the Rust type spelling used to compare JavaScript properties.
 ///
 /// # Examples
 ///
@@ -53,7 +91,7 @@ pub fn variant_base(tag: &TagName) -> String {
 /// ```
 #[must_use]
 pub fn property_type(ty: &JsPropertyType) -> String {
-    engine::property_type(ty).0.to_string().replace(" :: ", "::")
+    engine::property_type(ty).0.to_owned()
 }
 
 /// Checks whether an SSR builder accepts `name` as a literal global attribute.

@@ -1,14 +1,9 @@
-//! Prepared elements shared by the renderers.
+//! Prepared element, module, style, and event records shared by all renderers.
 //!
-//! Build one [`Element`] per selected tag. Supply inherited members in their
-//! final order, keeping the first occurrence of each name, and resolve imports
-//! and type references before rendering. This module neither reads a manifest
-//! nor interprets a package's exports. An unresolved [`Module::Path`] can still
-//! be rendered when package metadata is unavailable.
-//!
-//! Use [`TagName`] and [`MarkupName`] for names written directly to markup.
-//! Use [`CssCustomProperty::new`] for untrusted CSS names. The records hold
-//! prepared inputs: renderers do not revalidate the caller's choices.
+//! Callers resolve inheritance, type references, and validated [`TagName`], [`MarkupName`],
+//! and [`CssCustomProperty`] inputs before rendering.
+
+use core::{borrow::Borrow, fmt};
 
 mod markup;
 mod property;
@@ -22,19 +17,16 @@ pub use value::{
     ValueKind, ValueType,
 };
 
-/// Describes one custom element after selection, inheritance and renaming.
+/// Describes one custom element after selection, inheritance, and renaming.
 ///
-/// Rust names derive from [`Self::manifest_tag`]. Renaming changes only the
-/// tag used on the page and the references in [`Self::dependency_tags`].
+/// Rust names derive from [`Self::manifest_tag`], while [`Self::tag`] names the rendered HTML element.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::element::InvalidTagName;
-/// # fn main() -> Result<(), InvalidTagName> {
-/// use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
-/// let module = Module::Specifier(ModuleSpecifier::new("kit", "panel.js"));
-/// let mut panel = Element::new("x-panel".parse()?, module);
+/// # use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
+/// # fn main() -> Result<(), sofi_types::element::InvalidTagName> {
+/// let mut panel = Element::new("x-panel".parse()?, Module::Specifier(ModuleSpecifier::new("kit", "panel.js")));
 /// panel.tag = "app-panel".parse()?;
 /// assert_eq!(panel.manifest_tag.as_str(), "x-panel");
 /// # Ok(())
@@ -195,6 +187,36 @@ impl ModulePath {
     }
 }
 
+impl fmt::Display for ModulePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for ModulePath {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for ModulePath {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for ModulePath {
+    fn from(path: &str) -> Self {
+        Self::new(path)
+    }
+}
+
+impl From<String> for ModulePath {
+    fn from(path: String) -> Self {
+        Self(path)
+    }
+}
+
 /// Represents a resolved package import, either a root or a subpath.
 ///
 /// # Examples
@@ -236,6 +258,37 @@ impl ModuleSpecifier {
     #[must_use]
     pub fn root(package: &str) -> Self {
         Self(package.to_owned())
+    }
+
+    /// Borrows the import specifier as a string slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_codegen::ir::ModuleSpecifier;
+    /// assert_eq!(ModuleSpecifier::root("@acme/ui").as_str(), "@acme/ui");
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ModuleSpecifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for ModuleSpecifier {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for ModuleSpecifier {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 

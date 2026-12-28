@@ -1,6 +1,4 @@
-//! Library metadata from `package.json`.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
-
+//! Parses library metadata and browser plans from `package.json`.
 use alloc::collections::BTreeSet;
 use core::{fmt, iter, str::FromStr};
 use std::{
@@ -19,34 +17,29 @@ use crate::{
     package_name::PackageName,
     paths,
     range::{ParseError, Range, Version},
+    record::Record,
 };
 
-/// The packages a package asks for, by name, each with the range it asks for.
-///
-/// npm lets a value be `workspace:*`, `file:..`, a git URL or `latest`, which
-/// [`Range`] refuses: such an entry is kept as the error with its text, so one
-/// odd entry never refuses the whole file.
+/// Maps dependency package names to parsed semver [`Range`]s or per-entry [`ParseError`]s.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_types::{package_json::Dependencies, package_name::PackageName};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let dependencies: Dependencies =
-///     serde_json::from_str(r#"{"lit": "^3", "x": "workspace:*"}"#)?;
-/// assert!(dependencies.get(&"lit".parse::<PackageName>()?).is_some_and(Result::is_ok));
-/// assert!(dependencies.get(&"x".parse::<PackageName>()?).is_some_and(Result::is_err));
+/// let deps: Dependencies = serde_json::from_str(r#"{"lit": "^3", "x": "workspace:*"}"#)?;
+/// assert!(deps.get(&"lit".parse::<PackageName>()?).is_some_and(Result::is_ok));
+/// assert!(deps.get(&"x".parse::<PackageName>()?).is_some_and(Result::is_err));
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "alloc::collections::BTreeMap<PackageName, String>")]
 pub struct Dependencies(alloc::collections::BTreeMap<PackageName, Result<Range, ParseError>>);
 
-impl<'de> Deserialize<'de> for Dependencies {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let range_texts: alloc::collections::BTreeMap<PackageName, String> =
-            Deserialize::deserialize(deserializer)?;
-        Ok(range_texts.into_iter().map(|(name, text)| (name, text.parse())).collect())
+impl From<alloc::collections::BTreeMap<PackageName, String>> for Dependencies {
+    fn from(range_texts: alloc::collections::BTreeMap<PackageName, String>) -> Self {
+        range_texts.into_iter().map(|(name, text)| (name, text.parse())).collect()
     }
 }
 
@@ -58,95 +51,166 @@ impl FromIterator<(PackageName, Result<Range, ParseError>)> for Dependencies {
     }
 }
 
+impl<'a> IntoIterator for &'a Dependencies {
+    type Item = (&'a PackageName, &'a Result<Range, ParseError>);
+    type IntoIter = alloc::collections::btree_map::Iter<'a, PackageName, Result<Range, ParseError>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 impl Dependencies {
-    /// The range asked for the package `name`.
+    /// Returns the parsed range or error for `name`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{package_json::Dependencies, package_name::PackageName};
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let deps: Dependencies = serde_json::from_str(r#"{"lit": "^3"}"#)?;
+    /// assert!(deps.get(&"lit".parse::<PackageName>()?).is_some());
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn get(&self, name: &PackageName) -> Option<&Result<Range, ParseError>> {
         self.0.get(name)
     }
 
-    /// Every package asked for, by name.
+    /// Iterates over every declared dependency by package name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::Dependencies;
+    /// let deps = Dependencies::default();
+    /// assert_eq!(deps.iter().count(), 0);
+    /// ```
     pub fn iter(&self) -> impl Iterator<Item = (&PackageName, &Result<Range, ParseError>)> {
-        self.0.iter()
+        self.into_iter()
     }
 }
 
-/// A package.json is not JSON, or a field the core reads has the wrong shape.
+/// Reports invalid JSON or an incompatible field shape in `package.json`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_json::PackageJson;
+/// assert!("{".parse::<PackageJson>().is_err());
+/// ```
 #[derive(Debug, thiserror::Error)]
 #[error("not a package.json: {source}")]
 pub struct NotPackageJson {
-    /// Where the JSON breaks, and how.
+    /// Underlying JSON deserialization failure.
     #[from]
     pub source: serde_json::Error,
 }
 
-/// The fields of a package.json the core reads; the rest are skipped.
-///
-/// `exports`, `module` and `main` are only asked for being there.
+/// Holds the subset of `package.json` metadata consumed by Sofi.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_types::package_json::PackageJson;
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let package: PackageJson = r#"{
-///     "name": "@acme/kit",
-///     "version": "1.2.0",
-///     "customElements": "custom-elements.json",
-///     "dependencies": { "lit": "workspace:*" }
-/// }"#
-/// .parse()?;
-/// assert_eq!(package.name.map(|name| name.to_string()), Some("@acme/kit".to_owned()));
-/// assert_eq!(package.custom_elements.as_deref(), Some("custom-elements.json"));
-/// assert!(package.main.is_none());
-/// assert_eq!(package.dependencies.iter().count(), 1);
+/// let pkg: PackageJson = r#"{"name": "@acme/kit", "customElements": "cem.json"}"#.parse()?;
+/// assert_eq!(pkg.custom_elements.as_deref(), Some("cem.json"));
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct PackageJson {
-    /// The package name.
+    /// Package name, when present.
+    #[serde(default, deserialize_with = "present")]
     pub name: Option<PackageName>,
-    /// The package version.
+    /// Package version, when present.
+    #[serde(default, deserialize_with = "present")]
     pub version: Option<Version>,
-    /// The path of the custom-elements.json a library ships.
+    /// Relative path to `custom-elements.json`.
+    #[serde(default, deserialize_with = "present")]
     pub custom_elements: Option<String>,
-    /// The paths the package publishes.
+    /// Published file entries.
     #[serde(default)]
     pub files: Vec<String>,
-    /// The path of the types entry (`types` or `typings`).
+    /// TypeScript declarations entry (`types` or `typings`).
     #[serde(default, alias = "typings", deserialize_with = "deserialize_optional_string")]
     pub types: Option<String>,
-    /// The `exports` map or entry target, if present.
+    /// Raw `exports` map or entry target.
     #[serde(default)]
     pub exports: Option<Value>,
-    /// The `module` entry string, if present and a string.
+    /// Legacy `module` ESM entry string.
     #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub module: Option<String>,
-    /// The `main` entry string, if present and a string.
+    /// Legacy `main` entry string.
     #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub main: Option<String>,
-    /// The packages it needs at run time.
+    /// Stylesheet entry (`style`).
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub style: Option<String>,
+    /// CDN bundle entry (`unpkg`).
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub unpkg: Option<String>,
+    /// CDN bundle entry (`jsdelivr`).
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub jsdelivr: Option<String>,
+    /// Runtime dependencies.
     #[serde(default)]
     pub dependencies: Dependencies,
-    /// The packages its user must bring.
+    /// Peer dependencies.
     #[serde(default)]
     pub peer_dependencies: Dependencies,
-    /// Keys of optional runtime dependencies (`optionalDependencies`).
+    /// Names of optional runtime dependencies (`optionalDependencies`).
     #[serde(default, deserialize_with = "deserialize_dependency_names")]
     pub optional_dependencies: BTreeSet<String>,
-    /// Per-peer dependency metadata (`peerDependenciesMeta`).
+    /// Per-peer optionality flags (`peerDependenciesMeta`).
     #[serde(default)]
     pub peer_dependencies_meta: alloc::collections::BTreeMap<String, PeerDependencyMeta>,
 }
 
-/// Per-peer dependency metadata in `peerDependenciesMeta`.
+/// Records per-peer dependency metadata in `peerDependenciesMeta`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_json::PeerDependencyMeta;
+/// assert!(!PeerDependencyMeta::default().optional);
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(remote = "Self")]
 pub struct PeerDependencyMeta {
-    /// Whether the peer dependency is marked optional.
+    /// Marks the peer dependency as optional.
     #[serde(default)]
     pub optional: bool,
+}
+
+impl<'de> Deserialize<'de> for PackageJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(transparent)]
+        struct Remote(#[serde(with = "PackageJson")] PackageJson);
+
+        Record::<Remote>::deserialize(deserializer).map(|Record(Remote(pkg))| pkg)
+    }
+}
+
+impl<'de> Deserialize<'de> for PeerDependencyMeta {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(transparent)]
+        struct Remote(#[serde(with = "PeerDependencyMeta")] PeerDependencyMeta);
+
+        Record::<Remote>::deserialize(deserializer).map(|Record(Remote(meta))| meta)
+    }
+}
+
+// An identity or manifest may be omitted, but an explicit null is not a string.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 struct DependencyNames;
@@ -193,20 +257,102 @@ fn legacy_entry(package: &PackageJson) -> Option<&str> {
         .find(|file| !file.is_empty())
 }
 
+fn is_css_path(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+}
+
+fn is_min_js_path(path: &str) -> bool {
+    path.len() > ".min.js".len()
+        && path
+            .as_bytes()
+            .get(path.len() - ".min.js".len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b".min.js"))
+}
+
+fn parse_css_path(path: Option<&str>) -> Option<PackagePath> {
+    path.filter(|candidate| is_css_path(candidate)).and_then(|candidate| candidate.parse().ok())
+}
+
+fn root_style_export(exports: Option<&Value>) -> Option<PackagePath> {
+    let exports = exports?;
+    ["style", "default"]
+        .into_iter()
+        .filter_map(|condition| export_target(exports, ".", &[condition]))
+        .filter(|path| is_css_path(path))
+        .find_map(|path| path.parse().ok())
+}
+
+fn css_asset_candidate(package: &PackageJson) -> Option<PackagePath> {
+    parse_css_path(package.style.as_deref())
+        .or_else(|| root_style_export(package.exports.as_ref()))
+        .or_else(|| parse_css_path(package.main.as_deref()))
+}
+
+fn bundle_asset_candidate(package: &PackageJson) -> Option<PackagePath> {
+    package
+        .unpkg
+        .as_deref()
+        .or(package.jsdelivr.as_deref())
+        .filter(|path| is_min_js_path(path) || is_css_path(path))
+        .and_then(|path| path.parse().ok())
+}
+
+fn infer_static_assets(package: &PackageJson) -> Vec<PackagePath> {
+    if package.custom_elements.is_some() {
+        return Vec::new();
+    }
+    let css = css_asset_candidate(package);
+    let script = bundle_asset_candidate(package).filter(|path| css.as_ref() != Some(path));
+    [css, script].into_iter().flatten().collect()
+}
+
 impl PackageJson {
-    /// The `customElements` manifest path as a validated [`PackagePath`].
+    /// Returns the `customElements` manifest path as a validated [`PackagePath`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pkg: PackageJson = r#"{"customElements": "./cem.json"}"#.parse()?;
+    /// assert_eq!(pkg.custom_elements_target().map(|p| p.to_string()).as_deref(), Some("cem.json"));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn custom_elements_target(&self) -> Option<PackagePath> {
         self.custom_elements.as_deref().and_then(|raw| raw.parse().ok())
     }
 
-    /// The `types` / `typings` path as a validated [`PackagePath`].
+    /// Returns the `types` or `typings` path as a validated [`PackagePath`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pkg: PackageJson = r#"{"typings": "./index.d.ts"}"#.parse()?;
+    /// assert_eq!(pkg.types_target().map(|p| p.to_string()).as_deref(), Some("index.d.ts"));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn types_target(&self) -> Option<PackagePath> {
         self.types.as_deref().and_then(|raw| raw.parse().ok())
     }
 
-    /// The package's bare-specifier browser entry (`exports["."]` -> `module` -> `main` -> `"index.js"`).
+    /// Resolves the package's bare-specifier browser entry (`exports["."]` -> `module` -> `main` -> `"index.js"`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pkg: PackageJson = r#"{"module": "./dist/mod.js"}"#.parse()?;
+    /// assert_eq!(pkg.browser_entry(), "dist/mod.js");
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn browser_entry(&self) -> String {
         let exported =
@@ -219,8 +365,18 @@ impl PackageJson {
             .to_owned()
     }
 
-    /// Required runtime and non-optional peer dependencies, where runtime
-    /// `dependencies` take precedence over `peerDependencies`.
+    /// Collects required runtime and non-optional peer dependencies, giving `dependencies` precedence.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pkg: PackageJson = r#"{"dependencies": {"lit": "^3"}}"#.parse()?;
+    /// assert_eq!(pkg.required_dependencies().len(), 1);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn required_dependencies(
         &self,
@@ -228,7 +384,7 @@ impl PackageJson {
         self.peer_dependencies
             .iter()
             .filter(|(name, _)| !self.is_optional_peer(name))
-            .chain(self.dependencies.iter())
+            .chain(&self.dependencies)
             .filter(|(name, _)| !self.optional_dependencies.contains(name.as_str()))
             .collect()
     }
@@ -237,10 +393,38 @@ impl PackageJson {
         self.peer_dependencies_meta.get(name.as_str()).is_some_and(|meta| meta.optional)
     }
 
-    /// The browser entry as a validated [`PackagePath`], if it stays safely inside the package.
+    /// Returns the browser entry as a validated [`PackagePath`], if it stays inside the package.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pkg: PackageJson = r#"{"main": "./dist/app.js"}"#.parse()?;
+    /// assert_eq!(pkg.browser_entry_target().map(|p| p.to_string()).as_deref(), Some("dist/app.js"));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn browser_entry_target(&self) -> Option<PackagePath> {
         self.browser_entry().parse().ok()
+    }
+
+    /// Infers static CSS or minified JS asset paths when the package is not a custom-element library.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::package_json::PackageJson;
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let tokens: PackageJson = r#"{"style": "dist/index.css"}"#.parse()?;
+    /// assert_eq!(tokens.inferred_assets().len(), 1);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn inferred_assets(&self) -> Vec<PackagePath> {
+        infer_static_assets(self)
     }
 }
 
@@ -252,8 +436,16 @@ impl FromStr for PackageJson {
     }
 }
 
-/// Whether the ordinary package walk includes this file or directory name.
-/// Explicit bundle selections use their own, narrower list of paths.
+/// Returns `true` when the ordinary package walk includes `name`.
+///
+/// # Examples
+///
+/// ```
+/// use std::ffi::OsStr;
+/// use sofi_types::package_json::ordinary_package_name;
+/// assert!(ordinary_package_name(OsStr::new("dist"), true));
+/// assert!(!ordinary_package_name(OsStr::new("node_modules"), true));
+/// ```
 #[must_use]
 pub fn ordinary_package_name(name: &OsStr, directory: bool) -> bool {
     !name.as_encoded_bytes().starts_with(b".")
@@ -262,7 +454,16 @@ pub fn ordinary_package_name(name: &OsStr, directory: bool) -> bool {
                 || matches!(name.to_str(), Some("test" | "tests" | "docs" | "__tests__"))))
 }
 
-/// Whether an ordinary walk can reach this package-relative regular file.
+/// Returns `true` when an ordinary package walk can reach the package-relative `file`.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use sofi_types::package_json::ordinary_package_file;
+/// assert!(ordinary_package_file(Path::new("dist/index.js")));
+/// assert!(!ordinary_package_file(Path::new(".hidden/index.js")));
+/// ```
 #[must_use]
 pub fn ordinary_package_file(file: &Path) -> bool {
     let normal = |component, directory| matches!(component, Component::Normal(name) if ordinary_package_name(name, directory));
@@ -271,18 +472,15 @@ pub fn ordinary_package_file(file: &Path) -> bool {
         && parts.all(|name| normal(name, true))
 }
 
-/// Extensions a browser loads from a package; sources, declarations, source
-/// maps, docs and tests stay behind.
 const RUNTIME_EXTENSIONS: &[&str] = &["js", "mjs", "cjs", "json", "css", "wasm"];
 
-/// Whether `file` has one of the runtime extensions that sofi vendors by default.
+/// Returns `true` when `file` carries a default runtime extension vendored by Sofi.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::path::Path;
 /// use sofi_types::package_json::is_runtime_file;
-///
 /// assert!(is_runtime_file(Path::new("dist/a.js")));
 /// assert!(!is_runtime_file(Path::new("dist/a.d.ts")));
 /// ```
@@ -293,51 +491,45 @@ pub fn is_runtime_file(file: &Path) -> bool {
         .is_some_and(|ext| RUNTIME_EXTENSIONS.contains(&ext))
 }
 
-/// Whether the declared browser entry is shipped as a runtime file, including extensionless entries.
-#[must_use]
-pub fn is_browser_entry(file: &Path, entry: &str) -> bool {
+fn is_browser_entry(file: &Path, entry: &str) -> bool {
     file == Path::new(entry)
         && ordinary_package_file(file)
         && (is_runtime_file(file) || (file.extension().is_none() && safe_url_path(entry)))
 }
 
-/// Whether the package has no runtime files apart from its root `package.json`.
-/// For example, a package that contains only declaration files needs no import map entry.
+fn lacks_runtime_files<'a>(files: impl IntoIterator<Item = &'a Path>) -> bool {
+    !files.into_iter().any(|file| is_runtime_file(file) && file != Path::new("package.json"))
+}
+
+/// Holds a lexically normalized path whose UTF-8 components are folded to lowercase.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::path::Path;
-/// use sofi_types::package_json::lacks_runtime_files;
-///
-/// assert!(lacks_runtime_files(["package.json", "index.d.ts"].map(Path::new)));
-/// assert!(!lacks_runtime_files(["package.json", "button/filled-button.js"].map(Path::new)));
+/// use sofi_types::package_json::CaseFoldedPath;
+/// let folded = CaseFoldedPath::from_path(Path::new("./Dist/Assets"));
+/// assert_eq!(folded.as_ref().map(CaseFoldedPath::as_str), Some("dist/assets"));
 /// ```
-#[must_use]
-pub fn lacks_runtime_files<'a>(files: impl IntoIterator<Item = &'a Path>) -> bool {
-    !files.into_iter().any(|file| is_runtime_file(file) && file != Path::new("package.json"))
-}
-
-/// A lexically normalized path whose UTF-8 components are folded to lowercase
-/// for case-insensitive containment and overlap checks.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CaseFoldedPath(String);
 
-impl_str_newtype!(CaseFoldedPath, doc = "The normalized, case-folded path text.");
+impl_str_newtype!(CaseFoldedPath, doc = "Returns the normalized, case-folded path text.");
 
 impl CaseFoldedPath {
-    /// Normalizes `path` lexically and folds every UTF-8 component to lowercase;
-    /// returns `None` if the normalized path is not valid UTF-8.
+    /// Normalizes `path` lexically and folds UTF-8 components to lowercase, returning `None` if non-UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use sofi_types::package_json::CaseFoldedPath;
+    /// assert_eq!(CaseFoldedPath::from_path(Path::new("Src/UI.rs")).map(|p| p.to_string()).as_deref(), Some("src/ui.rs"));
+    /// ```
     #[must_use]
     pub fn from_path(path: &Path) -> Option<Self> {
         let folded: PathBuf = paths::normal(path).components().map(fold_component).collect();
         folded.to_str().map(|text| Self(text.to_owned()))
-    }
-
-    /// Whether `self` equals `root` or lies inside it under [`paths::inside`].
-    #[must_use]
-    pub fn is_inside(&self, root: &Self) -> bool {
-        paths::inside(Path::new(&self.0), Path::new(&root.0))
     }
 }
 
@@ -346,26 +538,33 @@ fn fold_component(part: Component<'_>) -> OsString {
     name.to_str().map(|text| OsString::from(text.to_lowercase())).unwrap_or_else(|| name.to_owned())
 }
 
-impl From<&str> for CaseFoldedPath {
-    fn from(text: &str) -> Self {
-        Self::from_path(Path::new(text)).unwrap_or_else(|| Self(text.to_lowercase()))
-    }
-}
-
-/// The browser-loadable entry, concrete export subpaths, and shipped files of
-/// a package, shared by `import_map` and `vendor`.
+/// Collects the browser-loadable entry, export subpaths, and shipped files of a package.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_json::BrowserPackagePlan;
+/// assert!(BrowserPackagePlan::default().shipped_files.is_empty());
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrowserPackagePlan {
-    /// The package's bare-specifier entry target when URL-verbatim and present on disk.
+    /// Bare-specifier entry target when URL-verbatim and present on disk.
     pub entry: Option<PackagePath>,
     /// Concrete export subpaths (without leading `./`) mapped to shipped paths on disk.
     pub subpath_exports: Vec<(String, PackagePath)>,
-    /// Every package-relative file selected for browser consumption.
+    /// Package-relative files selected for browser consumption.
     pub shipped_files: BTreeSet<PackagePath>,
 }
 
-/// Computes the unified browser package plan from `package`, the relative files
-/// present on disk, and any configured asset directories/files.
+/// Computes the unified [`BrowserPackagePlan`] from `package`, disk files, and configured assets.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::package_json::{PackageJson, shipped_browser_plan};
+/// let plan = shipped_browser_plan(&PackageJson::default(), &[], &[]);
+/// assert!(plan.entry.is_none());
+/// ```
 #[must_use]
 pub fn shipped_browser_plan(
     package: &PackageJson,
@@ -442,7 +641,6 @@ mod tests {
     use alloc::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
-    use insta::assert_debug_snapshot;
     use rstest::rstest;
 
     use crate::{
@@ -450,50 +648,92 @@ mod tests {
         package_json::{
             BrowserPackagePlan, CaseFoldedPath, PackageJson, is_browser_entry, shipped_browser_plan,
         },
+        package_name::PackageName,
     };
 
+    #[rstest]
+    #[case::name(r#"{"name":null}"#)]
+    #[case::version(r#"{"version":null}"#)]
+    #[case::manifest(r#"{"customElements":null}"#)]
+    fn rejects_explicit_null_identity_fields(#[case] invalid: &str) {
+        assert_eq!("{}".parse::<PackageJson>().unwrap(), PackageJson::default());
+
+        assert!(invalid.parse::<PackageJson>().unwrap_err().source.is_data());
+        assert!(serde_json::from_str::<PackageJson>(invalid).unwrap_err().is_data());
+    }
+
+    #[rstest]
+    #[case::root_sequence(
+        r#"["kit", "1.0.0", "manifest.json", [], null, null, null, null, {}, {}, {}, {}]"#
+    )]
+    #[case::positional_peer_meta(
+        r#"{"peerDependencies":{"lit":"^3"},"peerDependenciesMeta":{"lit":[true]}}"#
+    )]
+    #[case::optional_not_a_map(r#"{"optionalDependencies":[]}"#)]
+    #[case::optional_broken_value(r#"{"optionalDependencies":{"a":[1,]}}"#)]
+    fn rejects_non_object_records_and_malformed_maps(#[case] invalid: &str) {
+        let err = invalid.parse::<PackageJson>().unwrap_err();
+
+        assert!(err.source.is_data() || err.source.is_syntax());
+    }
+
     #[test]
-    fn optional_dependencies_keep_distinct_keys_and_skip_arbitrary_values() {
+    fn runtime_dependencies_override_peer_ranges() {
+        let package: PackageJson = r#"{
+            "peerDependencies": {"lit": "^3"},
+            "dependencies": {"lit": "workspace:*"}
+        }"#
+        .parse()
+        .unwrap();
+
+        let required = package.required_dependencies();
+
+        assert_eq!(required.len(), 1);
+        assert!(required.values().all(|range| range.is_err()));
+    }
+
+    #[test]
+    fn deduplicates_optional_dependency_keys() {
         let package: PackageJson = r#"{
             "optionalDependencies": {"z": [null, {"inner": true}], "a": false, "z": 1},
             "main": "index.js"
         }"#
         .parse()
         .unwrap();
+
         assert_eq!(package.optional_dependencies, BTreeSet::from(["a".to_owned(), "z".to_owned()]));
         assert_eq!(package.main.as_deref(), Some("index.js"));
     }
 
     #[rstest]
-    #[case::not_a_map(r#"{"optionalDependencies":[]}"#)]
-    #[case::broken_value(r#"{"optionalDependencies":{"a":[1,]}}"#)]
-    fn invalid_optional_dependencies_are_rejected(#[case] input: &str) {
-        input.parse::<PackageJson>().unwrap_err();
-    }
-
-    #[rstest]
-    #[case("dist/start", true)]
-    #[case(".notes", false)]
-    #[case("dist/.drafts/start", false)]
-    #[case("docs/start", false)]
-    fn selecting_an_extensionless_entry_does_not_override_walk_exclusions(
-        #[case] entry: &str,
-        #[case] allowed: bool,
-    ) {
+    #[case::ordinary("dist/start", true)]
+    #[case::dotfile(".notes", false)]
+    #[case::nested_hidden("dist/.drafts/start", false)]
+    #[case::docs_dir("docs/start", false)]
+    fn filters_extensionless_browser_entries(#[case] entry: &str, #[case] allowed: bool) {
         assert_eq!(is_browser_entry(Path::new(entry), entry), allowed);
     }
 
-    #[rstest]
-    #[case(
-        "unread_fields_skipped",
-        r#"{"name": "kit", "scripts": {"build": "x"}, "main": "i.js"}"#
-    )]
-    #[case(
-        "dependency_that_is_no_range",
-        r#"{"dependencies": {"lit": "^3", "x": "workspace:*"}, "peerDependencies": {"y": "latest"}}"#
-    )]
-    fn parses(#[case] name: &str, #[case] text: &str) {
-        assert_debug_snapshot!(name, text.parse::<PackageJson>().unwrap());
+    #[test]
+    fn ignores_unread_fields_and_preserves_invalid_ranges() {
+        let skipped: PackageJson =
+            r#"{"name": "kit", "scripts": {"build": "x"}, "main": "i.js"}"#.parse().unwrap();
+        let mixed: PackageJson = r#"{
+            "dependencies": {"lit": "^3", "x": "workspace:*"},
+            "peerDependencies": {"y": "latest"}
+        }"#
+        .parse()
+        .unwrap();
+
+        let lit: PackageName = "lit".parse().unwrap();
+        let x: PackageName = "x".parse().unwrap();
+        let y: PackageName = "y".parse().unwrap();
+
+        assert_eq!(skipped.name.as_ref().map(PackageName::as_str), Some("kit"));
+        assert_eq!(skipped.main.as_deref(), Some("i.js"));
+        assert_eq!(mixed.dependencies.get(&lit).unwrap().as_ref().unwrap().as_str(), "^3");
+        assert!(mixed.dependencies.get(&x).unwrap().is_err());
+        assert!(mixed.peer_dependencies.get(&y).unwrap().is_err());
     }
 
     #[rstest]
@@ -502,12 +742,14 @@ mod tests {
         "not a package.json: a/b/c is not a package name at line 1 column 17"
     )]
     #[case::not_json("{\n  \"name\": }", "not a package.json: expected value at line 2 column 11")]
-    fn a_broken_package_json_says_where(#[case] text: &str, #[case] message: &str) {
-        assert_eq!(text.parse::<PackageJson>().unwrap_err().to_string(), message);
+    fn reports_package_json_error_location(#[case] text: &str, #[case] message: &str) {
+        let err = text.parse::<PackageJson>().unwrap_err();
+
+        assert_eq!(err.to_string(), message);
     }
 
     #[test]
-    fn typings_alias_and_non_string_main_module_parse_cleanly() {
+    fn parses_typings_alias_and_skips_non_string_entries() {
         let manifest: PackageJson = r#"{
             "name": "kit",
             "typings": "./dist/index.d.ts",
@@ -517,28 +759,22 @@ mod tests {
         }"#
         .parse()
         .unwrap();
+
         assert_eq!(manifest.types_target().unwrap().as_str(), "dist/index.d.ts");
         assert_eq!(manifest.main, None);
         assert_eq!(manifest.module, None);
         assert_eq!(manifest.browser_entry_target().unwrap().as_str(), "dist/browser.js");
-        assert_eq!(
-            manifest.exports.as_ref().and_then(|e| e.get(".")).and_then(|v| v.get("browser")),
-            Some(&serde_json::json!("./dist/browser.js"))
-        );
     }
 
     #[test]
-    fn case_folded_path_normalizes_and_checks_containment() {
-        let root = CaseFoldedPath::from("./Dist/Assets");
-        let child = CaseFoldedPath::from("dist/assets/Icons/Logo.svg");
-        let sibling = CaseFoldedPath::from("dist/assets2/Logo.svg");
-        assert_eq!(root.as_str(), "dist/assets");
-        assert!(child.is_inside(&root));
-        assert!(!sibling.is_inside(&root));
+    fn normalizes_and_case_folds_paths() {
+        let folded = CaseFoldedPath::from_path(Path::new("./Dist/Assets/Icons")).unwrap();
+
+        assert_eq!(folded.as_str(), "dist/assets/icons");
     }
 
     #[test]
-    fn shipped_browser_plan_unifies_runtime_entry_exports_and_assets() {
+    fn builds_unified_browser_package_plan() {
         let pkg: PackageJson = r#"{
             "name": "@acme/kit",
             "exports": {
@@ -561,7 +797,9 @@ mod tests {
         ]
         .map(PathBuf::from);
         let assets = [PathBuf::from("assets")];
+
         let plan = shipped_browser_plan(&pkg, &files, &assets);
+
         assert_eq!(plan.entry.as_ref().map(PackagePath::as_str), Some("dist/index.js"));
         assert_eq!(
             plan.subpath_exports,
@@ -575,10 +813,48 @@ mod tests {
     }
 
     #[test]
-    fn shipped_browser_plan_is_empty_for_types_only_package() {
+    fn returns_empty_plan_for_types_only_package() {
         let pkg: PackageJson = r#"{"name": "@types/tiny"}"#.parse().unwrap();
         let files = ["package.json", "index.d.ts"].map(PathBuf::from);
+
         let plan = shipped_browser_plan(&pkg, &files, &[]);
+
         assert_eq!(plan, BrowserPackagePlan::default());
+    }
+
+    #[rstest]
+    #[case::style_field(r#"{"style": "dist/index.css"}"#, &["dist/index.css"])]
+    #[case::main_css(r#"{"main": "dist/index.css"}"#, &["dist/index.css"])]
+    #[case::exports_style(
+        r#"{"exports": { ".": { "style": "./dist/tokens.css" } }}"#,
+        &["dist/tokens.css"],
+    )]
+    #[case::exports_default_css(
+        r#"{"exports": { ".": { "default": "./dist/tokens.css" } }}"#,
+        &["dist/tokens.css"],
+    )]
+    #[case::exports_direct_string_css(r#"{"exports": "./dist/tokens.css"}"#, &["dist/tokens.css"])]
+    #[case::unpkg_min_js(r#"{"unpkg": "dist/htmx.min.js"}"#, &["dist/htmx.min.js"])]
+    #[case::jsdelivr_min_js(r#"{"jsdelivr": "dist/htmx.min.js"}"#, &["dist/htmx.min.js"])]
+    #[case::css_and_min_js_ordered(
+        r#"{"style": "dist/index.css", "unpkg": "dist/bundle.min.js"}"#,
+        &["dist/index.css", "dist/bundle.min.js"],
+    )]
+    #[case::css_and_unpkg_deduplicated(
+        r#"{"style": "dist/index.css", "unpkg": "./dist/index.css"}"#,
+        &["dist/index.css"],
+    )]
+    #[case::main_js_ignored(r#"{"main": "index.js"}"#, &[])]
+    #[case::custom_elements_suppresses_inference(
+        r#"{"customElements": "custom-elements.json", "style": "dist/index.css"}"#,
+        &[],
+    )]
+    fn infers_static_css_and_bundle_assets(#[case] manifest: &str, #[case] expected: &[&str]) {
+        let package: PackageJson = manifest.parse().unwrap();
+
+        let assets = package.inferred_assets();
+
+        let actual: Vec<&str> = assets.iter().map(PackagePath::as_str).collect();
+        assert_eq!(actual, expected);
     }
 }

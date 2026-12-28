@@ -2,16 +2,19 @@
 use sofi_types::{package_name::PackageScope, registry_url::RegistryUrl};
 use toml_edit::{Array, Item, TableLike, Value, value};
 
-use crate::config::{
-    DEPENDENCIES, Error,
-    edit::{REGISTRY, SettingsTable, registry_table, registry_tables, write_registry_url},
+use crate::{
+    config::{
+        DEPENDENCIES, Error,
+        edit::{REGISTRY, SettingsTable, registry_table, registry_tables, write_registry_url},
+    },
+    npmrc::TlsVerification,
 };
 
 pub(in crate::config::edit) fn set_scope(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
     scope: &str,
     url: &RegistryUrl,
-    no_strict_ssl: bool,
+    tls: TlsVerification,
 ) -> Result<(), Error> {
     let scope = scope.parse::<PackageScope>().map_err(|_| Error::InvalidPackageScope)?;
     let scope = scope.as_str();
@@ -37,7 +40,7 @@ pub(in crate::config::edit) fn set_scope(
     {
         append_scope(scopes, scope);
     }
-    if no_strict_ssl {
+    if tls == TlsVerification::Relaxed {
         entries
             .iter_mut()
             .filter(|(_, item)| uses_endpoint(item, url))
