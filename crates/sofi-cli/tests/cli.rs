@@ -1590,9 +1590,10 @@ mod tests {
                 .all(|command| listed.contains(&command.get_name())),
             "{top}"
         );
-        insta::assert_snapshot!("help_root", top);
+        let trim = |s: &str| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+        insta::assert_snapshot!("help_root", trim(&top));
         let generate = help(&["gen", "--help"]);
-        insta::assert_snapshot!("help_gen", generate);
+        insta::assert_snapshot!("help_gen", trim(&generate));
     }
 
     const SYNTAX_HINT: &str = "Run `sofi explain SOFI0001` for more information.\n";
