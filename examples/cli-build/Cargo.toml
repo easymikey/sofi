@@ -1,0 +1,14 @@
+[package]
+name = "cli-build-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+sofi = { path = "../../crates/sofi" }
+maud = "0.27"
+
+[build-dependencies]
+sofi = { path = "../../crates/sofi", default-features = false }

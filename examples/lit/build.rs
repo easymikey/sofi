@@ -1,3 +1,3 @@
-fn main() -> Result<(), sofi::Errors> {
-    sofi::maud::build("ui/custom-elements.json")
+fn main() -> Result<(), sofi::build::BuildError> {
+    sofi::build::sync_axum()
 }

@@ -1,26 +1,39 @@
 #[cfg(test)]
 mod tests {
     use button::{
-        Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
+        SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
     };
-    use rstest::rstest;
-    use sofi_compile_tests::for_html::button;
+    use sofi_compile_tests::for_maud::{bare, button};
 
-    /// The generated source, or the error text so a failure shows in the diff.
-    fn generated() -> String {
-        sofi::html::Elements::new("fixtures/button.json")
-            .generate()
-            .map(|generated| generated.to_string())
-            .unwrap_or_else(|errors| errors.to_string())
+    #[test]
+    fn emits_bare_element_bindings() {
+        let fresh = crate::support::fixture_code("bare");
+        insta::assert_snapshot!("bare", fresh);
     }
 
     #[test]
-    fn snapshot() {
-        insta::assert_snapshot!(generated());
+    fn renders_bare_element_and_children() {
+        assert_eq!(bare::XDivider::default().to_string(), "<x-divider></x-divider>");
+        assert_eq!(
+            bare::XDivider::new().children("Save").to_string(),
+            "<x-divider>Save</x-divider>"
+        );
     }
 
     #[test]
-    fn renders_html() {
+    fn streamed_slots_precede_the_inline_body_without_buffered_children() {
+        use button::__SofiElement;
+        let slotted = SlButton::new().prefix_markup("<icon>");
+        let button = slotted.clone().children("buffered");
+        let mut output = String::from("before");
+        button.__sofi_append_open(&mut output);
+        maud::Render::render_to(&"inline", &mut output);
+        SlButton::__sofi_append_close(&mut output);
+        assert_eq!(output, format!("before{}", slotted.children("inline")));
+    }
+
+    #[test]
+    fn renders_typed_attributes_and_slots() {
         let button = SlButton::new()
             .label("Say \"hi\" & <go>")
             .tab_index(2.0)
@@ -31,14 +44,14 @@ mod tests {
             .target(SlButtonTarget::String("a\"b".to_owned()))
             .size(SlButtonSize::V2_5)
             .step(SlButtonStep::Number(0.5))
-            .children(Html::Raw("<b>Go</b>".to_owned()))
-            .prefix_markup(Html::Raw("<i></i>".to_owned()));
+            .children(maud::PreEscaped("<b>Go</b>"))
+            .prefix_markup(maud::PreEscaped("<i></i>"));
         assert_eq!(
             button.to_string(),
             "<sl-button label=\"Say &quot;hi&quot; &amp; &lt;go&gt;\" tab-index=\"2\" \
              disabled variant=\"danger\" form=\"f1\" type=\"submit\" target=\"a&quot;b\" size=\"2.5\" \
-             step=\"0.5\"><b>Go</b><span \
-             slot=\"prefix\" style=\"display:contents\"><i></i></span></sl-button>"
+             step=\"0.5\"><span \
+             slot=\"prefix\" style=\"display:contents\"><i></i></span><b>Go</b></sl-button>"
         );
         let default = SlButton::default().to_string();
         assert_eq!(default, "<sl-button></sl-button>");
@@ -55,44 +68,11 @@ mod tests {
     }
 
     #[test]
-    fn escapes_children_unless_raw() {
-        let text = SlButton::new().children("<script>").prefix_markup(Html::Text("'&'".to_owned()));
-        assert_eq!(
-            text.to_string(),
-            r#"<sl-button>&lt;script&gt;<span slot="prefix" style="display:contents">&#39;&amp;&#39;</span></sl-button>"#
-        );
-        let raw = SlButton::new().children(Html::Raw("<b>Go</b>".to_owned()));
-        assert_eq!(raw.to_string(), "<sl-button><b>Go</b></sl-button>");
-    }
-
-    #[test]
-    fn named_slot_markup_keeps_its_span() {
-        let button = SlButton::new().prefix_markup("Go");
-        assert_eq!(
-            button.to_string(),
-            r#"<sl-button><span slot="prefix" style="display:contents">Go</span></sl-button>"#
-        );
-    }
-
-    #[test]
     fn an_element_in_a_named_slot_carries_the_slot_itself() {
         let icon = SlButton::new().label("Go").disabled(true).id("i").aria("busy", "true");
         assert_eq!(
             SlButton::new().prefix(icon).to_string(),
             r#"<sl-button><sl-button slot="prefix" label="Go" disabled id="i" aria-busy="true"></sl-button></sl-button>"#
         );
-    }
-
-    fn icon(id: &str) -> SlButton {
-        SlButton::new().id(id)
-    }
-
-    #[rstest]
-    #[case::one("one", SlButton::new().prefix(icon("a")))]
-    #[case::array("array", SlButton::new().prefix([icon("a"), icon("b")]))]
-    #[case::vec("vec", SlButton::new().prefix(vec![icon("a"), icon("b")]))]
-    #[case::last_call_wins("last_call_wins", SlButton::new().prefix([icon("a")]).prefix(icon("b")))]
-    fn a_named_slot_takes_one_element_or_several(#[case] name: &str, #[case] button: SlButton) {
-        insta::assert_snapshot!(name, button.to_string());
     }
 }

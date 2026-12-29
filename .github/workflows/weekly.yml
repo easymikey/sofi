@@ -25,15 +25,20 @@ jobs:
       - name: check RustSec advisories
         run: cargo deny --config .config/deny.toml check advisories
       - name: check minimum supported Rust versions
-        run: cargo hack check --rust-version --workspace --all-features --locked
-      - name: check each feature in isolation
+        run: cargo hack check --rust-version --workspace --exclude sofi-tests --all-features --locked
+      - name: check individual features outside the library matrix
         env:
           RUSTFLAGS: -D warnings
-        run: cargo hack check --each-feature --locked
-      - name: check pairs of library features
+        run: >-
+          cargo hack check --each-feature --workspace --exclude sofi-tests
+          --exclude sofi --exclude sofi-types --exclude sofi-core --exclude sofi-codegen --exclude sofi-macros --locked
+      - name: check library features individually, in pairs and all together
         env:
           RUSTFLAGS: -D warnings
-        run: cargo hack check -p sofi -p sofi-types -p sofi-core -p sofi-codegen -p sofi-macros --feature-powerset --depth 2 --locked
+        run: |
+          # Depth 2 covers single features.
+          cargo hack check -p sofi -p sofi-types -p sofi-core -p sofi-codegen --all-features --locked
+          cargo hack check -p sofi -p sofi-types -p sofi-core -p sofi-codegen -p sofi-macros --feature-powerset --depth 2 --locked
       - name: lint and test generated Rust 2024 code
         run: |
           sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml

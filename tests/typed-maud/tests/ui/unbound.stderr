@@ -1,0 +1,5 @@
+error[E0425]: cannot find function `ui_button` in this scope
+ --> tests/ui/unbound.rs:4:28
+  |
+4 |     let _ = html! { main { ui-button; } };
+  |                            ^^ not found in this scope

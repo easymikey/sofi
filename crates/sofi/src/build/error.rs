@@ -1,10 +1,14 @@
 //! Failures of the Cargo adapter, before an error is rendered by a build script.
 use std::{error, fmt, io, path::PathBuf};
 
-use sofi_core::{config::Problem, diagnostics};
+use sofi_core::{
+    config::{BudgetError, Problem},
+    diagnostics,
+};
 use sofi_types::{
     codegen::{Error, Errors},
     package_name::{PackageId, PackageName},
+    validated::NonEmptyVec,
 };
 
 /// The stage that stopped a Cargo bundle build. Match variants to suggest a repair;
@@ -12,8 +16,8 @@ use sofi_types::{
 ///
 /// # Examples
 /// ```no_run
-/// use sofi::build::{BuildError, sync_used_bundle};
-/// if let Err(BuildError::MissingPackage(package)) = sync_used_bundle() {
+/// use sofi::build::{BuildError, sync};
+/// if let Err(BuildError::MissingPackage(package)) = sync() {
 ///     eprintln!("Fetch {package} on a connected machine first");
 /// }
 /// ```
@@ -32,7 +36,7 @@ pub enum BuildError {
         /// The selected config file.
         path: PathBuf,
         /// All diagnostics, retaining their individual sources.
-        problems: Vec<Problem>,
+        problems: NonEmptyVec<Problem>,
     },
     /// A pin must be fetched before an offline build can use it.
     #[error("Package {0} not in cache; run 'sofi fetch'")]
@@ -56,6 +60,12 @@ pub enum BuildError {
     /// Browser entry resolution or JavaScript bundling failed.
     #[error("cannot bundle browser modules: {0}")]
     Bundle(#[from] crate::build::bundle::BundleError),
+    /// The generated bundle could not be represented as Rust source.
+    #[error(transparent)]
+    BundleSource(#[from] sofi_codegen::engine::BundleSourceError),
+    /// The final browser bundle exceeds a configured byte limit.
+    #[error(transparent)]
+    Budget(#[from] BudgetError),
     /// Invalid requested configuration or inputs.
     #[error("{0}")]
     InvalidInput(String),
@@ -93,15 +103,13 @@ impl BuildError {
         match self {
             Self::Environment(_) => "SOFI0820",
             Self::ConfigFile(error) => config_code(diagnostics::for_error(error.as_ref())),
-            Self::Configuration { problems, .. } => match problems.as_slice() {
-                [problem] => config_code(diagnostics::for_error(problem)),
-                _ => "SOFI0221",
-            },
+            Self::Configuration { problems, .. } => configuration_code(problems),
             Self::MissingPackage(_) => "SOFI0109",
             Self::Library { .. } => "SOFI0821",
             Self::Codegen { source, .. } => generator_code(source),
+            Self::BundleSource(source) => source.diagnostic_code(),
             Self::Bundle(source) => source.diagnostic_code(),
-            Self::InvalidInput(_) => "SOFI0823",
+            Self::Budget(_) | Self::InvalidInput(_) => "SOFI0823",
             Self::Path { .. } => "SOFI0824",
             Self::Io(_) => "SOFI0825",
             Self::Fingerprint(_) => "SOFI0826",
@@ -114,8 +122,7 @@ fn config_code(entry: Option<&diagnostics::Entry>) -> &'static str {
 }
 
 fn generator_code(errors: &Errors) -> &'static str {
-    // Errors is nonempty by construction. An empty iterator would be a generator bug.
-    errors.iter().next().map(Error::diagnostic_code).unwrap_or("SOFI0512")
+    errors.iter().next().map(Error::diagnostic_code).unwrap_or("SOFI0823")
 }
 
 // Rust reports a build script's `main() -> Result` using Debug; leave Display unchanged.
@@ -129,25 +136,33 @@ impl fmt::Debug for BuildError {
 }
 
 fn related_codes(error: &BuildError, primary: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let mut seen = crate::Seen::default().with(primary);
+    let mut seen = crate::Seen::from([primary]);
     if let BuildError::Codegen { source, .. } = error {
         source
             .iter()
             .map(Error::diagnostic_code)
-            .filter(|code| seen.record(*code))
+            .filter(|code| crate::record(&mut seen, *code))
             .try_for_each(|code| write!(f, ", {code}"))?;
     }
     if let BuildError::Configuration { problems, .. } = error {
         problems
             .iter()
             .filter_map(|problem| diagnostics::for_error(problem))
-            .filter(|entry| seen.record(entry.code))
+            .filter(|entry| crate::record(&mut seen, entry.code))
             .try_for_each(|entry| write!(f, ", {}", entry.code))?;
     }
     Ok(())
 }
 
-fn descriptions(problems: &[Problem]) -> String {
+fn configuration_code(problems: &NonEmptyVec<Problem>) -> &'static str {
+    let mut iter = problems.iter();
+    match (iter.next(), iter.next()) {
+        (Some(problem), None) => config_code(diagnostics::for_error(problem)),
+        _ => "SOFI0221",
+    }
+}
+
+fn descriptions(problems: &NonEmptyVec<Problem>) -> String {
     problems.iter().map(description).collect::<Vec<_>>().join("\n")
 }
 
@@ -180,10 +195,7 @@ fn message(cause: &(dyn error::Error + 'static)) -> String {
 
 // A TOML parser's display may quote the whole line, including credentials.
 fn toml_location(cause: &(dyn error::Error + 'static)) -> Option<String> {
-    let span = match cause_ref::<toml_edit::de::Error>(cause) {
-        Some(error) => error.span(),
-        None => cause_ref::<toml_edit::TomlError>(cause)?.span(),
-    };
+    let span = cause_ref::<toml::de::Error>(cause)?.span();
     let offset = span.map(|span| format!(" at byte {}", span.start)).unwrap_or_default();
     Some(format!("invalid TOML configuration{offset}"))
 }
@@ -216,15 +228,15 @@ mod tests {
 
     #[test]
     fn nested_generator_pin_error_keeps_context_but_not_toml_values() {
-        let source = toml_edit::de::from_str::<String>("[pins]\nui = 'private-value").unwrap_err();
+        let source = toml::from_str::<String>("[pins]\nui = 'private-value").unwrap_err();
         let errors = Errors::from(Error::In {
             manifest: "kit.json".into(),
-            error: Box::new(Error::Pins { path: "sofi.toml".into(), source: Box::new(source) }),
+            error: Box::new(Error::Pins { path: "sofi.lock".into(), source: Box::new(source) }),
         });
         let error = BuildError::Codegen { manifest: "kit.json".into(), source: Box::new(errors) };
         let output = format!("{error:?}");
         assert!(output.contains("SOFI0501"));
-        assert!(output.contains("cannot read the pins of sofi.toml"));
+        assert!(output.contains("cannot read the pins of sofi.lock"));
         assert!(!output.contains("private-value"));
     }
 
@@ -233,9 +245,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("sofi.toml");
         fixture::write(&config, "[dependencies]\nkit = 'private-value").unwrap();
-        let error =
-            crate::build::sync_used_bundle_to_out_dir(root.path(), &root.path().join("out"), None)
-                .unwrap_err();
+        let error = crate::build::sync_project(
+            root.path(),
+            &root.path().join("out"),
+            None,
+            crate::build::OutputMode::Plain,
+        )
+        .unwrap_err();
         assert!(!error.to_string().contains("private-value"));
         let output = format!("{error:?}");
         assert!(!output.contains("private-value"));

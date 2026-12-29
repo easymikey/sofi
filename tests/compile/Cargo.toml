@@ -3,58 +3,38 @@ name = "sofi-compile-tests"
 version = "0.0.0"
 # Compile generated code as an Edition 2021 consumer.
 edition = "2021"
-# never published; leptos pulls uuid, which needs 1.89
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Compiles the code sofi generates, in a build script, against maud, leptos and dioxus"
+description = "Compiles generated Web Component bindings against Maud"
 publish = false
 
 [package.metadata.release]
 release = false
 
-# The generated code, in `OUT_DIR`, names these crates; machete scans only `src/`.
-[package.metadata.cargo-machete]
-ignored = ["askama", "maud", "js-sys", "serde", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
-
-# HTML needs no backend feature. Disable defaults to skip the full kits in trybuild.
+# Disable defaults to skip the full kits in trybuild.
 [features]
-default = ["real-kits", "x-details", "a-b-c", "abc-", "type-", "mod-"]
+default = ["real-kits"]
 real-kits = []
-# The element features of the `features` layout case, which gates its modules by tag.
-x-details = []
-a-b-c = []
-abc- = []
-type- = []
-mod- = []
 # Only the bundle tests need Tokio and Tower. Cargo dev-dependencies cannot be optional.
-bundle-assets = ["askama", "dep:axum", "dep:tokio", "dep:tower", "sofi/axum"]
-askama = ["dep:askama", "sofi/askama"]
-maud = ["dep:maud", "sofi/maud"]
-leptos = ["dep:leptos", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/leptos"]
-dioxus = ["dep:dioxus", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/dioxus"]
+bundle-assets = ["maud", "dep:axum", "dep:tokio", "dep:tower", "sofi/axum"]
+maud = ["sofi/maud"]
 
 [dependencies]
-askama = { workspace = true, optional = true }
 axum = { version = "0.8", default-features = false, optional = true }
-dioxus = { version = "=0.7.10", default-features = false, features = ["web", "macro", "html", "signals", "hooks"], optional = true }
-js-sys = { version = "=0.3.107", optional = true }
-leptos = { version = "=0.8.23", features = ["csr"], optional = true }
-maud = { version = "0.27", optional = true }
-serde = { workspace = true }
+maud = "0.27"
 tokio = { version = "1", default-features = false, features = ["rt", "macros"], optional = true }
 tower = { version = "0.5", default-features = false, features = ["util"], optional = true }
-wasm-bindgen = { version = "=0.2.130", optional = true }
-web-sys = { version = "=0.3.107", features = ["CustomEvent", "Element", "Event", "EventTarget"], optional = true }
 
 [dev-dependencies]
-sha2.workspace = true
-sofi = { workspace = true, features = ["pretty", "packages"] }
+data-encoding.workspace = true
+graviola.workspace = true
+sofi = { workspace = true, features = ["maud", "build"] }
 trybuild.workspace = true
 
 [build-dependencies]
-sofi = { workspace = true, features = ["pretty", "packages"] }
+sofi = { workspace = true, features = ["maud", "build"] }
 thiserror.workspace = true
 
 # The workspace lint levels, minus what sofi's generated code legitimately trips: it
@@ -83,8 +63,7 @@ nonstandard_style = { level = "deny", priority = -1 }
 missing_debug_implementations = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
-# Generated JS handles can drop in either edition's temporary order.
-tail_expr_drop_order = "allow"
+
 [lints.rustdoc]
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"

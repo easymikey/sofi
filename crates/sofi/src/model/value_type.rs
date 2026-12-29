@@ -1,38 +1,8 @@
-//! Host-type partitioning and union-arm helpers over Oxc TypeScript AST nodes.
+//! Built-in host names and text formatting shared by the evaluator.
 
 use core::fmt::Write as _;
 
-use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
-use oxc_span::GetSpan;
 use sofi_codegen::ir::HostKind;
-
-use crate::model::typescript::{TypeLookup, type_arguments, union_members, unparen};
-
-/// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
-pub(in crate::model) fn split_host_arms<'a>(
-    ty: &'a TSType<'a>,
-    scope: Option<&TypeLookup<'_>>,
-) -> (Vec<&'a TSType<'a>>, Vec<&'a TSType<'a>>) {
-    union_members(ty).into_iter().partition(|member| is_host(member, scope))
-}
-
-/// Whether `ty` has at least one host union arm.
-pub(in crate::model) fn has_host_member<'a>(
-    ty: &'a TSType<'a>,
-    scope: Option<&TypeLookup<'_>>,
-) -> bool {
-    union_members(ty).into_iter().any(|member| is_host(member, scope))
-}
-
-/// The source texts of `types` joined as a TS union.
-pub(in crate::model) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
-    let mut output = String::new();
-    let () = write_separated(&mut output, types, " | ", |out, member| {
-        out.write_str(member.span().source_text(source))
-    })
-    .unwrap_or(());
-    output
-}
 
 pub(in crate::model) fn write_separated<T>(
     out: &mut String,
@@ -48,52 +18,12 @@ pub(in crate::model) fn write_separated<T>(
     })
 }
 
-/// Whether `ty` only exists in JS: DOM and built-in objects, promises,
-/// functions, and arrays of them. A name the package declares itself is not
-/// a host type.
-pub(in crate::model) fn is_host<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<'_>>) -> bool {
-    host_kind(ty, scope).is_some()
-}
-
-pub(in crate::model) fn host_kind<'a>(
-    ty: &'a TSType<'a>,
-    scope: Option<&TypeLookup<'_>>,
-) -> Option<HostKind> {
-    let ty = unparen(ty);
-    if matches!(ty, TSType::TSFunctionType(_) | TSType::TSConstructorType(_)) {
-        Some(HostKind::Function)
-    } else if let TSType::TSArrayType(array) = ty {
-        is_host(&array.element_type, scope).then_some(HostKind::Opaque)
-    } else if let TSType::TSTypeReference(reference) = ty {
-        host_reference(reference, scope)
-    } else {
-        None
-    }
-}
-
-pub(in crate::model) fn host_reference<'a>(
-    reference: &'a TSTypeReference<'a>,
-    scope: Option<&TypeLookup<'_>>,
-) -> Option<HostKind> {
-    let TSTypeName::IdentifierReference(id) = &reference.type_name else {
-        return None;
-    };
-    let name = id.name.as_str();
-    if scope.is_some_and(|scope| scope.declares(name)) {
-        return None;
-    }
-    host_name_kind(name, type_arguments(reference), scope)
-}
-
-pub(in crate::model) fn host_name_kind<'a>(
+/// Built-in host references. Shadowed names and arrays are handled by the evaluator.
+pub(in crate::model) fn host_name_kind(
     name: &str,
-    params: &'a [TSType<'a>],
-    scope: Option<&TypeLookup<'_>>,
+    params: &[oxc_ast::ast::TSType<'_>],
 ) -> Option<HostKind> {
     match (name, params) {
-        ("Array" | "ReadonlyArray", [element]) => {
-            is_host(element, scope).then_some(HostKind::Opaque)
-        }
         ("Function" | "function", []) => Some(HostKind::Function),
         ("Element", []) => Some(HostKind::Element),
         ("Date", []) => Some(HostKind::Date),

@@ -1,4 +1,4 @@
-use sofi::{Diagnostic, GeneratedModule, html::Elements};
+use sofi::{Diagnostic, GeneratedModule, maud::Elements};
 
 const PACKAGE: &str = "fixtures/named";
 

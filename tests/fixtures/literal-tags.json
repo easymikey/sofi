@@ -1,0 +1,12 @@
+{
+  "modules": [{
+    "path": "literal-tags.js",
+    "declarations": [
+      { "name": "Binary", "customElement": true, "tagName": "x-0b2" },
+      { "name": "Dotted", "customElement": true, "tagName": "x-1.2" },
+      { "name": "Keyword", "customElement": true, "tagName": "x-box" },
+      { "name": "Unicode", "customElement": true, "tagName": "x-e\u0301" },
+      { "name": "Emoji", "customElement": true, "tagName": "x-😀" }
+    ]
+  }]
+}

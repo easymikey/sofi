@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::{Cache, Diagnostic, Member, Pin, Pins, html::Elements};
+    use sofi::{Cache, Diagnostic, Member, Pin, Pins, maud::Elements};
     #[cfg(unix)]
     use sofi_test_common::fixture;
 
@@ -53,7 +53,6 @@ mod tests {
     #[case::type_dependency("fixtures/boundary/inside-ok/custom-elements.json", true)]
     fn bundle_reads_cached_packages_only_for_types(#[case] manifest: &str, #[case] cached: bool) {
         let generated = Elements::new(manifest)
-            .loader(sofi::Loader::Bundle)
             .cache(Cache::new("fixtures/cache"))
             .pins(dep())
             .generate()
@@ -101,9 +100,7 @@ mod tests {
     /// `Unknown`.
     #[test]
     fn a_locked_dependency_missing_from_the_cache_is_reported() {
-        // given a library whose lock names a package the cache does not hold
         let empty = tempfile::tempdir().unwrap();
-        // when it is generated
         let diagnostics: Vec<Diagnostic> =
             Elements::new("fixtures/boundary/inside-ok/custom-elements.json")
                 .cache(Cache::new(empty.path()))
@@ -113,7 +110,6 @@ mod tests {
                 .diagnostics()
                 .cloned()
                 .collect();
-        // then the diagnostic names the package and the fix
         assert!(diagnostics.contains(&Diagnostic::MissingDependency {
             name: "dep".to_owned(),
             version: "1.0.0".to_owned(),

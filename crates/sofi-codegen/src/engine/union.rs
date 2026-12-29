@@ -4,9 +4,8 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
 use crate::{
-    backend::WriterHelper,
     engine::{
-        Seen, docs,
+        Seen, WriterHelper, docs,
         ident::{self, Names},
         json::TypeEmitter,
         record,
@@ -46,18 +45,22 @@ pub(in crate::engine) fn declaration(
             .zip(variants)
             .filter(|&(text, _)| record(&mut seen, *text))
             .map(|(text, variant)| quote! { #text => Self::#variant, });
-        let serde_impls = emitter.serde.then(|| serde_impls(name));
         return quote! {
             #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]
+            #[allow(dead_code)]
             pub enum #name {
-                #(#variants,)*
-                /// A value this version does not know, kept verbatim.
+                #(
+                    #[doc = concat!("Selects the `", stringify!(#variants), "` value.")]
+                    #variants,
+                )*
+                #[doc = " A value this version does not know, kept verbatim."]
                 #fallback(String),
             }
 
+            #[allow(dead_code, deprecated)]
             impl #name {
-                /// The raw attribute value; HTML output escapes it.
+                #[doc = " The raw attribute value; HTML output escapes it."]
                 #[must_use]
                 pub fn as_str(&self) -> &str {
                     match self {
@@ -67,6 +70,7 @@ pub(in crate::engine) fn declaration(
                 }
             }
 
+            #[allow(deprecated)]
             impl core::fmt::Display for #name {
                 fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                     f.write_str(self.as_str())
@@ -76,7 +80,7 @@ pub(in crate::engine) fn declaration(
             impl core::str::FromStr for #name {
                 type Err = core::convert::Infallible;
 
-                fn from_str(value: &str) -> Result<Self, Self::Err> {
+                fn from_str(value: &str) -> Result<Self, <Self as core::str::FromStr>::Err> {
                     Ok(match value {
                         #(#parse_arms)*
                         other => Self::#fallback(other.to_owned()),
@@ -84,7 +88,6 @@ pub(in crate::engine) fn declaration(
                 }
             }
 
-            #serde_impls
         };
     }
     let declarations = members.iter().zip(variants).map(|(member, variant)| match member {
@@ -110,49 +113,18 @@ pub(in crate::engine) fn declaration(
     });
     quote! {
         #[derive(Debug, Clone, PartialEq)]
+        #[allow(dead_code)]
         pub enum #name {
             #(#declarations,)*
         }
 
-        /// Writes the raw attribute value; HTML output escapes it.
+        #[doc = " Writes the raw attribute value; HTML output escapes it."]
+        #[allow(deprecated)]
         impl core::fmt::Display for #name {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 match self {
                     #(#display_arms)*
                 }
-            }
-        }
-    }
-}
-
-/// Manual `Serialize` and `Deserialize` for a literal-union attribute enum
-/// without `serde_derive` proc-macro overhead.
-fn serde_impls(name: &Ident) -> TokenStream {
-    quote! {
-        impl ::serde::Serialize for #name {
-            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(self.as_str())
-            }
-        }
-
-        impl<'de> ::serde::Deserialize<'de> for #name {
-            fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                struct Visitor;
-
-                impl ::serde::de::Visitor<'_> for Visitor {
-                    type Value = #name;
-
-                    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                        formatter.write_str("a string")
-                    }
-
-                    fn visit_str<E: ::serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                        let Ok(parsed) = core::str::FromStr::from_str(value);
-                        Ok(parsed)
-                    }
-                }
-
-                deserializer.deserialize_str(Visitor)
             }
         }
     }

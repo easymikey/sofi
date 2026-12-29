@@ -1,0 +1,5 @@
+---
+source: crates/sofi/src/build/bundle.rs
+expression: code
+---
+const e=new Map;function t(t){let n=e.get(t);return n||(n=Object.create(null),e.set(t,n),t(n),n)}function n(e){let n=t(r),a=t(i);function o(e){return e+1}globalThis.out=[{x:n.x},a.x,o(5)],(0,n.bump)(),globalThis.failAssign=()=>{n.x=99},globalThis.failDestructure=e=>{({x:n.x}=e)}}function r(e){Object.defineProperty(e,"x",{enumerable:!0,get:()=>t}),Object.defineProperty(e,"bump",{enumerable:!0,get:()=>n});let t=10;function n(){t=20}}function i(e){Object.defineProperty(e,"x",{enumerable:!0,get:()=>n.x});let n=t(r)}t(n);

@@ -1,12 +1,10 @@
 //! Name allocation and Rust identifier helpers.
 
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
-use std::collections::BTreeSet;
 use std::{borrow::Cow, collections::BTreeMap};
 
 use deunicode::deunicode_with_tofu;
 use heck::{ToSnakeCase, ToUpperCamelCase};
-use proc_macro2::{Ident, Span, TokenTree};
+use proc_macro2::{Ident, Span};
 use quote::format_ident;
 
 /// Names taken in one scope; repeats get `2`, `3` (`_2` after a digit or in
@@ -33,13 +31,15 @@ impl Names {
     }
 
     /// The names with `bases` taken in order (repeats get `2`, `3`).
-    pub(crate) fn from_bases<'a>(bases: impl IntoIterator<Item = &'a str>) -> Self {
-        bases.into_iter().fold(Self::default(), Self::with_base)
+    pub(crate) fn from_bases(bases: &[&str]) -> Self {
+        let mut names = Self::default();
+        names.reserve_bases(bases);
+        names
     }
 
-    fn with_base(mut self, base: &str) -> Self {
-        fresh_name(&mut self, base);
-        self
+    /// Reserves each name in `bases` in order (repeats get `2`, `3`).
+    pub(crate) fn reserve_bases(&mut self, bases: &[&str]) {
+        reserve_all(self, bases);
     }
 
     /// Runs `each` over `items` in order with these names carried through;
@@ -50,17 +50,6 @@ impl Names {
         mut each: impl FnMut(&mut Self, T) -> R,
     ) -> (Self, Vec<R>) {
         let allocated = items.into_iter().map(|item| each(&mut self, item)).collect();
-        (self, allocated)
-    }
-
-    /// Runs `each` on `item` when `Some`, threading these names through.
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
-    pub(crate) fn allocate_optional<T, R>(
-        mut self,
-        item: Option<T>,
-        each: impl FnOnce(&mut Self, T) -> R,
-    ) -> (Self, Option<R>) {
-        let allocated = item.map(|item| each(&mut self, item));
         (self, allocated)
     }
 
@@ -80,6 +69,12 @@ impl Names {
 pub(crate) fn slot_name(names: &mut Names, slot: &str) -> String {
     let base = snake(slot);
     if names.contains(&base) { names.fresh(&format!("{base}_slot")) } else { names.fresh(&base) }
+}
+
+fn reserve_all(names: &mut Names, bases: &[&str]) {
+    for &base in bases {
+        fresh_name(names, base);
+    }
 }
 
 fn fresh_name<'a>(names: &mut Names, base: &'a str) -> Cow<'a, str> {
@@ -118,6 +113,9 @@ const PRELUDE_TYPES: &[&str] = &[
     "None",
     "Vec",
     "Default",
+    "Sized",
+    "From",
+    "Into",
     "Box",
     "Result",
     "Ok",
@@ -134,22 +132,11 @@ pub(in crate::engine) struct TypeNames(Names);
 
 impl Default for TypeNames {
     fn default() -> Self {
-        Self(Names::from_bases(PRELUDE_TYPES.iter().copied()))
+        Self(Names::from_bases(PRELUDE_TYPES))
     }
 }
 
 impl TypeNames {
-    /// Excludes prelude names from imports into the component module.
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
-    pub(in crate::engine) fn parent_types(&self) -> BTreeSet<&str> {
-        self.0
-            .counts
-            .keys()
-            .map(String::as_str)
-            .filter(|name| !PRELUDE_TYPES.contains(name))
-            .collect()
-    }
-
     pub(in crate::engine) fn contains(&self, name: &str) -> bool {
         self.0.contains(name)
     }
@@ -183,13 +170,18 @@ pub(crate) fn snake(raw: &str) -> String {
 /// The identifier for a [`snake`] name; keywords become raw.
 #[must_use]
 pub(crate) fn field(name: &str) -> Ident {
-    // Reuse the call-site span instead of registering a source file per field.
-    let token = TokenTree::Ident(Ident::new(name, Span::call_site()));
-    match syn::parse2::<Ident>(token.into()) {
-        // syn accepts `gen`, reserved since Rust 2024.
-        Ok(ident) if name != "gen" => ident,
-        Ok(_) | Err(_) => Ident::new_raw(name, Span::call_site()),
+    if sofi_types::codegen::is_rust_keyword(name) {
+        Ident::new_raw(name, Span::call_site())
+    } else {
+        Ident::new(name, Span::call_site())
     }
+}
+
+#[cfg(feature = "build")]
+pub(crate) fn is_ident(name: &str) -> bool {
+    name != "_"
+        && name.as_bytes().first().is_some_and(|c| !c.is_ascii_digit())
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 /// `raw` in `UpperCamelCase` of ASCII letters and digits: `V` before a
@@ -230,7 +222,7 @@ mod tests {
 
     #[test]
     fn repeated_bases_reserve_numbered_names_in_order() {
-        let mut names = Names::from_bases(["a", "a", "a_2"]);
+        let mut names = Names::from_bases(&["a", "a", "a_2"]);
         assert_eq!(names.fresh("a_2"), "a_2_3");
         assert_eq!(names.fresh("a"), "a_3");
     }
@@ -257,13 +249,19 @@ mod tests {
         assert_eq!(names.fresh("V1"), "V1_2");
     }
 
-    #[test]
-    fn transliterates_non_ascii() {
-        assert_eq!(pascal("café"), "Cafe");
-        assert_eq!(pascal("размер шрифта"), "RazmerShrifta");
-        assert_eq!(pascal("Ёлка"), "Iolka");
-        assert_eq!(snake("Größe"), "grosse");
-        assert_eq!(pascal("中"), "Zhong");
-        assert_eq!(pascal("\u{e000}"), "Empty");
+    #[rstest]
+    #[case::latin("café", "cafe", "Cafe")]
+    #[case::cyrillic_phrase("размер шрифта", "razmer_shrifta", "RazmerShrifta")]
+    #[case::cyrillic_yo("Ёлка", "iolka", "Iolka")]
+    #[case::german("Größe", "grosse", "Grosse")]
+    #[case::cjk("中", "zhong", "Zhong")]
+    #[case::private_use("\u{e000}", "empty", "Empty")]
+    fn transliterates_non_ascii_identifiers(
+        #[case] raw: &str,
+        #[case] expected_snake: &str,
+        #[case] expected_pascal: &str,
+    ) {
+        assert_eq!(snake(raw), expected_snake);
+        assert_eq!(pascal(raw), expected_pascal);
     }
 }

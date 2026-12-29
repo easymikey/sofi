@@ -1,12 +1,18 @@
 [graph]
 all-features = true
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+]
 
 [advisories]
 yanked = "deny"
-ignore = [
-    # paste is unmaintained, pulled in by leptos (dev-dependency); no fix upstream
-    { id = "RUSTSEC-2024-0436", reason = "transitive via leptos, unmaintained only" },
-]
 
 [licenses]
 allow = [
@@ -14,14 +20,22 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",
     "BSL-1.0",
-    "CC0-1.0",
-    "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
     "Unicode-3.0",
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Lightning CSS and its parser dependencies, only for the optional build adapter.
+exceptions = [
+    { crate = "cssparser@0.37.0", allow = ["MPL-2.0"] },
+    { crate = "cssparser-color@0.5.0", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros@0.7.1", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short@0.3.5", allow = ["MPL-2.0"] },
+    { crate = "lightningcss@1.0.0-alpha.72", allow = ["MPL-2.0"] },
+    { crate = "lightningcss-derive@1.0.0-alpha.43", allow = ["MPL-2.0"] },
+    { crate = "parcel_selectors@0.28.3", allow = ["MPL-2.0"] },
+]
 
 [licenses.private]
 ignore = true
@@ -34,7 +48,7 @@ deny = [
     { crate = "ureq", wrappers = ["sofi-cli"], reason = "HTTP belongs strictly in the CLI shell" },
     { crate = "ureq-proto", wrappers = ["ureq"], reason = "HTTP protocol helpers belong behind ureq" },
     { crate = "tar", wrappers = ["sofi-cli"], reason = "tarball extraction belongs strictly in the CLI shell" },
-    { crate = "flate2", wrappers = ["sofi-cli"], reason = "gzip decompression belongs strictly in the CLI shell" },
+    { crate = "flate2", wrappers = ["sofi-cli", "sofi"], reason = "gzip belongs in the CLI shell and the optional build adapter" },
     { crate = "reqwest", reason = "only ureq in sofi-cli performs HTTP" },
     { crate = "hyper", reason = "only ureq in sofi-cli performs HTTP" },
     { crate = "curl", reason = "only ureq in sofi-cli performs HTTP" },
@@ -52,10 +66,15 @@ deny = [
     { crate = "indicatif", reason = "sofi uses plain stderr event lines" },
     { crate = "ratatui", reason = "sofi uses no TUI libraries" },
     { crate = "rustyline", reason = "sofi reads no terminal input" },
+    { crate = "terminal_size", reason = "sofi-core never probes terminal dimensions" },
+    { crate = "supports-color", reason = "sofi-core never probes terminal color" },
+    { crate = "supports-hyperlinks", reason = "sofi-core never probes terminal hyperlinks" },
+    { crate = "supports-unicode", reason = "sofi-core never probes terminal unicode" },
+    { crate = "owo-colors", reason = "sofi-core emits unstyled diagnostics" },
+    { crate = "is-terminal", reason = "sofi-core never probes TTY state" },
     { crate = "duct", reason = "the build host invokes rustfmt directly" },
     { crate = "xshell", reason = "the build host invokes rustfmt directly" },
     { crate = "subprocess", reason = "the build host invokes rustfmt directly" },
-    { crate = "sofi-fs", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and build library access the filesystem" },
     # The build adapter and CLI share the pure config reader. Neither library may depend on the CLI.
     { crate = "sofi", wrappers = ["sofi-cli"], reason = "sofi-core never depends on codegen" },
     { crate = "sofi-core", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and the optional build adapter read shared project configuration" },

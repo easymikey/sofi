@@ -1,10 +1,5 @@
 use sofi_compile_tests::for_maud::shoelace;
 
-/// The maud-backend code for the fixture `name`, else the error text.
-fn code(name: &str) -> String {
-    crate::support::fixture_code::<sofi::maud::Maud>(name)
-}
-
 fn button(id: &str) -> shoelace::SlButton {
     shoelace::SlButton::new().id(id)
 }
@@ -13,24 +8,44 @@ fn button(id: &str) -> shoelace::SlButton {
 mod tests {
     use maud::PreEscaped;
     use rstest::rstest;
+    use sofi::used::{SourceFile, SourceKind, UsedMentions};
     use sofi_compile_tests::for_maud::{
         button::{SlButton, SlButtonVariant},
-        shoelace::{self, Tag, head_markup, head_tags, render_page_markup},
+        literal_tags::{X0b2, X12, XBox, XE, XGrinning},
+        shoelace,
     };
 
-    use crate::maud_backend::{button, code};
+    use crate::{maud_backend::button, support::fixture_code};
 
     #[rstest]
     #[case::button("button", "button")]
-    fn generated_snapshot(#[case] snapshot: &str, #[case] name: &str) {
-        insta::assert_snapshot!(snapshot, code(name));
+    #[case::deprecated("deprecated", "deprecated")]
+    fn emits_maud_element_bindings(#[case] snapshot: &str, #[case] name: &str) {
+        insta::assert_snapshot!(snapshot, fixture_code(name));
     }
 
     #[rstest]
+    #[case::details("details")]
     #[case::button("button")]
     #[case::shoelace("shoelace-2.20.1")]
     fn generating_twice_gives_equal_text(#[case] name: &str) {
-        assert!(code(name) == code(name), "nondeterministic: {name}");
+        assert!(fixture_code(name) == fixture_code(name), "nondeterministic: {name}");
+    }
+
+    #[rstest]
+    #[case::typed_prop(SlButton::new().variant(SlButtonVariant::Primary), "sl-button")]
+    #[case::binary(X0b2::new(), "x-0b2")]
+    #[case::dotted(X12::new(), "x-1.2")]
+    #[case::keyword(XBox::new(), "x-box")]
+    #[case::decomposed_unicode(XE::new(), "x-e\u{301}")]
+    #[case::emoji(XGrinning::new(), "x-\u{1f600}")]
+    fn html_scan_finds_the_literal_manifest_tag(
+        #[case] element: impl maud::Render,
+        #[case] tag: &str,
+    ) {
+        let file = SourceFile { kind: SourceKind::Html, text: element.render().into_string() };
+        let mentions = UsedMentions::scan(&[file]);
+        assert_eq!(mentions.tags(), &[tag.to_owned()].into());
     }
 
     #[test]
@@ -95,7 +110,7 @@ mod tests {
             shoelace::SlCard::new().children("plain & <escaped>").footer_markup("slot & <text>");
         assert_eq!(
             maud::html! { (card) }.into_string(),
-            r#"<sl-card>plain &amp; &lt;escaped&gt;<span slot="footer" style="display:contents">slot &amp; &lt;text&gt;</span></sl-card>"#
+            r#"<sl-card><span slot="footer" style="display:contents">slot &amp; &lt;text&gt;</span>plain &amp; &lt;escaped&gt;</sl-card>"#
         );
         assert_eq!(
             maud::html! {
@@ -137,16 +152,16 @@ mod tests {
         );
     }
 
-    #[rstest]
-    #[case::one("one", shoelace::SlCard::new().footer(button("a")))]
-    #[case::array("array", shoelace::SlCard::new().footer([button("a"), button("b")]))]
-    #[case::vec("vec", shoelace::SlCard::new().footer(vec![button("a"), button("b")]))]
-    #[case::last_call_wins("last_call_wins", shoelace::SlCard::new().footer([button("a")]).footer(button("b")))]
-    fn a_named_slot_takes_one_element_or_several(
-        #[case] name: &str,
-        #[case] card: shoelace::SlCard,
-    ) {
-        insta::assert_snapshot!(name, maud::html! { (card) }.into_string());
+    #[test]
+    fn a_named_slot_preserves_order_and_replaces_previous_content() {
+        let card = shoelace::SlCard::new;
+        let one = card().footer(button("a"));
+        let both = card().footer([button("a"), button("b")]);
+        assert_eq!(one, card().footer([button("a")]));
+        assert_eq!(both, card().footer(vec![button("a"), button("b")]));
+        assert_ne!(both, card().footer([button("b"), button("a")]));
+        assert_ne!(both, one);
+        assert_eq!(both.footer(button("a")), one);
     }
 
     #[rstest]
@@ -166,17 +181,5 @@ mod tests {
             maud::html! { (card) }.into_string(),
             r#"<sl-card><sl-button slot="footer" id="a"></sl-button></sl-card>"#
         );
-    }
-
-    #[test]
-    fn head_markup_and_render_page_markup_wrap_rendered_page_head() {
-        assert_eq!(head_markup(&[Tag::SlButton]).into_string(), head_tags(&[Tag::SlButton]),);
-        let render_card = || maud::html! { (shoelace::SlCard::new().footer(button("go"))) };
-        let (body, head) = render_page_markup(render_card);
-        assert_eq!(
-            body.into_string(),
-            r#"<sl-card><sl-button slot="footer" id="go"></sl-button></sl-card>"#,
-        );
-        assert_eq!(head.into_string(), head_tags(&[Tag::SlButton, Tag::SlCard]));
     }
 }

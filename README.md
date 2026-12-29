@@ -1,94 +1,163 @@
-<h1 align="center">sofi</h1>
-
-<p align="center"><img src="https://raw.githubusercontent.com/easymikey/sofi/main/assets/sofi-lighthouse.svg" alt="A pixel crab peeks into a retro browser beside a lighthouse drawing" width="560"></p>
-
-<p align="center"><a href="https://github.com/easymikey/sofi/blob/main/docs/getting-started.md">Get started</a> · <a href="https://github.com/easymikey/sofi/blob/main/docs/index.md">Docs</a> · <a href="https://github.com/easymikey/sofi/tree/main/examples">Examples</a></p>
-
 <div align="center">
+  <h1>Sofi</h1>
+  <img src="https://raw.githubusercontent.com/easymikey/sofi/main/assets/sofi-logo.png" alt="Sofi in a satin jacket" width="240">
+  <p><em>High fashion. Strict types.</em></p>
+  <p>
+    <a href="#quick-start">Quick start</a> ·
+    <a href="docs/guides/axum-maud-htmx.md">Axum + HTMX</a> ·
+    <a href="docs/guides/for-react-devs.md">Coming from React</a> ·
+    <a href="docs/index.md">Docs</a> ·
+    <a href="examples/">Examples</a> ·
+    <a href="docs/reference/cli.md">CLI</a>
+  </p>
 
 [![crates.io](https://img.shields.io/crates/v/sofi.svg)](https://crates.io/crates/sofi)
 [![docs.rs](https://docs.rs/sofi/badge.svg)](https://docs.rs/sofi)
 [![MSRV 1.96+](https://img.shields.io/badge/MSRV-1.96%2B-blue)](Cargo.toml)
-[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/sofi.svg)](LICENSE-MIT)
 
 </div>
 
-sofi generates typed Rust bindings for web components from a Custom Elements Manifest (`custom-elements.json`).
+**Sofi** brings typed components and compile-time HTMX checks to [Maud](https://maud.lambda.xyz/).
+Render a page in Rust, then reuse its components in the HTML fragments you send
+back to [HTMX](https://htmx.org/). You can mix your own Rust components with
+Web Components from a design system in the same `html!` block.
 
-Use HTML, Maud, Askama, Leptos or Dioxus. Regenerate bindings from [`build.rs`](docs/guides/backends.md#regenerate-from-buildrs) or use [`sofi sync`](docs/reference/cli.md#sofi-sync) to update bindings and JavaScript together. No Node.js required.
+> Less package.json. More Cargo.toml.
 
-## Installation
+## Features
 
-Install a prebuilt binary with [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):
+- 🦀 **Rust-first** — Render HTML and bundle browser assets without a Node.js toolchain.
+- 🛠️ **Own components** — Turn a Rust function into a tag with `#[component]`. Group inputs with `#[derive(Props)]`.
+- 🧩 **Web Components** — Generate Maud bindings from `custom-elements.json` and TypeScript declarations.
+- 🔒 **Type-level safety** — Catch missing props, invalid attribute values and misspelled kit tags at compile time.
+- ⚡ **HTMX & SSE** — Check triggers and swaps, then reuse a lazy fragment in a page and a server-sent event.
+- 🖍️ **Styling** — Reference CSS tokens from Rust and write inline declarations with `style={ ... }`.
+- 📦 **Locked packages** — Pin npm packages and their integrity hashes in `sofi.lock` for reproducible builds.
+- 🌳 **Tree-shaken bundling** — Scan templates for the elements you use and prune unused JavaScript.
+- 🔄 **Cargo & Axum integration** — Generate bindings in `build.rs` and serve embedded assets with `slay::router()`.
+- ✨ **rust-analyzer ready** — Complete [tag names and attributes](docs/guides/backends.md#rust-analyzer-completions) in your editor.
+
+## Quick start
+
+Try the [local kit](examples/cli-build/) from the repository root. It provides
+an `x-button` and needs no npm downloads.
 
 ```sh
-cargo binstall sofi-cli
+cargo build --locked -p sofi-cli
+SOFI_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/sofi" \
+  cargo run --locked --manifest-path examples/cli-build/Cargo.toml
 ```
 
-Or build from source (requires Rust 1.96 or later):
+Replace the example's `src/main.rs` with this and run it again. `sofi::slay!()`
+loads the generated bindings from `OUT_DIR/ui.rs`. The `page-shell` tag calls
+the Rust function `page_shell`, and `x-button` comes from the kit.
+
+<!-- component-example -->
+```rust
+sofi::slay!();
+use slay::*;
+
+#[derive(Props)]
+struct PageShellProps<'a> {
+    title: &'a str,
+    children: Html,
+}
+
+#[component]
+fn page_shell(PageShellProps { title, children }: PageShellProps<'_>) -> Html {
+    html! {
+        (DOCTYPE)
+        html {
+            head {
+                title { (title) }
+                (slay::head())
+                (slay::scripts())
+            }
+            body { main { h1 { (title) } (children) } }
+        }
+    }
+}
+
+fn main() {
+    let page = html! {
+        page-shell title="Account" {
+            x-button { "Save" }
+        }
+    };
+    println!("{}", page.into_string());
+}
+```
+
+Try removing `title="Account"` to see the missing-prop diagnostic. In submodules,
+import what you use, for example `use crate::slay::{Html, Props, component, html};`.
+For a shared UI crate, write `sofi::slay!(pub);` there and `use acme_ui::slay::*;`
+in the application.
+
+## Install
+
+For Maud 0.27 with [strict HTMX checks](docs/guides/backends.md#strict-htmx-attribute-checking),
+add these dependencies to `Cargo.toml`:
+
+```toml
+[dependencies]
+maud = "0.27"
+sofi = { version = "0.8", features = ["htmx"] }
+```
+
+For [local Rust components](docs/guides/backends.md#local-components), write
+`use sofi::prelude::*;` and opt into checks with `html! { htmx; ... }`.
+For a generated kit, [configure `build.rs`](docs/guides/cargo-bundle.md).
+With `htmx` enabled, `sofi::slay!()` checks every bound template automatically.
+
+For [Maud 0.28](examples/maud-028/), set `default-features = false` and
+`features = ["maud-0-28"]` on the runtime and build dependencies. That feature
+includes HTMX checks. For in-process generation, also enable `maud` and `build`
+on the build dependency.
+
+To install the CLI with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall),
+run `cargo binstall sofi-cli`. To build it from source with Rust 1.96 or later:
 
 ```sh
 cargo install --locked sofi-cli
 ```
 
-## Usage
+The CLI and code generators have [CPU requirements](ARCHITECTURE.md#build-hosts-and-runtime)
+on the build host. Applications using only the template macros and HTMX do not.
 
-Generate HTML bindings from a local manifest:
+## CLI workflow
+
+Keep Rust dependencies in `Cargo.toml`. Declare component libraries in a sibling
+`sofi.toml`, using paths relative to that file:
+
+```toml
+[dependencies]
+"@acme/kit" = { path = "./kit" }
+```
+
+For a new project using registry packages, add dependencies in browser load order:
 
 ```sh
-sofi gen --manifest custom-elements.json -o src/ui.rs
+sofi init
+sofi add htmx.org
+sofi add htmx-ext-sse
+sofi build
 ```
 
-To use a package instead, [add a component library](docs/getting-started.md) from [npm or a local directory](docs/guides/packages.md).
-
-## Maud and htmx
-
-The [Axum starter](docs/reference/cli.md#sofi-new) renders a notice on the server. htmx inserts it into the page.
-
-<!-- starter-example -->
-```rust
-mod ui {
-    include!(concat!(env!("OUT_DIR"), "/ui.rs"));
-    sofi::bind_maud!(crate::ui::lib_starter_kit);
-}
-
-async fn notice() -> maud::Markup {
-    ui::html! {
-        starter-notice style=(format!("color: {}", ui::tokens::NOTICE_COLOR)) { "Hello from Axum!" }
-    }
-}
-```
-
-## Feature flags
-
-| Feature | Enables |
-| --- | --- |
-| `default` | `pretty` and `packages`, both of which include `codegen` |
-| `codegen` | HTML builders, import maps and script tags |
-| `maud` | Generate Maud bindings and schemas in `build.rs` |
-| `maud-macro` | Expand `bind_maud!` and `maud_html!` in the app |
-| `askama` | Askama `FastWritable` and `HtmlSafe` implementations |
-| `leptos` | Typed `view!` components, signals and events |
-| `dioxus` | Typed `rsx!` components, signals and events |
-| `pretty` | Formatted Rust, `Codegen::modules` and `Codegen::features` |
-| `packages` | Package and `sofi.toml` loading |
-| `build` | JavaScript bundling and embedded assets |
-| `axum` | `build` plus an Axum router for embedded assets |
-| `tooling` | Linting, diffs, editor data and unused component detection |
-| `experimental-components` | Local Maud components with `#[component]`, `#[derive(Props)]` and `kit-*` tags |
-| `experimental-htmx` | Compile-time checks for `hx-*` names and `hx-swap` values |
-
-Both experimental features include `maud-macro`. Their APIs may change.
+Commit `sofi.toml` and `sofi.lock`. On a fresh checkout, run `sofi fetch` before
+building offline. Trace dependencies with `sofi why <package>`. Preview updates
+with `sofi update --dry-run` and apply them with `sofi update`. Remove a direct
+dependency with `sofi remove <package>`. See the [CLI reference](docs/reference/cli.md)
+for all commands.
 
 ## Examples
 
-- [Local Maud components and htmx](examples/lit-htmx/README.md)
-- [All examples](examples/)
+- [Document search with typed props and a Web Component](examples/document-search/README.md)
+- [Add and remove cards with Axum, Lit and HTMX](examples/lit-htmx/README.md)
+- [Reuse a lazy Maud fragment in an SSE response](examples/maud-028/)
+- [All examples](examples/) (Shoelace, Lit, Lion, Material Web, Web Awesome)
 
-## Contributing
+## Contributing & License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+See the [contributing guide](CONTRIBUTING.md). Sofi is licensed under
+[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.

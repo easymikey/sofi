@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sofi_codegen::{
     engine::tooling::property_type,
     ir::{
-        Access, Element, JsPropertyType, JsonShape, Property, Slot, SlotKey, UnionMember, ValueKind,
+        Access, Detail, Element, Event, JsPropertyType, JsonShape, Property, Slot, SlotKey,
+        UnionMember, ValueKind,
     },
 };
 use sofi_types::{
@@ -84,8 +85,8 @@ fn attributes(element: &Element) -> BTreeMap<&str, &ValueKind> {
         .collect()
 }
 
-fn events(element: &Element) -> BTreeMap<&str, &str> {
-    element.events.iter().map(|event| (event.name.as_str(), event.text.as_str())).collect()
+fn events(element: &Element) -> BTreeMap<&str, &Event> {
+    element.events.iter().map(|event| (event.name.as_str(), event)).collect()
 }
 
 fn slots(element: &Element) -> BTreeSet<SlotKey<'_>> {
@@ -221,14 +222,33 @@ fn compare_members<'a, K: Ord + 'a, V: 'a>(
         .collect()
 }
 
+fn detail_label(event: &Event) -> String {
+    match &event.detail {
+        Detail::Mapped(shape) => shape_type(shape),
+        Detail::JsOnly | Detail::None => event.text.clone(),
+    }
+}
+
 /// A changed detail type of an event in both versions.
-fn event_detail_change<V: PartialEq + std::fmt::Display>(
-    name: &str,
-    old: &V,
-    new: &V,
-) -> ElementChanges {
-    (old != new)
-        .then(|| (Magnitude::Major, format!("event `{name}` detail type `{old}` → `{new}`")))
+fn event_detail_change(name: &str, old: &Event, new: &Event) -> ElementChanges {
+    let changed = match (&old.detail, &new.detail) {
+        (Detail::Mapped(before), Detail::Mapped(after)) => before != after,
+        (Detail::JsOnly, Detail::JsOnly) | (Detail::None, Detail::None) => old.text != new.text,
+        (Detail::Mapped(_), Detail::JsOnly | Detail::None)
+        | (Detail::JsOnly, Detail::Mapped(_) | Detail::None)
+        | (Detail::None, Detail::Mapped(_) | Detail::JsOnly) => true,
+    };
+    changed
+        .then(|| {
+            (
+                Magnitude::Major,
+                format!(
+                    "event `{name}` detail type `{}` → `{}`",
+                    detail_label(old),
+                    detail_label(new)
+                ),
+            )
+        })
         .into_iter()
         .collect()
 }
@@ -334,7 +354,7 @@ fn shape_type(shape: &JsonShape) -> String {
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::html::Elements;
+/// use sofi::maud::Elements;
 ///
 /// let old = Elements::new("old/custom-elements.json").generate()?;
 /// let new = Elements::new("new/custom-elements.json").generate()?;
@@ -356,10 +376,7 @@ pub fn diff<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        GeneratedModule,
-        plan::{diff::diff, elements::html},
-    };
+    use crate::{GeneratedModule, maud, plan::diff::diff};
 
     #[test]
     fn diff_against_no_module_adds_or_removes_every_element() {
@@ -379,7 +396,7 @@ mod tests {
     }
 
     fn build_module(json: &str) -> GeneratedModule {
-        html::Elements::from_manifest_json(json).generate().unwrap()
+        maud::Elements::from_manifest_json(json).generate().unwrap()
     }
 
     #[rstest::rstest]
@@ -397,6 +414,56 @@ mod tests {
         r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"val","attribute":"val","type":{"text":"string"}}]}]}]}"#,
         r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"val","attribute":"val","readonly":true,"type":{"text":"string"}}]}]}]}"#,
         &[],
+    )]
+    #[case::mapped_event_detail_change(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<number>"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<string>"}}]}]}]}"#,
+        &["event `go` detail type `f64` → `String`"],
+    )]
+    #[case::event_detail_jsonly_to_mapped(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<number>"}}]}]}]}"#,
+        &["event `go` detail type `Event` → `f64`"],
+    )]
+    #[case::event_detail_none_to_mapped(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<number>"}}]}]}]}"#,
+        &["event `go` detail type `` → `f64`"],
+    )]
+    #[case::event_detail_jsonly_same(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        &[],
+    )]
+    #[case::event_detail_jsonly_change(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"MouseEvent"}}]}]}]}"#,
+        &["event `go` detail type `Event` → `MouseEvent`"],
+    )]
+    #[case::event_detail_none_same(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        &[],
+    )]
+    #[case::event_detail_none_to_jsonly(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        &["event `go` detail type `` → `Event`"],
+    )]
+    #[case::event_detail_mapped_to_none(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<number>"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        &["event `go` detail type `f64` → ``"],
+    )]
+    #[case::event_detail_mapped_to_jsonly(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"CustomEvent<number>"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        &["event `go` detail type `f64` → `Event`"],
+    )]
+    #[case::event_detail_jsonly_to_none(
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go","type":{"text":"Event"}}]}]}]}"#,
+        r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","events":[{"name":"go"}]}]}]}"#,
+        &["event `go` detail type `Event` → ``"],
     )]
     fn parameterized_diff_cases(
         #[case] old_json: &str,

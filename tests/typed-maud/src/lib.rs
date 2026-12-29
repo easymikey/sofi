@@ -11,47 +11,58 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
 //! let _ = kitgen::maud_html!(kit; x-panel style;);
 //! ```
+//! ```compile_fail,E0277
+//! // Even a valid swap literal cannot bypass a declared boolean setter.
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+//! let _ = kitgen::maud_html!(kit; hx-swap hx-swap="delete";);
+//! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button hx-"bad injected";);
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buttonx {});
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button labelx="x" {});
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button #first #second {});
 //! ```
-//! ```compile_fail,E0277
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
-//! let _ = kitgen::maud_html!(kit; ui-button variant="danger" {});
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button variant="invalid" {});
 //! ```
 //! ```compile_fail,E0277
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button tabindex="wide";);
 //! ```
 //! ```compile_fail,E0308
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button disabled[Some(true)];);
 //! ```
 //! ```
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
+//! assert_eq!(
+//!     kitgen::maud_html!(kit; ui-button variant="danger" {}).into_string(),
+//!     r#"<ui-button variant="danger"></ui-button>"#,
+//! );
 //! ```
 //! ```compile_fail
 //! // A near miss of a generated tag stays a typo (`did you mean `ui-button`?`), not a local component.
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/button.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buton {});
 //! ```
+
+kitgen::slay!(pub);
+
 #[cfg(feature = "used-bundle")]
-#[allow(clippy::enum_variant_names, reason = "generated Tag variants share their manifest prefix")]
 pub mod bindings {
-    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+    include!(concat!(env!("OUT_DIR"), "/multi/bundle.rs"));
 }
 #[cfg(all(test, feature = "used-bundle"))]
 mod mixed_fragment;
@@ -105,20 +116,63 @@ mod mixed_fragment;
 /// ```
 /// ```compile_fail
 /// #[derive(kitgen::Props)]
+/// #[props(crate = kitgen)]
 /// struct ByRefProps<'a> { text: &'a str }
-/// #[kitgen::component(props)]
+/// #[kitgen::component(props, crate = kitgen)]
 /// fn bad(props: &ByRefProps<'_>) -> maud::Markup { maud::Render::render(props.text) }
 /// ```
-#[cfg(all(doctest, feature = "experimental-components"))]
+#[cfg(doctest)]
 struct ComponentCompileFail;
+
+/// A declared string setter must not bypass strict swap validation.
+/// ```compile_fail
+/// mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+/// let _ = kitgen::maud_html!(htmx; kit; x-panel hx-swap="anything";);
+/// ```
+/// Even in strict mode a validated swap cannot bypass a declared boolean setter.
+/// ```compile_fail,E0277
+/// mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+/// let _ = kitgen::maud_html!(htmx; kit; hx-swap hx-swap="delete";);
+/// ```
+/// The explicit import keeps strict checks when a Maud glob also supplies `Render`.
+/// ```compile_fail
+/// kitgen::slay!();
+/// mod view {
+///     use crate::slay::{html, Markup};
+///     use maud::*;
+///     pub fn demo() -> Markup {
+///         html! { starter-notice hx-swap="innerHtml" { ("Text".render()) } }
+///     }
+/// }
+/// # fn main() { let _ = view::demo(); }
+/// ```
+#[cfg(all(doctest, feature = "htmx"))]
+struct StrictSwapCompileFail;
+
+/// ```
+/// mod ui {
+///     kitgen::include_ui!(ui, "/elements.rs");
+/// }
+///
+/// fn delete_form() -> maud::Markup {
+///     ui::html! {
+///         form {
+///             sl-button variant="danger" { "Delete" }
+///         }
+///     }
+/// }
+/// # fn main() { let _ = delete_form(); }
+/// ```
+#[cfg(doctest)]
+struct DeleteForm;
 
 /// Full Shoelace fixture.
 pub mod library {
     kitgen::include_ui!(crate::library, "/library.rs");
 }
-/// A second kit with renamed tags.
+/// A second kit with its own `ui-button` element.
 pub mod ui {
-    kitgen::include_ui!(ui);
+    kitgen::include_ui!(ui, "/button.rs");
 }
 /// Public consumer API; generated helpers remain local to the defining crate.
 pub fn form() -> maud::Markup {
@@ -131,6 +185,14 @@ mod tests {
     mod kit {
         include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
     }
+    #[test]
+    fn sized_builder_does_not_shadow_the_schema_trait_bound() {
+        mod sized {
+            include!(concat!(env!("OUT_DIR"), "/sized.rs"));
+        }
+        let _: maud::Markup = kitgen::maud_html!(sized; ui-sized;);
+    }
+
     #[test]
     fn own_class_preserves_shorthand() {
         assert_eq!(
@@ -151,7 +213,7 @@ mod tests {
         for enabled in [false, true] {
             let text = enabled.then_some("< &");
             let number = enabled.then_some(3);
-            let variant = enabled.then_some(ui::SlButtonVariant::Danger);
+            let variant = enabled.then_some(ui::UiButtonVariant::Danger);
             let actual = ui::html! {
                 ui-button title=[text] tabindex=[number] inert[enabled]
                     variant=[variant] label=[text] tab-index=[number] disabled[enabled]
@@ -197,19 +259,19 @@ mod tests {
                         @if !item.is_empty() {
                             @match flag {
                                 true | false => ui-button #action.a.b label=(item) disabled=[flag]
-                                    variant=(ui::SlButtonVariant::Danger) hx-get="/search" hx-trigger="click"
+                                    variant=(ui::UiButtonVariant::Danger) hx-get="/search" hx-trigger="click"
                                     hx-target="#results" hx-swap-oob="true" { span { (item) } },
                             }
                         } @else { "empty" }
                     }
                 }
             };
-            let button = ui::SlButton::new()
+            let button = ui::UiButton::new()
                 .attr("id", "action")
                 .attr("class", "a b")
                 .label(title)
                 .disabled(flag)
-                .variant(ui::SlButtonVariant::Danger)
+                .variant(ui::UiButtonVariant::Danger)
                 .attr("hx-get", "/search")
                 .attr("hx-trigger", "click")
                 .attr("hx-target", "#results")
@@ -268,7 +330,6 @@ mod tests {
         let markup = kitgen::maud_html!(reserved; x-tabs new="new" to-string="text" {});
         assert_eq!(markup.0, r#"<x-tabs new="new" to-string="text"></x-tabs>"#);
     }
-    #[cfg(feature = "experimental-components")]
     #[test]
     fn local_components_lower_to_render_builders() {
         mod kit {
@@ -320,11 +381,17 @@ mod tests {
                     }
                 }
             }
+            pub fn card() -> Card {
+                Card::new()
+            }
             pub struct DangerButton;
             impl DangerButton {
                 pub fn new() -> Self {
                     Self
                 }
+            }
+            pub fn danger_button() -> DangerButton {
+                DangerButton::new()
             }
             impl Render for DangerButton {
                 fn render(&self) -> Markup {
@@ -332,6 +399,7 @@ mod tests {
                 }
             }
         }
+        use kit::{card as kit_card, danger_button as kit_danger_button};
         let actual = ui::html! {
             kit-card title="x" size=(3) solid .a .b #main aria-label=[Some("label")] {
                 kit-danger-button;
@@ -349,6 +417,17 @@ mod tests {
         assert_eq!(actual.0, expected.0);
     }
     #[test]
+    fn string_enum_literals_lower_to_typed_variants() {
+        let rendered = ui::html! {
+            ui-button variant="danger" { "Delete" }
+            ui-button variant="2x" { "Double" }
+        };
+        assert_eq!(
+            rendered.0,
+            r#"<ui-button variant="danger">Delete</ui-button><ui-button variant="2x">Double</ui-button>"#
+        );
+    }
+    #[test]
     fn composes_components_without_naming_builders() {
         let actual = library::html! { main { sl-card { sl-input value=("<&") {} sl-button disabled { "Go" } } } };
         assert_eq!(
@@ -357,6 +436,17 @@ mod tests {
                 .0
         );
     }
+    #[test]
+    fn mixed_slots_accept_an_explicit_default_on_native_and_custom_children() {
+        let _: maud::Markup = kitgen::maud_html!(kit;
+            x-panel {
+                span slot="" {}
+                x-panel slot="";
+                x-panel slot="style";
+            }
+        );
+    }
+
     #[test]
     fn named_slot_only_element_accepts_children_block() {
         let actual = library::html! {
@@ -419,7 +509,7 @@ mod tests {
                 Some(other) => format!("mode-{other}"),
                 None => String::new(),
             };
-            let expected = ui::SlButton::new()
+            let expected = ui::UiButton::new()
                 .label(label)
                 .title(title)
                 .attr("hx-on::after-request", handler)

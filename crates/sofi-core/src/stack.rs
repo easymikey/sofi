@@ -1,14 +1,8 @@
-//! Heap links for suspended searches and event waves. Adding or removing a
-//! link is constant work, even for many requirements of the same package.
+//! Last-in, first-out storage for resolver frames and outstanding requirements.
 
 use core::fmt;
 
-pub(crate) struct Stack<T>(Option<Box<Link<T>>>);
-
-struct Link<T> {
-    item: T,
-    previous: Option<Box<Self>>,
-}
+pub(crate) struct Stack<T>(Vec<T>);
 
 impl<T> Default for Stack<T> {
     fn default() -> Self {
@@ -18,22 +12,19 @@ impl<T> Default for Stack<T> {
 
 impl<T> Stack<T> {
     pub(crate) const fn new() -> Self {
-        Self(None)
+        Self(Vec::new())
     }
 
-    pub(crate) fn push(&mut self, item: T) {
-        self.0 = Some(Box::new(Link { item, previous: self.0.take() }));
+    pub(crate) fn push(&mut self, item: T) -> &mut T {
+        self.0.push_mut(item)
     }
 
     pub(crate) fn pop(&mut self) -> Option<T> {
-        let link = self.0.take()?;
-        self.0 = link.previous;
-        Some(link.item)
+        self.0.pop()
     }
 
     pub(crate) fn newest_first(&self) -> impl Iterator<Item = &T> {
-        core::iter::successors(self.0.as_deref(), |link| link.previous.as_deref())
-            .map(|link| &link.item)
+        self.0.iter().rev()
     }
 }
 
@@ -41,15 +32,4 @@ impl<T: fmt::Debug> fmt::Debug for Stack<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.newest_first()).finish()
     }
-}
-
-impl<T> Drop for Stack<T> {
-    fn drop(&mut self) {
-        // A successful search or an early error may leave the entire stack live.
-        drain(self);
-    }
-}
-
-fn drain<T>(stack: &mut Stack<T>) {
-    while stack.pop().is_some() {}
 }

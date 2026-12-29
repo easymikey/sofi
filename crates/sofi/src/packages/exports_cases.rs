@@ -10,14 +10,20 @@
 //! - Error kinds (`InvalidPackageTarget`, `PackagePathNotExported`): sofi gives a path or nothing.
 //! - Cases that differ only by returning an array: sofi returns the first path.
 
-use serde_json::{Value, json};
-use sofi_types::exports::export_target;
+use sofi_types::exports::{ExportNode, export_target};
+
+// Parsing the literals directly keeps condition order independent of serde_json features.
+macro_rules! json {
+    ($value:tt) => {
+        serde_json::from_str::<ExportNode>(stringify!($value)).unwrap()
+    };
+}
 
 /// Name, `exports`, subpath, active conditions, the path sofi gives and, for a
 /// deliberate difference from enhanced-resolve, the reason.
 type Case = (
     &'static str,
-    Value,
+    ExportNode,
     &'static str,
     &'static [&'static str],
     Option<&'static str>,
@@ -41,7 +47,7 @@ fn cases() -> Vec<Case> {
     let conditional_folder = json!({"./utils/*": {
         "webpack": "./wpk/*", "browser": ["lodash/*", "./utils/*"], "node": ["./node/*"]
     }});
-    let steps = json!([{"browser": "./browser.js"}, {"require": "./require.js"}, {"import": "./import.mjs"}]);
+    let steps = json!({".": [{"browser": "./browser.js"}, {"require": "./require.js"}, {"import": "./import.mjs"}]});
     vec![
         (
             "sample 1 wildcard",
@@ -229,11 +235,11 @@ fn cases() -> Vec<Case> {
             None,
             FOLDER,
         ),
-        ("conditional 1 none active", json!({".": steps}), ".", &[], None, ""),
-        ("conditional 2 import", json!({".": steps}), ".", &["import"], Some("./import.mjs"), ""),
+        ("conditional 1 none active", steps.clone(), ".", &[], None, ""),
+        ("conditional 2 import", steps.clone(), ".", &["import"], Some("./import.mjs"), ""),
         (
             "conditional 3 first array item",
-            json!({".": steps}),
+            steps,
             ".",
             &["import", "require"],
             Some("./require.js"),

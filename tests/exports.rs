@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::{Diagnostic, Input, Member, html::Elements};
+    use sofi::{Diagnostic, Input, Member, maud::Elements};
     use sofi_test_common::fixture;
 
     /// The diagnostics of generating from `exports/{manifest}`.
@@ -16,11 +16,7 @@ mod tests {
 
     #[test]
     fn a_subpath_pattern_and_nested_conditions_resolve_own_library_types() {
-        // given `Mode` behind the pattern `./*.js` with nested `import` and `types`
-        // conditions, and `Size` behind the subpath `./sizes` with a list of
-        // targets when the manifest is generated
         let diagnostics = manifest_diagnostics("custom-elements.json");
-        // then both types are found
         assert_eq!(diagnostics, []);
     }
 
@@ -99,10 +95,7 @@ mod tests {
 
     #[test]
     fn a_subpath_that_exports_does_not_lead_to_is_unresolved() {
-        // given an import of `exports-kit/absent.js`, whose file does not exist
-        // when the manifest is generated
         let diagnostics = manifest_diagnostics("missing.json");
-        // then the type stays unresolved
         assert_eq!(
             diagnostics,
             [Diagnostic::Unresolved {

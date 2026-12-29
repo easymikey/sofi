@@ -1,0 +1,18 @@
+error: invalid hx-swap value `bad`; use one of innerHTML, outerHTML, textContent, beforebegin, afterbegin, beforeend, afterend, delete, none with optional modifiers (swap:, settle:, show:, scroll:, transition:, ignoreTitle:, focus-scroll:)
+ --> tests/ui_htmx/typed_swap.rs:7:39
+  |
+7 |     let _ = html! { ui-button hx-swap="bad"; };
+  |                                       ^^^^^
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui_htmx/typed_swap.rs:8:13
+  |
+8 |     let _ = HxTriggers(String::new());
+  |             ^^^^^^^^^^
+  |
+  = note: a struct named `HxTriggers` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/sofi/src/lib.rs
+  |
+  | pub struct HxTriggers(String);
+  |                       ^^^^^^ private field

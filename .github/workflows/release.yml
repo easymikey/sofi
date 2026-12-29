@@ -53,12 +53,7 @@ jobs:
       - name: add Rust target
         shell: bash
         run: rustup target add "${{ matrix.target }}"
-      - name: install musl toolchain
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-      - name: install aarch64 cross-compiler
+      - name: install aarch64 linker and target libc
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
           sudo apt-get update
@@ -83,8 +78,6 @@ jobs:
       - name: build sofi-cli
         shell: bash
         env:
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: cargo build --release --locked -p sofi-cli --target "${{ matrix.target }}"
       - name: smoke-test binary

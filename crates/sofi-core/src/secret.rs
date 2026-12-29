@@ -1,123 +1,85 @@
 //! Redacted registry credentials.
 //!
-//! Tokens print as `<token>`. Only the shell needs [`Bearer::expose`].
+//! `Debug` prints `<hidden>`. Only the shell needs [`Bearer::expose`].
 
-use alloc::collections::BTreeMap;
 use core::fmt;
 
-/// The text of `.npmrc` files as the world read them: it may hold tokens, so
-/// `Debug` hides it.
+/// A value whose `Debug` output is redacted as `<hidden>`.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::secret::Text;
-/// let text = Text::new("//h/:_authToken=s3cret\n".to_owned());
-/// assert_eq!(format!("{text:?}"), "Text(<hidden>)");
-/// assert_eq!(text.as_str(), "//h/:_authToken=s3cret\n");
+/// # use sofi_core::secret::Secret;
+/// let s = Secret::new("s3cret");
+/// assert_eq!(format!("{s:?}"), "Secret(<hidden>)");
+/// assert_eq!(*s.expose(), "s3cret");
 /// ```
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Text {
-    raw: String,
-    variables: BTreeMap<String, String>,
-}
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Secret<T>(T);
 
-impl Text {
-    /// The text as read.
+impl<T> Secret<T> {
+    /// Wraps `value` so `Debug` hides it.
     #[must_use]
-    pub const fn new(text: String) -> Self {
-        Self { raw: text, variables: BTreeMap::new() }
+    pub const fn new(value: T) -> Self {
+        Self(value)
     }
 
-    /// Capture only the variables mentioned in the file. Keep their contents
-    /// separate so a token cannot introduce more variables or config lines.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::secret::Text;
-    /// let text = Text::with_env("//h/:_authToken=${TOKEN}".into(), |_| Some("secret".into()));
-    /// assert_eq!(format!("{text:?}"), "Text(<hidden>)");
-    /// ```
+    /// Returns a reference to the underlying secret value.
     #[must_use]
-    pub fn with_env(raw: String, env: impl Fn(&str) -> Option<String>) -> Self {
-        let variables = raw
-            .lines()
-            .flat_map(|line| line.split("${").skip(1))
-            .filter_map(|part| part.split_once('}'))
-            .filter(|(name, _)| !name.contains('\0'))
-            .filter_map(|(name, _)| env(name).map(|value| (name.to_owned(), value)))
-            .collect();
-        Self { raw, variables }
-    }
-
-    pub(crate) fn variable(&self, name: &str) -> Option<&str> {
-        self.variables.get(name).map(String::as_str)
-    }
-
-    /// The text, for `Registries::read`, which keeps its tokens sealed.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.raw
+    pub const fn expose(&self) -> &T {
+        &self.0
     }
 }
 
-impl fmt::Debug for Text {
+impl<T> From<T> for Secret<T> {
+    fn from(value: T) -> Self {
+        Self::new(value)
+    }
+}
+
+impl<T> fmt::Debug for Secret<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Text(<hidden>)")
+        f.debug_tuple("Secret").field(&format_args!("<hidden>")).finish()
     }
 }
 
-/// The `Authorization` header value of a registry token. `Debug` and
-/// `Display` print `<token>`.
+/// The `Authorization` header value of a registry token. `Debug` hides the token.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_core::secret::Bearer;
 /// let bearer = Bearer::new("Bearer s3cret".to_owned());
-/// assert_eq!(bearer.to_string(), "<token>");
+/// assert_eq!(format!("{bearer:?}"), "Bearer(Secret(<hidden>))");
 /// assert_eq!(bearer.expose(), "Bearer s3cret");
 /// ```
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Bearer(String);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Bearer(Secret<String>);
 
 impl Bearer {
     /// The header value, `Bearer ` and the token.
     #[must_use]
     pub const fn new(text: String) -> Self {
-        Self(text)
+        Self(Secret::new(text))
     }
 
     /// The header value itself, for the request.
     #[must_use]
     pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Bearer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<token>")
-    }
-}
-
-impl fmt::Display for Bearer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<token>")
+        self.0.expose()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::secret::{Bearer, Text};
+    use crate::secret::{Bearer, Secret};
 
     #[test]
     fn a_token_never_prints() {
-        let text = Text::new("//npm.acme.dev/:_authToken=s3cret\n@acme:registry=x".to_owned());
+        let secret = Secret::new("s3cret");
         let bearer = Bearer::new("Bearer s3cret".to_owned());
-        let shown = format!("{text:?} {bearer:?} {bearer}");
+        let shown = format!("{secret:?} {secret:#?} {bearer:?} {bearer:#?}");
         assert!(!shown.contains("s3cret"), "{shown}");
-        assert!(shown.contains("<token>"), "{shown}");
+        assert!(shown.contains("Secret(<hidden>)"), "{shown}");
     }
 }

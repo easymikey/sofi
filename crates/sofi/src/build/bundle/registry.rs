@@ -1,18 +1,25 @@
 //! Package directory metadata and browser specifier resolution for ESM bundling.
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use oxc_resolver::{EnforceExtension, ResolveOptions, ResolverGeneric};
-use serde_json::Value;
-use sofi_core::exports::{BROWSER, browser_entry, export_target};
-use sofi_types::package_name::{PackageId, PackageName};
+use sofi_types::{
+    exports::{BROWSER, ExportNode, export_target},
+    package_json::{PackageJson, SideEffects},
+    package_name::{PackageId, PackageName},
+};
 
 use crate::{
     build::bundle::error::BundleError,
-    packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
+    packages::exports::{
+        ManifestCache, PackageSource, ResolutionFields, ResolverFs, is_relative_or_internal,
+        split_bare,
+    },
 };
 
 /// A resolved ESM package directory (canonicalized when available on disk).
@@ -20,24 +27,25 @@ use crate::{
 pub(in crate::build) struct RegisteredPackage {
     pub(crate) root: PathBuf,
     pub(crate) canonical: PathBuf,
-    name: Option<String>,
+    pub(in crate::build) source: Arc<PackageSource>,
     entry: String,
-    exports: Option<Value>,
-    native_exports: bool,
+    native: bool,
 }
 
 impl RegisteredPackage {
-    pub(in crate::build) fn resolved(
-        root: &Path,
-        manifest: &sofi_core::package_json::PackageJson,
-    ) -> Self {
+    fn manifests(&self) -> impl Iterator<Item = (PathBuf, Arc<PackageSource>)> {
+        std::iter::once(&self.root)
+            .chain((self.canonical != self.root).then_some(&self.canonical))
+            .map(|root| (root.join("package.json"), Arc::clone(&self.source)))
+    }
+
+    pub(in crate::build) fn resolved(root: &Path, manifest: PackageJson, bytes: Vec<u8>) -> Self {
         Self {
             root: root.into(),
             canonical: canonicalize_or_keep(root),
-            name: manifest.name.as_ref().map(ToString::to_string),
             entry: manifest.browser_entry(),
-            native_exports: manifest.exports.as_ref().is_some_and(native_exports),
-            exports: manifest.exports.clone(),
+            native: manifest.exports.as_ref().is_some_and(native_exports),
+            source: Arc::new(PackageSource { manifest, bytes }),
         }
     }
 }
@@ -47,9 +55,18 @@ impl RegisteredPackage {
 pub struct PackageRegistry {
     pub(in crate::build::bundle) by_name: BTreeMap<PackageName, RegisteredPackage>,
     pub(in crate::build::bundle) locked_entries: Option<BTreeMap<String, PathBuf>>,
+    pub(crate) manifests: ManifestCache,
 }
 
 impl PackageRegistry {
+    fn from_packages(
+        by_name: BTreeMap<PackageName, RegisteredPackage>,
+        locked_entries: Option<BTreeMap<String, PathBuf>>,
+    ) -> Self {
+        let manifests = by_name.values().flat_map(RegisteredPackage::manifests).collect();
+        Self { by_name, locked_entries, manifests: Arc::new(manifests) }
+    }
+
     /// Builds a package registry from cached packages and local path library roots.
     ///
     /// # Errors
@@ -59,6 +76,23 @@ impl PackageRegistry {
         libraries: &[PathBuf],
     ) -> Result<Self, BundleError> {
         build_registry(cached, libraries)
+    }
+
+    /// Returns the manifest used for resolution at a registered package root.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi::build::bundle::PackageRegistry;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let registry = PackageRegistry::new(&[], &[])?;
+    /// assert!(registry.manifest(std::path::Path::new("unknown")).is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn manifest(&self, root: &Path) -> Option<&PackageJson> {
+        self.manifests.get(&root.join("package.json")).map(|source| &source.manifest)
     }
 
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
@@ -71,26 +105,25 @@ impl PackageRegistry {
         resolve_bare_in(&self.by_name, resolver, specifier)
     }
 
-    /// Resolves an import specifier encountered inside `importer_file`.
+    pub(in crate::build::bundle) fn importer(&self, file: PathBuf) -> Importer<'_> {
+        Importer { registry: self, file, owner: OnceCell::new() }
+    }
+
+    #[cfg(test)]
     pub(in crate::build::bundle) fn resolve_from_file(
         &self,
         resolver: &BrowserResolver,
         importer_file: &Path,
         specifier: &str,
     ) -> Result<Option<PathBuf>, BundleError> {
-        resolve_from_file_in(&self.by_name, resolver, importer_file, specifier)
+        resolve_import(&self.importer(importer_file.to_owned()), resolver, specifier)
     }
 
-    pub(in crate::build::bundle) fn package_relative(
+    pub(in crate::build::bundle) fn is_package_side_effect_free(
         &self,
-        route: Option<&PackageName>,
-        file: &Path,
-    ) -> Option<(PathBuf, PathBuf)> {
-        let pkg = route
-            .and_then(|name| self.by_name.get(name))
-            .or_else(|| owning_package(&self.by_name, file))?;
-        let rel = file.strip_prefix(&pkg.canonical).ok()?;
-        Some((pkg.root.clone(), rel.to_path_buf()))
+        canonical_file: &Path,
+    ) -> bool {
+        package_side_effect_free(&self.by_name, canonical_file)
     }
 }
 
@@ -103,7 +136,7 @@ pub(in crate::build) fn preloaded(
     for (id, root) in cached {
         load_transitive(by_name.entry(id.name), &root)?;
     }
-    Ok(PackageRegistry { by_name, locked_entries: Some(entry_files) })
+    Ok(PackageRegistry::from_packages(by_name, Some(entry_files)))
 }
 
 fn load_transitive(
@@ -111,7 +144,7 @@ fn load_transitive(
     root: &Path,
 ) -> Result<(), BundleError> {
     if let std::collections::btree_map::Entry::Vacant(slot) = entry {
-        slot.insert(load_package_dir(root)?);
+        slot.insert(load_package_dir(root, false)?);
     }
     Ok(())
 }
@@ -121,24 +154,18 @@ fn build_registry(
     libraries: &[PathBuf],
 ) -> Result<PackageRegistry, BundleError> {
     let cached_entries = cached.iter().filter_map(|(id, root)| {
-        read_package_dir(root).map(|dir| dir.map(|dir| (id.name.clone(), dir))).transpose()
+        read_package_dir(root, false).map(|dir| dir.map(|dir| (id.name.clone(), dir))).transpose()
     });
     let lib_entries = libraries.iter().filter_map(|root| read_library_entry(root).transpose());
     let by_name = cached_entries.chain(lib_entries).collect::<Result<_, BundleError>>()?;
-    Ok(PackageRegistry { by_name, locked_entries: None })
+    Ok(PackageRegistry::from_packages(by_name, None))
 }
 
 fn read_library_entry(
     root: &Path,
 ) -> Result<Option<(PackageName, RegisteredPackage)>, BundleError> {
-    let Some(entry) = read_package_dir(root)? else {
-        return Ok(None);
-    };
-    let Some(raw_name) = entry.name.as_deref() else {
-        return Ok(None);
-    };
-    let name = raw_name.parse().map_err(|source| invalid_name(root, source))?;
-    Ok(Some((name, entry)))
+    Ok(read_package_dir(root, true)?
+        .and_then(|entry| Some((entry.source.manifest.name.clone()?, entry))))
 }
 
 fn invalid_name(root: &Path, mut source: sofi_types::range::ParseError) -> BundleError {
@@ -158,14 +185,14 @@ fn resolve_bare_in(
 ) -> Result<Option<PathBuf>, BundleError> {
     let (name, tail) = split_bare(specifier);
     let Some(pkg) = by_name.get(name) else { return Ok(None) };
-    // Root entries share sofi's explicit module/main/index fallback with import maps.
+    // Root entries use the explicit module/main/index fallback.
     if tail.is_empty() || tail == "/" {
         return resolve_under_package(&resolver.local, pkg, &format!("./{}", pkg.entry)).map(Some);
     }
     // A self-reference uses the pinned package's own exports. An absolute
     // root alias here would make private files directly importable.
-    if pkg.native_exports
-        && pkg.name.as_deref() == Some(name)
+    if pkg.native
+        && pkg.source.manifest.name.as_ref().map(PackageName::as_str) == Some(name)
         && tail.strip_prefix('/').is_some_and(sofi_types::exports::safe_url_path)
     {
         return resolve_under_package(&resolver.local, pkg, specifier).map(Some);
@@ -176,7 +203,7 @@ fn resolve_bare_in(
         return resolve_under_package(aliases, pkg, specifier).map(Some);
     }
     let dotted = format!(".{tail}");
-    let target = match &pkg.exports {
+    let target = match &pkg.source.manifest.exports {
         Some(exports) => export_target(exports, &dotted, BROWSER),
         None => Some(dotted),
     }
@@ -188,48 +215,66 @@ fn resolve_bare_in(
     resolve_under_package(&resolver.local, pkg, &target).map(Some)
 }
 
-fn resolve_from_file_in(
-    by_name: &BTreeMap<PackageName, RegisteredPackage>,
+// A relative import can enter a nested package without changing the vendor URL.
+// Find the physical owner independently, only on the first local edge of this file.
+pub(in crate::build::bundle) struct Importer<'r> {
+    registry: &'r PackageRegistry,
+    file: PathBuf,
+    owner: OnceCell<Option<&'r RegisteredPackage>>,
+}
+
+impl Importer<'_> {
+    pub(in crate::build::bundle) fn into_path(self) -> PathBuf {
+        self.file
+    }
+}
+
+pub(in crate::build::bundle) fn resolve_import(
+    importer: &Importer<'_>,
     resolver: &BrowserResolver,
-    importer_file: &Path,
     specifier: &str,
 ) -> Result<Option<PathBuf>, BundleError> {
     if specifier.starts_with('/') || is_relative_or_internal(specifier) {
-        return resolve_local_file(by_name, &resolver.local, importer_file, specifier).map(Some);
+        return resolve_local_file(importer, &resolver.local, specifier).map(Some);
     }
     if is_external_url(specifier) {
         return Ok(None);
     }
-    resolve_bare_in(by_name, resolver, specifier)
+    importer.registry.resolve_bare(resolver, specifier)
+}
+
+fn import_owner<'r>(
+    importer: &Importer<'r>,
+    specifier: &str,
+) -> Result<&'r RegisteredPackage, BundleError> {
+    let importer_file = &importer.file;
+    importer
+        .owner
+        .get_or_init(|| {
+            owning_package(&importer.registry.by_name, &canonicalize_or_keep(importer_file))
+        })
+        .ok_or_else(|| {
+            BundleError::Resolve(format!(
+                "cannot resolve `{specifier}` from {} outside registered packages",
+                importer_file.display()
+            ))
+        })
 }
 
 fn resolve_local_file(
-    by_name: &BTreeMap<PackageName, RegisteredPackage>,
+    importer: &Importer<'_>,
     resolver: &Resolver,
-    importer_file: &Path,
     specifier: &str,
 ) -> Result<PathBuf, BundleError> {
-    let owner = owning_package(by_name, &canonicalize_or_keep(importer_file)).ok_or_else(|| {
-        BundleError::Resolve(format!(
-            "cannot resolve `{specifier}` from {} outside registered packages",
-            importer_file.display()
-        ))
-    })?;
+    let importer_file = &importer.file;
+    let owner = import_owner(importer, specifier)?;
     let resolution = resolver.resolve_file(importer_file, specifier).map_err(|err| {
         BundleError::Resolve(format!(
             "cannot resolve `{specifier}` from {}: {err}",
             importer_file.display()
         ))
     })?;
-    let full_path = canonicalize_or_keep(&resolution.full_path());
-    if !full_path.starts_with(&owner.canonical) {
-        return Err(BundleError::Resolve(format!(
-            "resolved path {} escapes package directory {}",
-            full_path.display(),
-            owner.root.display()
-        )));
-    }
-    Ok(full_path)
+    checked_module_path(owner, &resolution.full_path())
 }
 
 fn owning_package<'a>(
@@ -254,7 +299,7 @@ pub(in crate::build::bundle) struct BrowserResolver {
 // wildcard package names on the relative resolver, without lossy conversion.
 fn alias_root<'a>(name: &str, pkg: &'a RegisteredPackage) -> Option<&'a str> {
     let root = pkg.canonical.to_str()?;
-    (pkg.exports.is_none()
+    (pkg.source.manifest.exports.is_none()
         && pkg.canonical.is_absolute()
         && !name.contains('*')
         && !root.contains(['?', '#', '*']))
@@ -262,7 +307,7 @@ fn alias_root<'a>(name: &str, pkg: &'a RegisteredPackage) -> Option<&'a str> {
 }
 
 pub(in crate::build::bundle) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
-    let base = browser_resolver();
+    let base = browser_resolver(Arc::clone(&registry.manifests));
     let alias = registry
         .by_name
         .iter()
@@ -277,8 +322,8 @@ pub(in crate::build::bundle) fn registry_resolver(registry: &PackageRegistry) ->
     BrowserResolver { aliases, ..base }
 }
 
-pub(in crate::build::bundle) fn browser_resolver() -> BrowserResolver {
-    let (fs, oversized) = ResolverFs::reporting();
+fn browser_resolver(manifests: ManifestCache) -> BrowserResolver {
+    let (fs, oversized) = ResolverFs::reporting(manifests);
     let local = Resolver::new_with_file_system(
         fs,
         ResolveOptions {
@@ -296,9 +341,10 @@ pub(in crate::build::bundle) fn browser_resolver() -> BrowserResolver {
     BrowserResolver { oversized, local, aliases: None }
 }
 
-fn read_package_dir(root: &Path) -> Result<Option<RegisteredPackage>, BundleError> {
+fn read_package_dir(root: &Path, library: bool) -> Result<Option<RegisteredPackage>, BundleError> {
     // Discovery skips unusable manifests, but the size limit always applies.
-    match load_package_dir(root) {
+    match load_package_dir(root, library) {
+        Err(error @ BundleError::InvalidPackageName { .. }) => Err(error),
         Err(BundleError::Io { path, source })
             if source.kind() == std::io::ErrorKind::FileTooLarge =>
         {
@@ -308,43 +354,85 @@ fn read_package_dir(root: &Path) -> Result<Option<RegisteredPackage>, BundleErro
     }
 }
 
-fn load_package_dir(root: &Path) -> Result<RegisteredPackage, BundleError> {
+fn load_package_dir(root: &Path, library: bool) -> Result<RegisteredPackage, BundleError> {
     let path = root.join("package.json");
-    let read = sofi_fs::read_text_bytes(&path)
+    let bytes = crate::files::bounded::read_text_bytes(&path)
         .map_err(|source| BundleError::Io { path: path.clone(), source })?;
-    let mut json: Value = serde_json::from_slice(&read)
+    let fields = ResolutionFields::parse(&bytes)
         .map_err(|source| BundleError::PackageManifest { path, source })?;
-    Ok(RegisteredPackage {
-        root: root.into(),
-        canonical: canonicalize_or_keep(root),
-        name: json.get("name").and_then(Value::as_str).map(str::to_owned),
-        entry: browser_entry(&json),
-        native_exports: json.get("exports").is_some_and(native_exports),
-        exports: json.get_mut("exports").map(Value::take),
-    })
+    let name = match fields.name.as_deref().map(str::parse).transpose() {
+        Ok(name) => name,
+        Err(source) if library => return Err(invalid_name(root, source)),
+        Err(_) => None,
+    };
+    Ok(RegisteredPackage::resolved(root, fields.into_manifest(name), bytes))
+}
+
+fn package_side_effect_free(
+    by_name: &BTreeMap<PackageName, RegisteredPackage>,
+    canonical_file: &Path,
+) -> bool {
+    let Some(pkg) = owning_package(by_name, canonical_file) else {
+        return false;
+    };
+    let Ok(rel) = canonical_file.strip_prefix(&pkg.canonical) else {
+        return false;
+    };
+    let Some(parts) = normalized_rel_parts(rel) else {
+        return false;
+    };
+    if parts.contains(&"node_modules") {
+        return false;
+    }
+    match &pkg.source.manifest.side_effects {
+        SideEffects::All => false,
+        SideEffects::None => true,
+        SideEffects::Globs(globs) => {
+            let path = parts.join("/");
+            !globs.iter().any(|glob| matches_side_effect(glob, &path, parts.last().copied()))
+        }
+    }
+}
+
+fn normalized_rel_parts(rel: &Path) -> Option<Vec<&str>> {
+    rel.components()
+        .filter_map(|comp| match comp {
+            std::path::Component::Normal(s) => Some(s.to_str()),
+            std::path::Component::CurDir => None,
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => Some(None),
+        })
+        .collect()
+}
+
+fn matches_side_effect(glob: &str, path: &str, file_name: Option<&str>) -> bool {
+    crate::glob::matches_glob(glob.strip_prefix("./").unwrap_or(glob), path)
+        || (!glob.contains('/')
+            && file_name.is_some_and(|name| crate::glob::matches_glob(glob, name)))
 }
 
 // Keep legacy folder mappings, arrays and encoded targets on sofi's rules.
 // Oxc 11.25 also continues to the next condition after a nested null.
-fn native_exports(value: &Value) -> bool {
-    let Some(map) = value.as_object() else { return false };
+fn native_exports(value: &ExportNode) -> bool {
+    let ExportNode::Object(map) = value else { return false };
     map.iter().all(|(key, target)| {
-        (key == "." || key.starts_with("./"))
+        (key.as_ref() == "." || key.starts_with("./"))
             && !key.ends_with('/')
             // Oxc skips suffix patterns with empty captures, possibly falling
             // through a more specific null mapping to a broader public one.
             && !key.trim_end_matches('*').contains('*')
-            && (target.is_null() || native_target(target))
+            && (matches!(target, ExportNode::Null) || native_target(target))
     })
 }
 
-fn native_target(value: &Value) -> bool {
+fn native_target(value: &ExportNode) -> bool {
     match value {
-        Value::String(path) => {
+        ExportNode::String(path) => {
             sofi_types::exports::is_package_target(path) && !path.contains(['%', '?', '#', '\\'])
         }
-        Value::Object(map) => map.values().all(native_target),
-        Value::Null | Value::Array(_) | Value::Bool(_) | Value::Number(_) => false,
+        ExportNode::Object(map) => map.iter().all(|(_, target)| native_target(target)),
+        ExportNode::Null | ExportNode::Array(_) | ExportNode::Other => false,
     }
 }
 
@@ -359,15 +447,30 @@ fn resolve_under_package(
             pkg.root.display()
         ))
     })?;
-    let full_path = canonicalize_or_keep(&resolution.full_path());
-    if !full_path.starts_with(&pkg.canonical) {
+    checked_module_path(pkg, &resolution.full_path())
+}
+
+fn checked_module_path(pkg: &RegisteredPackage, path: &Path) -> Result<PathBuf, BundleError> {
+    // Visit the path we checked. Only an initial failure needs the old visit-time retry.
+    let file = if let Ok(canonical) = crate::files::bounded::canonicalize(path) {
+        canonical
+    } else {
+        check_containment(pkg, path)?;
+        canonicalize_or_keep(path)
+    };
+    check_containment(pkg, &file)?;
+    Ok(file)
+}
+
+fn check_containment(pkg: &RegisteredPackage, file: &Path) -> Result<(), BundleError> {
+    if !file.starts_with(&pkg.canonical) {
         return Err(BundleError::Resolve(format!(
             "resolved path {} escapes package directory {}",
-            full_path.display(),
+            file.display(),
             pkg.root.display()
         )));
     }
-    Ok(full_path)
+    Ok(())
 }
 
 fn is_external_url(specifier: &str) -> bool {
@@ -379,5 +482,76 @@ fn is_external_url(specifier: &str) -> bool {
 /// Returns the canonical path if present, or the supplied path otherwise.
 #[must_use]
 pub(crate) fn canonicalize_or_keep(path: &Path) -> PathBuf {
-    sofi_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::files::bounded::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use rstest::{fixture, rstest};
+    use sofi_test_common::fixture;
+    use tempfile::TempDir;
+
+    use crate::build::bundle::{PackageRegistry, bundle_esm};
+
+    #[fixture]
+    fn dir() -> TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    fn write_file(base: &Path, rel: &str, content: &str) {
+        let path = base.join(rel);
+        drop(fixture::create_dir(path.parent().unwrap()));
+        fixture::write(path, content).unwrap();
+    }
+
+    fn write_files(base: &Path, files: &[(&str, &str)]) {
+        let (): () = files.iter().map(|&(rel, content)| write_file(base, rel, content)).collect();
+    }
+
+    #[rstest]
+    fn relative_entry_into_a_nested_package_uses_its_own_import_boundary(dir: TempDir) {
+        let outer = dir.path();
+        let inner = outer.join("child");
+        write_files(
+            outer,
+            &[
+                ("package.json", r#"{"name":"shell"}"#),
+                ("index.js", "import './child/start.js';"),
+                ("private.js", "export {};"),
+                ("child/package.json", r#"{"name":"widget"}"#),
+                ("child/start.js", "import '../private.js';"),
+            ],
+        );
+        let registry = PackageRegistry::new(&[], &[outer.to_path_buf(), inner]).unwrap();
+        assert_escape(&registry, "shell/index.js", "private.js");
+        drop(dir);
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn a_second_local_import_must_not_follow_a_directory_link_outside_the_root(dir: TempDir) {
+        let root = dir.path().join("pkg");
+        write_files(
+            dir.path(),
+            &[
+                ("pkg/package.json", r#"{"name":"kit"}"#),
+                ("pkg/index.js", "import './a.js'; import './link/out.js';"),
+                ("pkg/a.js", "export {};"),
+                ("out.js", "export {};"),
+            ],
+        );
+        fixture::symlink("..", root.join("link")).unwrap();
+        let registry = PackageRegistry::new(&[], &[root]).unwrap();
+        assert_escape(&registry, "kit/index.js", "out.js");
+        drop(dir);
+    }
+
+    fn assert_escape(registry: &PackageRegistry, entry: &str, file: &str) {
+        let entries = [entry.to_owned()];
+        let message = bundle_esm(registry, &entries).unwrap_err().to_string();
+        assert!(message.contains("escapes package directory"), "{message}");
+        assert!(message.contains(file), "{message}");
+    }
 }

@@ -1,6 +1,6 @@
 # Sofi
 
-Sofi resolves npm web-component packages and generates typed Rust bindings and browser asset maps from **Custom Elements Manifest** metadata. It separates pure package resolution, type projection, and **File Changes** planning from filesystem and network execution.
+Sofi resolves npm web-component packages and generates typed Rust bindings and browser bundles from **Custom Elements Manifest** metadata. It separates pure package resolution, type projection, and **File Changes** planning from filesystem and network execution.
 
 ## Language
 
@@ -31,7 +31,7 @@ A selection of one **Release** per package that satisfies the project's direct a
 _Avoid_: Search frame, install plan
 
 **Pin**:
-An exact resolved version and tarball integrity digest recorded for a **Package** in project configuration.
+An exact resolved version and tarball integrity digest recorded for a **Package** in project configuration or `sofi.lock`.
 _Avoid_: Lock entry
 
 **Packument**:
@@ -47,7 +47,7 @@ A validated relative file location inside a **Package** directory, guaranteed no
 _Avoid_: Shipped target, relative target
 
 **Browser Delivery**:
-The strategy for loading **Package** JavaScript in the browser, either through a generated import map and script helpers or a standalone bundle.
+A self-contained ES module containing the selected components and their dependencies.
 _Avoid_: Loader mode, asset bundle
 
 ### Web Components & Codegen
@@ -77,7 +77,7 @@ A named or default content insertion point inside the shadow DOM template of a *
 _Avoid_: Child outlet, placeholder
 
 **Backend**:
-The generation target that determines how bindings render or interact with the browser: HTML, Maud, Askama, Leptos, or Dioxus.
+The Maud emitter generates both renderable builders and the schema for template checks.
 _Avoid_: Port, frontend
 
 **Prepared Module**:
@@ -104,10 +104,6 @@ _Avoid_: Prelude shim
 A **Runtime Helper** for encoding JSON strings, formatting numbers, or writing HTML. The global-attribute writer also requires the HTML escaping helper.
 _Avoid_: Serializer, generic helper
 
-**Component Support**:
-Imports and **Runtime Helpers** required by specific Leptos or Dioxus components. When a module is split by feature, each support item follows the components that use it.
-_Avoid_: Writer helper, backend utilities
-
 **Local Component**:
 A reusable piece of Maud markup defined by the application, not a **Custom Element** discovered in a manifest.
 _Avoid_: Custom tag, browser component
@@ -124,10 +120,10 @@ _Avoid_: Prop spreading, attribute reflection
 The value used to construct a **Local Component**. Its setters return a new builder; discarding that result does not render markup.
 _Avoid_: DOM node, rendered component
 
-### Project & File Reconciliation
+### Project & Generated Files
 
 **Placement**:
-A declared mapping from one **Custom Elements Manifest** generation description and output layout to a relative path under an output root.
+A mapping from one **Custom Elements Manifest** and its generation settings to a relative file path under an output root.
 _Avoid_: Output job
 
 **Placement Batch**:
@@ -135,23 +131,23 @@ The results of processing several **Placements** together, including their manif
 _Avoid_: File changes, job queue
 
 **Managed Output**:
-A file or directory declared by a **Placement**. A file owns only its path, even when named `mod.rs`. Only a directory placement permits cleanup of stale generated Rust files directly inside it.
+The file declared by a **Placement**. Sofi only manages that path, even when the file is named `mod.rs`.
 _Avoid_: Owned scope, target root
 
 **Foreign File**:
-Any file inside a **Managed Output** directory lacking Sofi's generated banner, including non-UTF-8 files, which reconciliation always preserves.
+A file at the requested output path without Sofi's generated banner or with invalid UTF-8. Sofi refuses to overwrite it.
 _Avoid_: Untracked file, user file
 
 **File Changes**:
-The writes, copies, and removals a command plans without performing IO. Reconciliation also identifies paths to preserve.
+The writes, copies, and removals a command plans without performing IO.
 _Avoid_: Effect plan, write batch
 
 **Output Snapshot**:
-The expected absence or content digest of a generated file at planning time. Reconciliation checks this expectation again before replacing or removing the file.
+The expected absence or content digest of a generated file at planning time. Sofi checks this expectation again before replacing the file.
 _Avoid_: Backup, lock
 
 **Guarded Project File**:
-A user-owned project file (`sofi.toml`, `.npmrc`, or `build.rs`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
+A user-owned project file (`sofi.toml` or `sofi.lock`) edited under a cooperative Sofi lock. Sofi rechecks existing contents before replacement or creates a missing file without overwriting one that appeared meanwhile. The check and replacement are not an atomic compare-and-swap.
 _Avoid_: CAS file, locked file
 
 **Staged Write**:
@@ -160,29 +156,6 @@ _Avoid_: Committed file, transaction
 
 ### Command Execution
 
-**Plan**:
-A pure, deterministic command state machine advancing through typed stages from already-fetched answers without performing IO.
-_Avoid_: Runner, imperative workflow
+**Core**: Pure functions in `sofi-core` validate configuration and make decisions from supplied data.
 
-**Vendor Request**:
-A **Plan**'s instructions for selecting and copying or bundling browser modules. An empty list of generation jobs is final, not a request to reload configuration.
-_Avoid_: Config lookup
-
-**Requests**:
-The deduplicated batch of missing reads, directory listings, registry queries, or generation tasks a **Plan** pauses to request from the shell.
-_Avoid_: Wavefront, query batch
-
-**Responses**:
-Answers to **Requests**, including failures. A **Plan** uses these answers to resume without issuing the same requests again.
-_Avoid_: HTTP responses, result batch
-
-**Shell**:
-The part of the CLI that answers **Requests** and applies **File Changes**. It owns filesystem and network access; the **Plan** does not.
-
-**Presentation**:
-The CLI output policy for JSON, plain text or an interactive terminal. Only the terminal shows progress and summaries of completed writes and removals.
-_Avoid_: Command plan, terminal shell
-
-**Report**:
-The final pure summary of diagnostics, terminal output, exit status, and **File Changes** produced by a **Plan** for the shell to apply.
-_Avoid_: Output summary, command result
+**Shell**: `sofi-cli` reads files, contacts registries, applies changes and presents the outcome.

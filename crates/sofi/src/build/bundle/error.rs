@@ -66,6 +66,11 @@ pub enum BundleError {
     /// The traced modules could not be linked into a self-contained bundle.
     #[error("{0}")]
     Link(String),
+    /// An explicitly requested stylesheet optimization failed.
+    #[cfg(feature = "minify-css")]
+    #[doc(hidden)]
+    #[error(transparent)]
+    Css(#[from] crate::build::bundle::css::CssError),
 }
 
 impl BundleError {
@@ -78,6 +83,8 @@ impl BundleError {
             | Self::Parse { .. }
             | Self::JsonModule { .. }
             | Self::Link(_) => "SOFI0822",
+            #[cfg(feature = "minify-css")]
+            Self::Css(source) => source.diagnostic_code(),
         }
     }
 }

@@ -6,6 +6,6 @@ mod kit {
     }
 }
 
-fn main() {
+fn main() { use kit::notice as kit_notice;
     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icon="x" hx-post="/x";);
 }

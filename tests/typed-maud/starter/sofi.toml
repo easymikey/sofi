@@ -1,0 +1,2 @@
+[dependencies]
+starter-kit = { path = "kit", assets = ["notice-helper.js"] }

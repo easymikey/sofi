@@ -17,27 +17,18 @@ release = false
 name = "it"
 path = "main.rs"
 
-[features]
-maud = ["dep:maud", "sofi/maud", "sofi-compile-tests/maud"]
-askama = ["dep:askama", "sofi/askama", "sofi-compile-tests/askama"]
-leptos = ["sofi/leptos"]
-dioxus = ["sofi/dioxus"]
-
-[dependencies]
-askama = { workspace = true, features = ["derive"], optional = true }
-maud = { version = "0.27", optional = true }
-
 [dev-dependencies]
 insta.workspace = true
+maud = "0.27"
 quote.workspace = true
 rstest.workspace = true
 serde_json.workspace = true
-sofi = { workspace = true, features = ["pretty", "packages", "tooling"] }
+sofi = { workspace = true, features = ["maud", "build"] }
 sofi-compile-tests = { path = "compile" }
 sofi-test-common.workspace = true
 syn = { workspace = true, features = ["full", "visit"] }
 tempfile.workspace = true
-toml_edit = { workspace = true, features = ["display"] }
+toml.workspace = true
 
 [lints]
 workspace = true

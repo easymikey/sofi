@@ -3,6 +3,7 @@ import { LitElement, css, html } from 'lit';
 /**
  * A counter with two buttons.
  *
+ * @attr {string} name - Form field name for the current count.
  * @fires counter-change - Fired after each click, with the new count in `detail`.
  * @slot - The label before the count.
  * @csspart button - Each of the two buttons.
@@ -24,6 +25,10 @@ export class MyCounter extends LitElement {
     super();
     this.count = 0;
     this.step = 1;
+  }
+
+  get value() {
+    return this.count;
   }
 
   #change(delta) {

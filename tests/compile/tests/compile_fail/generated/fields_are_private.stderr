@@ -1,4 +1,4 @@
-error[E0616]: field `0` of struct `sofi_compile_tests::for_html::button::SlButton` is private
+error[E0616]: field `0` of struct `SlButton` is private
  --> tests/compile_fail/generated/fields_are_private.rs:5:29
   |
 5 |     let _ = SlButton::new().0;

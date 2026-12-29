@@ -1,4 +1,0 @@
-{"modules": [{"path": "x.js", "declarations": [
-    {"name": "XA", "customElement": true, "tagName": "x-a",
-     "attributes": [{"name": "label", "type": {"text": "string"}}, {"name": "open", "type": {"text": "boolean"}}]}
-]}]}

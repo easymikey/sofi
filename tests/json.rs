@@ -1,13 +1,14 @@
 /// The generated source, or the error text so a failure shows in the diff.
 fn generated() -> String {
-    crate::support::fixture_code::<sofi::Html>("json")
+    crate::support::fixture_code("json")
 }
 
 #[cfg(test)]
 mod tests {
-    use sofi_compile_tests::for_html::{
-        button_serde::{SlButtonSize, SlButtonType, SlButtonVariant},
+    use sofi_compile_tests::for_maud::{
+        button::SlButtonVariant,
         json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue},
+        numeric_json::{XScale, XScaleSteps},
     };
 
     use crate::json::generated;
@@ -57,29 +58,51 @@ mod tests {
     #[test]
     fn names_dropped_function_members() {
         assert!(
-            generated().contains(
-                "/// Leaves out the function members `run`, `done`: they only exist in JS."
-            )
+            generated()
+                .contains("Leaves out the function members `run`, `done`: they only exist in JS.")
         );
     }
 
     #[test]
-    fn serde_serializes_and_deserializes_generated_enums() {
-        let variant_json = serde_json::to_string(&SlButtonVariant::Danger).unwrap();
-        assert_eq!(variant_json, r#""danger""#);
-        let parsed_variant: SlButtonVariant = serde_json::from_str(&variant_json).unwrap();
-        assert_eq!(parsed_variant, SlButtonVariant::Danger);
+    fn json_attributes_keep_js_number_spelling_and_control_escapes() {
+        let list = XDataList {
+            first: "\u{8}\u{c}".to_owned(),
+            rest: vec![-0.0, 1.0, 1e-6, 1e-7, 1e20, 1e21, f64::INFINITY],
+        };
+        let json = r#"["\u0008\u000c",0,1,0.000001,1e-7,100000000000000000000,1e+21,null]"#;
+        assert_eq!(XData::new().list(list), XData::new().attr("list", json));
+    }
 
-        let unknown_variant: SlButtonVariant = serde_json::from_str(r#""custom""#).unwrap();
-        assert_eq!(unknown_variant, SlButtonVariant::Other("custom".to_owned()));
-        assert_eq!(serde_json::to_string(&unknown_variant).unwrap(), r#""custom""#);
+    #[test]
+    fn numeric_fallback_cannot_insert_an_extra_array_item() {
+        let steps = vec![XScaleSteps::Other("3,4".to_owned())];
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", r#"["3,4"]"#));
+    }
 
-        let type_json = serde_json::to_string(&SlButtonType::Submit).unwrap();
-        assert_eq!(type_json, r#""submit""#);
-        assert_eq!(serde_json::from_str::<SlButtonType>(&type_json).unwrap(), SlButtonType::Submit);
+    #[test]
+    fn numeric_fallback_keeps_unknown_strings_as_one_json_value() {
+        let raw =
+            ["future", "", "NaN", "true", "null", "+3", "01", "-.1", "1.", "2e+", "3]", "a\"\n\\"];
+        let json = serde_json::to_string(&raw).unwrap();
+        let steps = raw.map(|value| value.parse::<XScaleSteps>().unwrap()).to_vec();
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", json));
+    }
 
-        let size_json = serde_json::to_string(&SlButtonSize::V2_5).unwrap();
-        assert_eq!(size_json, r#""2.5""#);
-        assert_eq!(serde_json::from_str::<SlButtonSize>(&size_json).unwrap(), SlButtonSize::V2_5);
+    #[test]
+    fn numeric_fallback_preserves_valid_number_lexemes() {
+        let raw = ["0", "-0", "-23.50", "0.01e+7", "9E-8", "9007199254740993", "1e500"];
+        let steps = core::iter::once(XScaleSteps::V1)
+            .chain(raw.map(|value| XScaleSteps::Other(value.to_owned())))
+            .chain([XScaleSteps::V2])
+            .collect::<Vec<_>>();
+        let json = format!("[1,{},2]", raw.join(","));
+        assert_eq!(XScale::new().steps(steps), XScale::new().attr("steps", json));
+    }
+
+    #[test]
+    fn literal_enums_keep_unknown_names_on_round_trip() {
+        let variant = "custom".parse::<SlButtonVariant>().unwrap();
+        assert_eq!(variant, SlButtonVariant::Other("custom".to_owned()));
+        assert_eq!(variant.to_string(), "custom");
     }
 }

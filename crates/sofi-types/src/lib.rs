@@ -1,42 +1,26 @@
-//! Shared types of sofi.
-//!
-//! This crate is internal and makes no stability promise. Use the types
-//! through `sofi` or `sofi-core`, which re-export them.
+//! Internal types shared across `sofi` and `sofi-core`.
+#![cfg_attr(not(any(feature = "model", test)), no_std)]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
+#![cfg_attr(
+    not(test),
+    deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)
+)]
 
-#[cfg(any(feature = "model", feature = "htmx"))]
+#[cfg(any(feature = "model", feature = "htmx", not(test)))]
 extern crate alloc;
 
 /// Implements string-newtype accessors and standard conversion traits.
 macro_rules! impl_str_newtype {
-    (@str_traits $ty:ty) => {
+    (@display $ty:ty) => {
         impl core::fmt::Display for $ty {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 f.write_str(self.as_str())
             }
         }
-
-        impl AsRef<str> for $ty {
-            fn as_ref(&self) -> &str {
-                self.as_str()
-            }
-        }
-
-        impl core::borrow::Borrow<str> for $ty {
-            fn borrow(&self) -> &str {
-                self.as_str()
-            }
-        }
-
-        impl core::ops::Deref for $ty {
-            type Target = str;
-
-            fn deref(&self) -> &str {
-                self.as_str()
-            }
-        }
     };
-    (@parse_traits $ty:ty, err = $err:ty, parse = $parse:expr) => {
+    (@parse $ty:ty, err = $err:ty, parse = $parse:expr $(, from = $source:ty)?) => {
+        impl_str_newtype!(@display $ty);
+
         impl core::str::FromStr for $ty {
             type Err = $err;
 
@@ -45,23 +29,17 @@ macro_rules! impl_str_newtype {
             }
         }
 
-        impl TryFrom<&str> for $ty {
-            type Error = $err;
+        $(
+            impl TryFrom<$source> for $ty {
+                type Error = $err;
 
-            fn try_from(text: &str) -> Result<Self, $err> {
-                core::str::FromStr::from_str(text)
+                fn try_from(text: $source) -> Result<Self, $err> {
+                    text.parse()
+                }
             }
-        }
-
-        impl TryFrom<String> for $ty {
-            type Error = $err;
-
-            fn try_from(text: String) -> Result<Self, $err> {
-                core::str::FromStr::from_str(&text)
-            }
-        }
+        )?
     };
-    ($ty:ident, doc = $doc:literal) => {
+    ($ty:ident, $(err = $err:ty, parse = $parse:expr,)? doc = $doc:literal) => {
         impl $ty {
             #[doc = $doc]
             #[must_use]
@@ -69,16 +47,39 @@ macro_rules! impl_str_newtype {
                 &self.0
             }
         }
-        impl_str_newtype!(@str_traits $ty);
-    };
-    ($ty:ident, err = $err:ty, parse = $parse:expr, doc = $doc:literal) => {
-        impl_str_newtype!($ty, doc = $doc);
-        impl_str_newtype!(@parse_traits $ty, err = $err, parse = $parse);
+        $(impl_str_newtype!(@parse $ty, err = $err, parse = $parse, from = String);)?
     };
 }
 
-#[cfg(feature = "model")]
-pub mod cargo_toml;
+/// Maud API used by generated Rust bindings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MaudVersion {
+    /// Maud 0.27 with `Render`.
+    #[default]
+    V027,
+    /// Maud 0.28 with `ToHtml`.
+    V028,
+}
+
+impl MaudVersion {
+    const COMPILED: Self = if cfg!(all(feature = "maud-0-28", not(feature = "maud-0-27"))) {
+        Self::V028
+    } else {
+        Self::V027
+    };
+
+    /// Selects the in-process API, preferring 0.27 when both versions are enabled.
+    ///
+    /// # Examples
+    /// ```
+    /// let version = sofi_types::MaudVersion::compiled();
+    /// ```
+    #[must_use]
+    pub const fn compiled() -> Self {
+        Self::COMPILED
+    }
+}
+
 #[cfg(feature = "model")]
 pub mod codegen;
 #[cfg(feature = "model")]
@@ -91,11 +92,7 @@ pub mod exports;
 #[cfg(feature = "htmx")]
 pub mod htmx;
 #[cfg(feature = "model")]
-pub mod import_base;
-#[cfg(feature = "model")]
 pub mod integrity;
-#[cfg(feature = "model")]
-pub mod lint;
 #[cfg(feature = "model")]
 pub mod package_json;
 #[cfg(feature = "model")]
@@ -107,8 +104,10 @@ pub mod pin;
 #[cfg(feature = "model")]
 pub mod range;
 #[cfg(feature = "model")]
-pub mod reconcile;
+#[doc(hidden)]
+pub mod record;
 #[cfg(feature = "config")]
 pub mod registry_url;
+pub mod text;
 #[cfg(feature = "model")]
 pub mod validated;

@@ -1,14 +1,9 @@
-fn tag_enum(item: &syn::Item) -> Option<&syn::ItemEnum> {
-    let syn::Item::Enum(item) = item else { return None };
-    (item.ident == "Tag").then_some(item)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use quote::{ToTokens, quote};
-    use sofi::{Backend, Cache, Diagnostic, Elements, GeneratedModule, Html, Member, Pin, Pins};
+    use sofi::{Cache, Diagnostic, GeneratedModule, Member, Pin, Pins, maud::Elements};
     use sofi_test_common::fixture;
 
     fn fixture(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -21,8 +16,8 @@ mod tests {
         dir
     }
 
-    fn generate<B: Backend + Default>(dir: &Path) -> GeneratedModule {
-        Elements::<B>::new(dir.join("custom-elements.json")).types(dir).generate().unwrap()
+    fn generate(dir: &Path) -> GeneratedModule {
+        Elements::new(dir.join("custom-elements.json")).types(dir).generate().unwrap()
     }
 
     /// Compile and run a caller of the generated public API, without rendering markup.
@@ -37,32 +32,29 @@ mod tests {
         };
         fixture::write(&main, program.to_string()).unwrap();
         let executable = dir.path().join("caller");
-        let compiled = fixture::rustc().arg(&main).arg("-o").arg(&executable).output().unwrap();
+        let compiled = crate::support::with_maud(fixture::rustc())
+            .arg(&main)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
         assert!(compiled.status.success(), "{}", String::from_utf8(compiled.stderr).unwrap());
         let output = fixture::run_binary(&executable).unwrap();
         assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
-    }
-
-    fn public_tags(generated: &GeneratedModule) -> Vec<String> {
-        syn::parse_file(&generated.to_string())
-            .unwrap()
-            .items
-            .iter()
-            .find_map(crate::cem_definitions::tag_enum)
-            .expect("generated Tag enum")
-            .variants
-            .iter()
-            .map(|variant| variant.ident.to_string())
-            .collect()
     }
 
     const SCOPED_FIXTURE: &str = "fixtures/cem/scoped";
 
     #[test]
     fn qualified_registration_keeps_own_and_inherited_declaration_scopes() {
-        let generated = generate::<Html>(Path::new(SCOPED_FIXTURE));
+        let generated = generate(Path::new(SCOPED_FIXTURE));
         assert_eq!(generated.diagnostics, []);
-        assert_eq!(public_tags(&generated), ["XWidget"]);
+        assert_eq!(
+            Elements::new(Path::new(SCOPED_FIXTURE).join("custom-elements.json"))
+                .selected_module_specifiers()
+                .unwrap(),
+            ["register.js"]
+        );
         run(
             &generated,
             quote! {
@@ -70,27 +62,67 @@ mod tests {
                 assert_eq!(Mode::Shared.as_str(), "shared");
                 assert_eq!(Detail { count: 3.0 }.count, 3.0);
                 assert!(BaseDetail { inherited: true }.inherited);
-                assert_eq!(Tag::XWidget.name(), "x-widget");
-                assert_eq!(XWidget::MODULE, "register.js");
-                assert_eq!(module_imports(&[Tag::XWidget]), ["register.js"]);
             },
         );
     }
 
-    #[cfg(all(feature = "leptos", feature = "dioxus"))]
-    #[rstest::rstest]
-    #[case::leptos(generate::<sofi::leptos::Leptos>)]
-    #[case::dioxus(generate::<sofi::dioxus::Dioxus>)]
-    fn client_properties_keep_their_declaration_scopes(
-        #[case] generate: fn(&Path) -> GeneratedModule,
-    ) {
-        let generated = generate(Path::new(SCOPED_FIXTURE));
+    #[test]
+    fn lazy_fields_keep_the_scope_where_their_types_were_written() {
+        let dir = fixture(
+            r#"{"modules":[{"path":"entry.js","declarations":[{
+                "name":"Widget", "customElement":true, "tagName":"x-widget",
+                "attributes":[{"name":"config", "type":{
+                    "text":"{ value: Choice, local: Local['value'] }",
+                    "references":[{"name":"Choice", "module":"public.js"}]
+                }}],
+                "events":[{"name":"submit", "type":{"text":"CustomEvent<{ count: Count }>"}}]
+            }]}, {"path":"extra.js", "declarations":[]}]}"#,
+            &[
+                ("entry.d.ts", "type Choice = string; export type Local = { value: Choice };"),
+                ("public.d.ts", "export type Choice = number;"),
+                ("extra.d.ts", "export type Count = number;"),
+            ],
+        );
+        let generated = Elements::new(dir.path().join("custom-elements.json"))
+            .types(dir.path())
+            .generate()
+            .unwrap();
         assert_eq!(generated.diagnostics, []);
-        let source = generated.to_string();
-        assert!(source.contains("pub fn value(&self) -> Result<bool, wasm_bindgen::JsValue>"));
-        assert!(source.contains("pub fn base_value(&self) -> Result<f64, wasm_bindgen::JsValue>"));
-        assert!(source.contains("pub struct Detail {\n    pub count: f64,"));
-        assert!(source.contains("pub struct BaseDetail {\n    pub inherited: bool,"));
+        run(
+            &generated,
+            quote! {
+                let _widget = XWidget::new().config(XWidgetConfig {
+                    value: 2.0,
+                    local: String::new(),
+                });
+                let _detail = XWidgetSubmitDetail { count: 1.0 };
+            },
+        );
+    }
+
+    #[test]
+    fn indexing_a_union_preserves_distinct_tuple_arms() {
+        let dir = fixture(
+            r#"{"modules":[{"path":"entry.js","declarations":[{
+                "name":"Widget", "customElement":true, "tagName":"x-widget",
+                "attributes":[
+                    {"name":"forward", "type":{"text":"(['a,false:false:s:b'] | ['a','b'])['length']"}},
+                    {"name":"reverse", "type":{"text":"(['a','b'] | ['a,false:false:s:b'])['length']"}}
+                ]
+            }]}]}"#,
+            &[],
+        );
+        let generated = generate(dir.path());
+        assert_eq!(generated.diagnostics, []);
+        run(
+            &generated,
+            quote! {
+                assert_eq!(XWidgetForward::V1.as_str(), "1");
+                assert_eq!(XWidgetForward::V2.as_str(), "2");
+                assert_eq!(XWidgetReverse::V2.as_str(), "2");
+                assert_eq!(XWidgetReverse::V1.as_str(), "1");
+            },
+        );
     }
 
     #[test]
@@ -108,7 +140,7 @@ mod tests {
                 ("chunk.d.ts", "type Color = 'red' | 'blue';\nexport { Color as r };\n"),
             ],
         );
-        let generated = generate::<Html>(dir.path());
+        let generated = generate(dir.path());
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
@@ -144,7 +176,7 @@ mod tests {
                 ),
             ],
         );
-        let generated = generate::<Html>(dir.path());
+        let generated = generate(dir.path());
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
@@ -172,7 +204,7 @@ mod tests {
                 ("public.d.ts", "export type Color = 'public';\n"),
             ],
         );
-        let generated = generate::<Html>(dir.path());
+        let generated = generate(dir.path());
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
@@ -235,7 +267,7 @@ mod tests {
             .enumerate()
             .map(|(i, (source, sri))| cached_type_package(&cache, i + 1, sri, &source))
             .collect();
-        Elements::<Html>::new(dir.path().join("custom-elements.json"))
+        Elements::new(dir.path().join("custom-elements.json"))
             .types(dir.path())
             .cache(cache)
             .pins(pins)
@@ -273,15 +305,18 @@ mod tests {
     #[test]
     fn unqualified_definitions_are_local_and_invalid_references_are_not_guessed() {
         let generated =
-            Elements::<Html>::new("fixtures/cem/unqualified-definitions.json").generate().unwrap();
+            Elements::new("fixtures/cem/unqualified-definitions.json").generate().unwrap();
         assert_eq!(generated.diagnostics, []);
-        assert_eq!(public_tags(&generated), ["XLocal"]);
+        assert_eq!(
+            Elements::new("fixtures/cem/unqualified-definitions.json")
+                .selected_module_specifiers()
+                .unwrap(),
+            ["local.js"]
+        );
         run(
             &generated,
             quote! {
                 let _local = XLocal::new().local(true);
-                assert_eq!(Tag::XLocal.name(), "x-local");
-                assert_eq!(module_imports(&[Tag::XLocal]), ["local.js"]);
             },
         );
     }
@@ -302,16 +337,18 @@ mod tests {
             ]}"#,
             &[],
         );
-        let generated = generate::<Html>(dir.path());
+        let generated = generate(dir.path());
         assert_eq!(generated.diagnostics, []);
-        assert_eq!(public_tags(&generated), ["XExplicit"]);
+        assert_eq!(
+            Elements::new(dir.path().join("custom-elements.json"))
+                .selected_module_specifiers()
+                .unwrap(),
+            ["register.js"]
+        );
         run(
             &generated,
             quote! {
                 let _explicit = XExplicit::new();
-                assert_eq!(Tag::XExplicit.name(), "x-explicit");
-                assert_eq!(XExplicit::MODULE, "register.js");
-                assert_eq!(module_imports(&[Tag::XExplicit]), ["register.js"]);
             },
         );
     }
@@ -319,7 +356,7 @@ mod tests {
     #[test]
     fn invalid_and_conflicting_definitions_use_existing_diagnostics() {
         let generated =
-            Elements::<Html>::new("fixtures/cem/conflicting-definitions.json").generate().unwrap();
+            Elements::new("fixtures/cem/conflicting-definitions.json").generate().unwrap();
         assert_eq!(generated.diagnostics.len(), 2);
         assert!(
             generated.diagnostics.contains(&Diagnostic::InvalidTag {
@@ -337,22 +374,32 @@ mod tests {
             "{:?}",
             generated.diagnostics
         );
-        assert_eq!(public_tags(&generated), ["XShared"]);
+        assert_eq!(
+            Elements::new("fixtures/cem/conflicting-definitions.json")
+                .selected_module_specifiers()
+                .unwrap(),
+            ["first.js"]
+        );
         run(
             &generated,
             quote! {
                 let _shared = XShared::new().first(true);
-                assert_eq!(XShared::MODULE, "first.js");
-                assert_eq!(module_imports(&[Tag::XShared]), ["first.js"]);
             },
         );
     }
 
     #[test]
     fn chunked_package_root_paths_and_hashed_chunk_reexports_generate_attribute_enums() {
-        let generated = Elements::<Html>::new("fixtures/chunked-package/dist/custom-elements.json")
-            .generate()
-            .unwrap();
+        let elements = Elements::new("fixtures/chunked-package/dist/custom-elements.json");
+        assert_eq!(
+            elements.selected_module_specifiers().unwrap(),
+            [
+                "@acme/wc/components/button/define",
+                "@acme/wc/components/checkbox/define",
+                "@acme/wc/components/select/define",
+            ]
+        );
+        let generated = elements.generate().unwrap();
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
@@ -364,13 +411,6 @@ mod tests {
                     .r#type(ButtonType::Submit);
                 let _cell = AcmeCheckbox::new().shape(CheckboxShape::Circle);
                 let _input = AcmeSelect::new().color(InputColor::DarkFixed);
-                assert_eq!(AcmeButton::MODULE, "@acme/wc/components/button/define");
-                assert_eq!(AcmeCheckbox::MODULE, "@acme/wc/components/checkbox/define");
-                assert_eq!(AcmeSelect::MODULE, "@acme/wc/components/select/define");
-                assert_eq!(
-                    module_imports(&[Tag::AcmeButton]),
-                    ["@acme/wc/components/button/define"]
-                );
             },
         );
     }

@@ -1,12 +1,16 @@
-//! Gather inputs and carry out a plan's effects through `sofi_fs`.
+//! Gather inputs, bound reads, stage outputs, and carry out plan effects.
+pub(crate) mod bounded;
+pub(crate) mod output;
 pub(crate) mod read;
+pub(crate) mod stage;
+pub(crate) mod watch;
 pub(crate) mod write;
 
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 use std::path::{Path, PathBuf};
 
 /// Walk a LIFO frontier of directory batches without copying pending siblings.
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 pub(crate) fn depth_first<T, E>(
     root: &Path,
     mut visit: impl FnMut(PathBuf) -> Result<(Vec<PathBuf>, T), E>,
@@ -23,13 +27,13 @@ pub(crate) fn depth_first<T, E>(
     })
 }
 
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 struct Frame {
     pending: Vec<PathBuf>,
     parent: Option<Box<Frame>>,
 }
 
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 fn next_path(frame: &mut Frame) -> Option<PathBuf> {
     while frame.pending.is_empty() {
         *frame = *frame.parent.take()?;
@@ -37,7 +41,7 @@ fn next_path(frame: &mut Frame) -> Option<PathBuf> {
     frame.pending.pop()
 }
 
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 fn descend(frame: &mut Frame, children: Vec<PathBuf>) {
     if children.is_empty() {
         return;

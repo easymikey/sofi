@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi_compile_tests::for_html::{
-        button::{Html, SlButton, SlButtonVariant},
+    use sofi_compile_tests::for_maud::{
+        button::{SlButton, SlButtonVariant},
         reserved,
     };
     use sofi_test_common::fixture;
@@ -19,6 +19,27 @@ mod tests {
             format!("<form>{save}</form>"),
             r#"<form><sl-button variant="primary" disabled id="save">Save</sl-button></form>"#
         );
+    }
+
+    #[rstest]
+    #[case::overwrite_in_place(
+        SlButton::new().id("old").title("keep").attr("ID", "new"),
+        SlButton::new().id("new").title("keep")
+    )]
+    #[case::remove_flag(
+        SlButton::new().attr("DiSaBlEd", "").disabled(false),
+        SlButton::new()
+    )]
+    #[case::merge_classes(
+        SlButton::new().attr("CLASS", "a").add_class("b"),
+        SlButton::new().attr("CLASS", "a b")
+    )]
+    fn matches_attribute_names_case_insensitively_for_ascii(
+        #[case] actual: SlButton,
+        #[case] expected: SlButton,
+    ) {
+        assert_eq!(actual, expected);
+        assert_ne!(SlButton::new().attr("É", 1).attr("é", 2), SlButton::new().attr("É", 2));
     }
 
     #[test]
@@ -77,25 +98,24 @@ mod tests {
     #[test]
     fn elements_nest_and_mix_with_text() {
         let badge = SlButton::new().disabled(true).children("3");
-        let outer = SlButton::new().children([Html::from("Inbox <"), badge.clone().into()]);
+        let outer = SlButton::new().children(maud::html! { ("Inbox <") (badge) });
         assert_eq!(
             outer.to_string(),
             "<sl-button>Inbox &lt;<sl-button disabled>3</sl-button></sl-button>"
         );
         assert_eq!(
-            SlButton::new().children(badge.clone()).to_string(),
+            SlButton::new().children(&badge).to_string(),
             "<sl-button><sl-button disabled>3</sl-button></sl-button>"
         );
         assert_eq!(
-            SlButton::new().children([badge.clone(), badge]).to_string(),
+            SlButton::new().children(maud::html! { (badge) (badge) }).to_string(),
             "<sl-button><sl-button disabled>3</sl-button><sl-button disabled>3</sl-button></sl-button>"
         );
     }
 
     #[test]
-    fn no_parts_is_the_default_content() {
-        assert_eq!(Html::from(<[Html; 0]>::default()), Html::default());
-        assert_eq!(Html::from([Html::from("a")]), Html::from("a"));
+    fn empty_markup_clears_previous_children() {
+        assert_eq!(SlButton::new().children("old").children(maud::html! {}), SlButton::new());
     }
 
     #[test]
@@ -159,20 +179,24 @@ mod tests {
             {"name":"XWidget","customElement":true,"tagName":"x-widget","attributes":[
                 {"name":"class","type":{"text":"string"}},
                 {"name":"map-if","type":{"text":"string"}},
+                {"name":"write-open","type":{"text":"string"}},
                 {"name":"add-class","type":{"text":"string"}}
             ]}]}]}"#,
         )
         .unwrap();
-        let generated = sofi::html::Elements::new(&manifest).generate().unwrap().to_string();
-        let normalized = generated.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(normalized.contains("pub fn class(self, class: impl OptStr) -> Self"));
-        assert!(normalized.contains("pub fn map_if_2(self, map_if_2: impl OptStr) -> Self"));
-        assert!(normalized.contains("pub fn add_class_2(self, add_class_2: impl OptStr) -> Self"));
-        assert!(normalized.contains("__sofi_globals!( XWidget; opt_str : OptStr; text :"));
-        assert!(normalized.contains("pub fn add_class(mut self, class : impl $opt_str) -> Self"));
-        assert!(normalized.contains("pub fn map_if(self, condition : bool"));
-        assert!(!normalized.contains("pub fn when("));
-        assert!(!normalized.contains("pub fn when_some"));
+        let generated = sofi::maud::Elements::new(&manifest).generate().unwrap().to_string();
+        let signatures = [
+            quote::quote!(pub fn class(self, class: impl OptStr) -> Self),
+            quote::quote!(pub fn map_if_2(self, map_if_2: impl OptStr) -> Self),
+            quote::quote!(pub fn add_class_2(self, add_class_2: impl OptStr) -> Self),
+            quote::quote!(pub fn write_open_2(self, write_open_2: impl OptStr) -> Self),
+        ];
+        assert!(signatures.iter().all(|sig| generated.contains(&sig.to_string())));
+        assert!(generated.contains("__sofi_globals ! (XWidget ; opt_str : OptStr ; text :"));
+        assert!(generated.contains("pub fn add_class (mut self , class : impl $ opt_str) -> Self"));
+        assert!(generated.contains("pub fn map_if (self , condition : bool"));
+        assert!(!generated.contains("pub fn when "));
+        assert!(!generated.contains("pub fn when_some"));
     }
 
     #[test]
@@ -204,18 +228,13 @@ mod tests {
     }
 
     #[test]
-    fn html_from_iter_handles_many_parts_and_escapes_utf8_text() {
-        let parts = [
-            Html::from("café & <tea> "),
-            Html::from("'\"ok\"' "),
-            SlButton::new().disabled(true).into(),
-            Html::from(" финал"),
-        ];
-        let combined: Html = parts.into_iter().collect();
-        assert_eq!(
-            SlButton::new().children(combined).to_string(),
-            "<sl-button>café &amp; &lt;tea&gt; &#39;&quot;ok&quot;&#39; <sl-button disabled></sl-button> финал</sl-button>",
-        );
+    fn composed_children_escape_utf8_text_once() {
+        let text = "café & <tea> '\"ok\"' ";
+        let badge = SlButton::new().disabled(true);
+        let body = maud::html! { (text) (badge) (" финал") };
+        let expected =
+            maud::PreEscaped(format!("café &amp; &lt;tea&gt; '&quot;ok&quot;' {badge} финал"));
+        assert_eq!(SlButton::new().children(body), SlButton::new().children(expected));
     }
 
     #[test]
@@ -239,11 +258,11 @@ mod tests {
             }]}]}"#,
         )
         .unwrap();
-        let generated = sofi::html::Elements::new(&manifest).generate().unwrap().to_string();
+        let generated = sofi::maud::Elements::new(&manifest).generate().unwrap().to_string();
         assert!(syn::parse_str::<syn::File>(&generated).is_ok(), "{generated}");
         let (_, call) =
-            generated.rsplit_once("__sofi_globals!(").expect("XSlot __sofi_globals! invocation");
-        let (invocation, _) = call.split_once(");").expect("closing __sofi_globals!");
+            generated.rsplit_once("__sofi_globals ! (").expect("XSlot __sofi_globals! invocation");
+        let (invocation, _) = call.split_once(") ;").expect("closing __sofi_globals!");
         let tokens: Vec<&str> = invocation
             .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
             .filter(|token| !token.is_empty())

@@ -1,11 +1,8 @@
 error[E0277]: `Notice` is missing required prop `icon`
-  --> tests/ui/missing_prop.rs:10:13
+  --> tests/ui/missing_prop.rs:10:59
    |
 10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice { "x" });
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^
-   |             |                                             |
-   |             |                                             required by a bound introduced by this call
-   |             set it with `icon=...`
+   |                                                           ^^^ set it with `icon=...`
    |
 help: the trait `__NoticeHasS0<&str>` is not implemented for `__NoticeUnset`
   --> tests/ui/missing_prop.rs:3:5
@@ -17,9 +14,9 @@ help: the trait `__NoticeHasS0<T>` is implemented for `__NoticeSet<T>`
    |
  3 |     #[kitgen::component]
    |     ^^^^^^^^^^^^^^^^^^^^
-note: required for `Notice<'_>` to implement `Render`
+note: required by a bound in `Notice::<'a, __S0, __D1>::__sofi_into_render`
   --> tests/ui/missing_prop.rs:3:5
    |
  3 |     #[kitgen::component]
-   |     ^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Notice::<'a, __S0, __D1>::__sofi_into_render`
    = note: this error originates in the attribute macro `kitgen::component` (in Nightly builds, run with -Z macro-backtrace for more info)

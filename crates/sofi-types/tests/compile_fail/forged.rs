@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use sofi_types::{
     element::TagName,
-    exports::{ExportSubpath, PackagePath},
+    exports::PackagePath,
     integrity::Integrity,
-    package_json::{CaseFoldedPath, Dependencies},
+    package_json::Dependencies,
     package_name::{PackageName, PackageScope},
     pin::Pins,
     registry_url::{RedactedUrl, RegistryUrl, TarballUrl},
@@ -18,27 +18,19 @@ fn scope() -> PackageScope {
     PackageScope("@lit".into())
 }
 
-fn subpath() -> ExportSubpath {
-    ExportSubpath(".".into())
-}
-
 fn shipped() -> PackagePath {
     PackagePath("index.js".into())
-}
-
-fn folded() -> CaseFoldedPath {
-    CaseFoldedPath("dist".to_owned())
 }
 
 fn tag() -> TagName {
     TagName("my-tag".into())
 }
 
-fn registry(url: Box<url::Url>) -> RegistryUrl {
+fn registry(url: std::borrow::Cow<'static, str>) -> RegistryUrl {
     RegistryUrl(url)
 }
 
-fn tarball(url: Box<url::Url>) -> TarballUrl {
+fn tarball(url: Box<str>) -> TarballUrl {
     TarballUrl(url)
 }
 

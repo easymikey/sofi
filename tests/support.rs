@@ -1,55 +1,68 @@
-#[cfg(any(feature = "dioxus", feature = "leptos"))]
-use std::path::Path;
-use std::{fmt::Debug, str::FromStr};
+use std::{fmt::Debug, path::Path, process::Command, str::FromStr};
 
-use sofi::{Backend, Codegen, Elements};
+use sofi::maud::Elements;
+use sofi_test_common::fixture;
 
-pub(crate) type Layout<E> = fn(&'static str, E) -> Codegen;
-
-/// Each text parsed as a `T`, such as a `TagGlob` or a `RenameRule`; a text that does not parse fails the test.
+/// Each text parsed as a `T`, such as a `TagGlob`; a text that does not parse fails the test.
 pub(crate) fn parsed<T: FromStr<Err: Debug>, const N: usize>(texts: [&str; N]) -> [T; N] {
     texts.map(|text| text.parse().unwrap())
 }
 
-/// The fixture `name` (without `.json`) as backend `B` describes it; the generated header names this path.
-pub(crate) fn fixture<B: Backend + Default>(name: &str) -> Elements<B> {
-    Elements::new(format!("fixtures/{name}.json"))
-}
-
-/// The `B`-backend code for `elements`, else the error text.
-pub(crate) fn code<B: Backend + Default>(elements: &Elements<B>) -> String {
+/// Returns the generated Maud bindings or the generation error text.
+pub(crate) fn code(elements: &Elements) -> String {
     elements
         .generate()
         .map(|generated| generated.to_string())
         .unwrap_or_else(|errors| errors.to_string())
 }
 
-/// The `B`-backend code for the fixture `name`.
-pub(crate) fn fixture_code<B: Backend + Default>(name: &str) -> String {
-    code(&fixture::<B>(name))
+pub(crate) fn fixture_code(name: &str) -> String {
+    Elements::new(format!("fixtures/{name}.json")).generate().unwrap().to_string()
 }
 
-#[cfg(any(feature = "dioxus", feature = "leptos"))]
-pub(crate) fn components(text: &str) -> &str {
-    let (_, module) = text.split_once("pub mod components {").unwrap();
-    module.split_once("\n}\n").unwrap().0
+/// Check the generated public types by name, independently of source formatting.
+pub(crate) fn assert_fields(code: &str, expected: &[(&str, &str, &str)]) {
+    let file = syn::parse_file(code).unwrap();
+    let structs: Vec<_> = file.items.iter().filter_map(public_struct).collect();
+    for &(name, member, ty) in expected {
+        let item = structs.iter().find(|item| item.ident == name).unwrap();
+        let field = item
+            .fields
+            .iter()
+            .find(|field| field.ident.as_ref().is_some_and(|id| id == member))
+            .unwrap();
+        assert!(matches!(field.vis, syn::Visibility::Public(_)));
+        assert!(
+            matches!(&field.ty, syn::Type::Path(path) if path.path.is_ident(ty)),
+            "{name}.{member} should be {ty}"
+        );
+    }
 }
 
-/// Compare standalone layouts after rustfmt, but snapshot the include! source
-/// and require its multiline macro bodies to survive in the standalone files.
-#[cfg(any(feature = "dioxus", feature = "leptos"))]
-pub(crate) fn shoelace_components<B: Backend + Default + 'static>(markup: &str) -> String {
-    let elements = || fixture::<B>("shoelace-2.20.1");
-    let included = elements().generate().unwrap().to_string();
-    let file = Codegen::file("elements.rs", elements()).output().unwrap();
-    let modules = Codegen::modules("elements", elements()).output().unwrap();
-    let standalone = components(&file.files[Path::new("elements.rs")]);
-    let split = components(&modules.files[Path::new("elements/mod.rs")]);
-    assert_eq!(standalone, split);
-    let start = format!("\n        {markup} {{\n");
-    let original = components(&included);
-    assert!(original.contains(&start));
-    let body = |part| str::split_once(part, "\n        }").unwrap().0;
-    assert!(original.split(&start).skip(1).map(body).eq(split.split(&start).skip(1).map(body)));
-    original.to_owned()
+fn public_struct(item: &syn::Item) -> Option<&syn::ItemStruct> {
+    let syn::Item::Struct(item) = item else { return None };
+    matches!(item.vis, syn::Visibility::Public(_)).then_some(item)
+}
+
+// Cargo can place each dependency in its own directory, even within a single profile.
+pub(crate) fn with_maud(mut command: Command) -> Command {
+    let output = fixture::maud_artifacts().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
+    let messages = String::from_utf8(output.stdout).unwrap();
+    command.args(messages.lines().filter_map(compiler_arg));
+    command
+}
+
+fn compiler_arg(message: &str) -> Option<String> {
+    let artifact: serde_json::Value = serde_json::from_str(message).unwrap();
+    let target = &artifact["target"];
+    if artifact["reason"] != "compiler-artifact" || target["kind"][0] == "custom-build" {
+        return None;
+    }
+    let file = artifact["filenames"][0].as_str().unwrap();
+    if target["name"] == "maud" {
+        return Some(format!("--extern=maud={file}"));
+    }
+    let dir = Path::new(file).parent().unwrap();
+    Some(format!("-Ldependency={}", dir.display()))
 }

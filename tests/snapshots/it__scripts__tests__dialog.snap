@@ -1,5 +1,0 @@
----
-source: tests/scripts.rs
-expression: "pinned.join(\"\\n\")"
----
-    pub const MODULE: &str = "@shoelace-style/shoelace/dist/components/dialog/dialog.js";

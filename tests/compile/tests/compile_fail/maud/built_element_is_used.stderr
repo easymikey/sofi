@@ -1,4 +1,4 @@
-error: unused `sofi_compile_tests::for_maud::button::SlButton` that must be used
+error: unused `SlButton` that must be used
  --> tests/compile_fail/maud/built_element_is_used.rs:6:5
   |
 6 |     SlButton::new().disabled(true);

@@ -1,0 +1,17 @@
+{
+  "modules": [{
+    "path": "button.js",
+    "declarations": [{
+      "name": "UiButton",
+      "customElement": true,
+      "tagName": "ui-button",
+      "attributes": [
+        { "name": "label", "type": { "text": "string" } },
+        { "name": "tab-index", "type": { "text": "number" } },
+        { "name": "disabled", "type": { "text": "boolean" } },
+        { "name": "variant", "type": { "text": "'primary' | 'danger' | '2x'" } }
+      ],
+      "slots": [{ "name": "" }, { "name": "prefix" }]
+    }]
+  }]
+}

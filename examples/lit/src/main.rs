@@ -1,22 +1,17 @@
 use axum::{Router, routing::get};
-use maud::{DOCTYPE, Markup, PreEscaped, html};
-use tower_http::services::ServeDir;
 
-mod ui {
-    #![allow(dead_code)]
-    include!(concat!(env!("OUT_DIR"), "/elements.rs"));
-}
+sofi::slay!();
+use slay::*;
 
-use ui::{
-    MyCard, MyCardStyle, MyCounter, MyCounterEvent, Tag, import_map_markup, script_tags_markup,
-};
-
-async fn page() -> Markup {
-    // the typed event name, so a rename in the manifest breaks the build here
+async fn page() -> maud::Markup {
+    // Typed event names make a rename in the manifest break the build here.
     let change_event = MyCounterEvent::CounterChange.as_str();
-    let counter_script = format!(
+    let close_event = MyCardEvent::CardClose.as_str();
+    let script = format!(
         "document.getElementById('clicks').addEventListener('{change_event}', (event) => \
-         document.getElementById('log').textContent = `count is ${{event.detail.count}}`);"
+         document.getElementById('log').textContent = `count is ${{event.detail.count}}`);\n\
+         document.getElementById('closable').addEventListener('{close_event}', (event) => \
+         event.currentTarget.remove());"
     );
     html! {
         (DOCTYPE)
@@ -24,23 +19,20 @@ async fn page() -> Markup {
             head {
                 meta charset="utf-8";
                 title { "sofi and Lit" }
-                (import_map_markup())
-                (script_tags_markup(&[Tag::MyCard, Tag::MyCounter]))
+                (slay::head())
                 style { "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }" }
             }
             body {
                 h1 { "sofi and Lit" }
-                (MyCard::new().heading("Counter")
-                    .children(html! {
-                        (MyCounter::new().id("clicks").step(2).children(html! { "Clicks" }))
-                        p id="log" { "click a button" }
-                    })
-                    .footer(MyCounter::new().count(5).children(html! { "Footer slot" })))
-                (MyCard::new().heading("Closable")
-                    .closable(true)
-                    .style(MyCardStyle::new().padding("2rem"))
-                    .children(html! { "Padding comes from a typed custom property." }))
-                script { (PreEscaped(counter_script)) }
+                my-card heading="Counter" {
+                    my-counter id="clicks" step=(2) { "Clicks" }
+                    p id="log" { "click a button" }
+                    my-counter slot="footer" count=(5) { "Footer slot" }
+                }
+                my-card id="closable" heading="Closable" closable style={ --my-card-padding: "2rem"; } {
+                    "Padding comes from a typed custom property."
+                }
+                script { (PreEscaped(script)) }
             }
         }
     }
@@ -48,10 +40,7 @@ async fn page() -> Markup {
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    let app = Router::new().route("/", get(page)).nest_service(
-        "/vendor",
-        ServeDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/static/vendor")),
-    );
+    let app = Router::new().route("/", get(page)).merge(slay::router());
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
     let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await?;
     println!("http://{}", listener.local_addr()?);

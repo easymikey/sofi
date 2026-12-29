@@ -2,14 +2,10 @@
 
 mod binstall;
 mod cargo_bundle;
+#[cfg(test)]
 mod cli;
 mod cli_build;
 mod cli_docs;
-mod new;
-mod npm;
-mod path_dependency;
-mod registry_add;
 #[cfg(test)]
-mod registry_set;
+mod npm;
 mod support;
-mod sync_and_bundle;

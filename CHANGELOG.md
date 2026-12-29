@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+## [0.8.0] - 2026-12-29
+
+### Breaking
+
+- **maud:** Replace `sofi::ui!(...)` with `sofi::slay!()` / `sofi::slay!(pub)` (`slay::head()`, `slay::styles()`, `slay::scripts()`, `slay::router()`, `use slay::*;`) and resolve hyphenated local component tags 1-to-1 (`page-shell` -> `page_shell`).
+- **maud:** Replace `SlotText` with `Slot`, remove runtime `Attrs::apply` in favor of compile-time `attrs=(attrs)` on native and generated custom elements, and drop the `askama` backend.
+- **config & cli:** Use `sofi.toml` (`[build]` + flat `[dependencies]`) with a versioned sibling `sofi.lock`, drop `.npmrc` and `toml_edit`, and replace nested CLI commands with `init`, `add`, `remove`, `update`, `fetch`, `build`, and `why`.
+- **build & codegen:** Fold `sofi-fs` into `sofi`, use `sofi::build::{sync, sync_axum, sync_bundle}` and `Elements::new` / `Codegen::{run, output}`, and remove `sofi::assets`.
+
+### Features
+
+- **maud:** Support Maud 0.27 and 0.28 (`maud-0-28`) with unified `Html`, `ToHtml`, `html_lazy!`, `display`, `render_fn`, `json_script`, and `sse::event`.
+- **maud:** Infer `#[derive(Props)]` on `*Props` and destructured struct patterns, auto-convert `String` / `Cow<'_, str>` / `Slot<'_>`, pass `prop={ ... }` markup blocks, lower string literals on generated union attributes (`variant="danger"`), and emit `rust-analyzer` completion hints.
+- **bundle & cli:** Bundle ESM and optional Lightning CSS (`minify-css`) in Rust with pre-compressed `.gz` assets, `Secret<T>` credentials, and Graviola + OS trust roots.
+
+### Performance & Fixes
+
+- Trim build dependencies (`miniz_oxide`, no `proc-macro-crate` / `thiserror` / `strsim` / `wildmatch` on default path), prune unused ESM exports, minify Lit `css` templates, keep `sse-swap` independent from `hx-trigger`, skip disabled custom controls in HTMX, and silence unused-helper warnings under `#![deny(unused_imports)]`.
 
 ## [0.7.0] - 2026-12-22
 
@@ -113,6 +132,10 @@
 - **cli:** Add `init`, `add`, `update`, `remove`, `prune`, `pins`, `why`, `fetch`, and `vendor` with SHA-512 pins and `.npmrc` tokens
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/easymikey/sofi/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/easymikey/sofi/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/easymikey/sofi/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/easymikey/sofi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/easymikey/sofi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0

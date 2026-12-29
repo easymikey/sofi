@@ -1,0 +1,5 @@
+{"modules": [{"path": "scale.js", "declarations": [
+  {"name": "XScale", "customElement": true, "tagName": "x-scale", "attributes": [
+    {"name": "steps", "type": {"text": "Array<1 | 2>"}}
+  ]}
+]}]}

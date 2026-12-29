@@ -1,79 +1,106 @@
-//! Runs `sofi build` for build-script delegation.
+//! Both build scripts and committed builds use the same generator.
 
 use std::{
-    collections::BTreeSet,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-use miette::MietteDiagnostic;
-use sofi_core::{cli::Build, report::ExitStatus};
+use sofi::{
+    build::{BuildError, OutputMode, sync_bundle},
+    cli_files::unchanged,
+};
 
-use crate::{presentation::Presentation, terminal};
+use crate::{
+    cli::Build,
+    dependencies,
+    error::Error,
+    presentation::Output,
+    shell::{commit::at, is_offline_env},
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RerunOutput {
-    Silent,
-    CargoDirectives,
-}
-
-fn rerun_output(emit: bool) -> RerunOutput {
-    if emit { RerunOutput::CargoDirectives } else { RerunOutput::Silent }
-}
-
-pub(crate) fn run(args: &Build, output: Presentation) -> ExitCode {
-    match execute(args, &mut io::stdout().lock()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(diag) => {
-            terminal::diagnostic(output, diag.as_ref());
-            ExitCode::from(ExitStatus::Error)
-        }
-    }
-}
-
-fn execute(args: &Build, stdout: &mut impl Write) -> Result<(), Box<MietteDiagnostic>> {
-    let out_dir = resolve_out_dir(args).ok_or_else(|| {
-        Box::new(
-            MietteDiagnostic::new("OUT_DIR is not set and --out-dir was not passed")
-                .with_code("SOFI0507")
-                .with_help("Pass --out-dir <DIR> or run under Cargo with OUT_DIR set."),
+pub(crate) fn run(
+    args: &Build,
+    output: Output,
+    stdout: &mut impl Write,
+) -> Result<ExitCode, Error> {
+    let destination = args
+        .out_dir
+        .clone()
+        .or_else(|| std::env::var_os("OUT_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from))
+        .unwrap_or_else(|| args.workspace.join("sofi-out"));
+    let scratch =
+        args.output.check.then(tempfile::tempdir).transpose().map_err(at(&destination))?;
+    let out = scratch.as_ref().map(tempfile::TempDir::path).unwrap_or(&destination);
+    let mode = if args.axum { OutputMode::Axum } else { OutputMode::Plain };
+    let mut generate = || {
+        sync_bundle(
+            &args.workspace,
+            out,
+            mode,
+            args.output.emit_cargo_rerun.then_some(&mut *stdout),
         )
-    })?;
-    let watches = sofi::build::sync_used_bundle_to_out_dir(
-        &args.workspace,
-        &out_dir,
-        sofi::Cache::user().as_ref(),
-    )
-    .map_err(|error| {
-        Box::new(MietteDiagnostic::new(error.to_string()).with_code(error.diagnostic_code()))
-    })?;
-    match rerun_output(args.emit_cargo_rerun) {
-        RerunOutput::Silent => Ok(()),
-        RerunOutput::CargoDirectives => emit_cargo_rerun(&watches, stdout).map_err(|error| {
-            Box::new(MietteDiagnostic::new(error.to_string()).with_code("SOFI0505"))
-        }),
+    };
+    match generate() {
+        Err(BuildError::MissingPackage(_)) if !args.offline && !is_offline_env() => {
+            dependencies::fetch(args.workspace.join("sofi.toml"), output.verbose)?;
+            generate()?;
+        }
+        result => result?,
     }
+    if args.output.emit_cargo_rerun {
+        tool_directives(stdout)?;
+    }
+    if args.output.check && !matches_output(out, &destination, true)? {
+        output
+            .status(stdout, format_args!("generated files differ in {}", destination.display()))?;
+        return Ok(ExitCode::from(1));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
-fn resolve_out_dir(args: &Build) -> Option<PathBuf> {
-    args.out_dir.clone().or_else(|| {
-        std::env::var_os("OUT_DIR").filter(|value| !value.is_empty()).map(PathBuf::from)
+// The generator fingerprint records absolute paths, including the temporary directory.
+// Compare the actual module and every asset instead.
+fn matches_output(expected: &Path, destination: &Path, root: bool) -> Result<bool, Error> {
+    fs::read_dir(expected).map_err(at(expected))?.try_fold(true, |same, entry| {
+        Ok(same && matches_entry(&entry.map_err(at(expected))?, destination, root)?)
     })
 }
 
-fn emit_cargo_rerun(watches: &BTreeSet<PathBuf>, stdout: &mut impl Write) -> io::Result<()> {
-    for name in ["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"] {
-        writeln!(stdout, "cargo:rerun-if-env-changed={name}")?;
+fn matches_entry(entry: &fs::DirEntry, destination: &Path, root: bool) -> Result<bool, Error> {
+    if root && entry.file_name() == "sofi-fingerprint.txt" {
+        return Ok(true);
     }
-    for path in watches {
-        writeln!(stdout, "cargo:rerun-if-changed={}", watch_str(path)?)?;
+    let path = destination.join(entry.file_name());
+    let actual = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(at(&path)(error)),
+    };
+    let source = entry.path();
+    if entry.file_type().map_err(at(&source))?.is_dir() {
+        return Ok(actual.is_dir() && matches_output(&source, &path, false)?);
+    }
+    Ok(actual.is_file()
+        && unchanged(&path, &fs::read(&source).map_err(at(&source))?).map_err(at(&path))?)
+}
+
+fn tool_directives(stdout: &mut impl Write) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let path = exe.to_str().filter(|s| !s.contains(['\n', '\r'])).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "Cargo watch paths must be single-line UTF-8")
+    })?;
+    writeln!(stdout, "cargo:rerun-if-changed={path}")?;
+    if let Ok(version) = std::env::var("SOFI_BUILD_VERSION")
+        && version != sofi::VERSION
+    {
+        writeln!(
+            stdout,
+            "cargo:warning=sofi build dependency {} differs from CLI generator {}; set SOFI_BIN to a matching CLI",
+            version.escape_default(),
+            sofi::VERSION
+        )?;
     }
     Ok(())
-}
-
-fn watch_str(path: &Path) -> io::Result<&str> {
-    path.to_str().filter(|s| !s.contains(['\n', '\r'])).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "Cargo watch paths must be single-line UTF-8")
-    })
 }

@@ -3,10 +3,10 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md", "docs/diagnostics/**"]
+    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md"]
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md", "docs/diagnostics/**"]
+    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md"]
   workflow_dispatch:
 
 permissions:
@@ -30,9 +30,6 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - &tools
-        name: install workspace tools
-        run: cargo bin --install
       - name: check pull request title
         if: github.event_name == 'pull_request'
         env:
@@ -44,7 +41,7 @@ jobs:
       - name: check dependency policies
         run: just deps
       - name: check feature isolation
-        run: just check-features
+        run: just features
 
   rust:
     name: clippy & documentation
@@ -52,6 +49,8 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
+        with:
+          tools: just@1.58.0
       - run: just lint
       - run: just doc
       - name: check configuration docs without the CLI
@@ -67,7 +66,6 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
-      - *tools
       - run: just test-workspace
 
   compile-tests:
@@ -76,7 +74,6 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
-      - *tools
       - run: just test-compile
 
   # Preserve the required check when a prerequisite fails or is skipped.

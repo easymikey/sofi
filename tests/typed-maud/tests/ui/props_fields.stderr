@@ -1,0 +1,17 @@
+error: prop conflicts with a generated builder member
+ --> tests/ui/props_fields.rs:4:5
+  |
+4 |     new: String,
+  |     ^^^
+
+error: `children` must have type `Html` or `Markup`
+ --> tests/ui/props_fields.rs:5:15
+  |
+5 |     children: String,
+  |               ^^^^^^
+
+error: prop conflicts with generated `active_if`
+ --> tests/ui/props_fields.rs:7:5
+  |
+7 |     active_if: bool,
+  |     ^^^^^^^^^

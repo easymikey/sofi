@@ -2,21 +2,6 @@
 
 use sofi_types::codegen::{Error, Errors};
 
-/// External formatter failures are internal errors of the current placement.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum GenerationError {
-    #[error("cannot format generated Rust: {0}")]
-    Format(#[source] std::sync::Arc<std::io::Error>),
-    #[error("cannot format generated Rust: rustfmt omitted a file")]
-    MissingFormattedFile,
-}
-
-impl From<GenerationError> for Error {
-    fn from(invalid: GenerationError) -> Self {
-        Error::Internal { manifest: std::path::PathBuf::new(), source: Box::new(invalid) }
-    }
-}
-
 /// `Ok` when `errors` is empty, else all of them.
 pub(crate) fn check(errors: Vec<Error>) -> Result<(), Errors> {
     errors.into_iter().map(Errors::from).reduce(Errors::combine).map(Err).unwrap_or(Ok(()))
@@ -47,34 +32,16 @@ pub(crate) fn all<T, E: Into<Errors>>(
 
 #[cfg(test)]
 mod tests {
-    use sofi_types::{
-        codegen::{Error, Errors},
-        element::TagName,
-    };
+    use sofi_types::codegen::{Error, Errors};
 
     use crate::error::all;
 
-    fn bad(text: &str) -> Result<(), Errors> {
-        let renamed = |tag| Error::RenamedTag {
-            tag,
-            from: "x-*".to_owned(),
-            to: "y-*".to_owned(),
-            renamed: text.to_owned(),
-        };
-        "x-a".parse::<TagName>().map(|tag| Err(renamed(tag).into())).unwrap_or(Ok(()))
-    }
-
     #[test]
     fn all_keeps_every_error_in_order() {
-        let shown = all([Ok(1), bad("a").map(|()| 2), Ok(3), bad("b").map(|()| 4)])
-            .map_err(|errors| errors.to_string());
-        assert_eq!(
-            shown,
-            Err("2 errors:\n  \
-                 renaming <x-a> with \"x-*\" = \"y-*\" gives \"a\", which is not a custom element name\n  \
-                 renaming <x-a> with \"x-*\" = \"y-*\" gives \"b\", which is not a custom element name"
-                .to_owned())
-        );
+        let bad = |path: &str| Error::NoElements { manifest: path.into() };
+        let errors = all([Ok(1), Err(bad("a.json")), Ok(3), Err(bad("b.json"))]).unwrap_err();
+        let paths: Vec<_> = errors.iter().filter_map(Error::diagnostic_path).collect();
+        assert_eq!(paths, [std::path::Path::new("a.json"), std::path::Path::new("b.json")]);
     }
 
     #[test]

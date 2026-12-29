@@ -1,113 +1,109 @@
-//! Stable diagnostic codes and their explanations for the CLI and reference pages.
+//! Stable error codes and short, context-specific hints for the CLI and build adapter.
 
-mod cli;
-mod commands;
-mod config;
-mod delivery;
-mod findings;
-mod generation;
-mod invocation;
-pub(crate) mod registry;
+use alloc::borrow::Cow;
 
-/// Describes one diagnostic without including data from a particular run.
+use sofi_types::range::ParseError;
+
+/// Identifies an error in Cargo build diagnostics.
 ///
 /// # Examples
-///
 /// ```
-/// # use sofi_core::diagnostics::{Entry, lookup};
-/// # fn example() -> Option<()> {
-/// let entry: &Entry = lookup("SOFI0002")?;
-/// let related = lookup(entry.related.first()?)?;
-/// assert_eq!(related.title, "Invalid command arguments");
-/// # Some(())
-/// # }
-/// # assert_eq!(example(), Some(()));
+/// use sofi_core::diagnostics::for_error;
+/// let error = sofi_core::config::Error::TwoSources;
+/// assert_eq!(for_error(&error).map(|id| id.code), Some("SOFI0213"));
 /// ```
 #[derive(Debug)]
 pub struct Entry {
-    /// Stable identifier consisting of `SOFI` and four decimal digits.
+    /// Stable error identifier.
     pub code: &'static str,
-    /// Short description for lists and cross references.
-    pub title: &'static str,
-    /// A next step suitable for the terminal.
-    pub help: &'static str,
-    /// Why the diagnostic occurs and how to address it.
-    pub explanation: &'static str,
-    /// Plain text example of the problematic input.
-    pub incorrect: &'static str,
-    /// Corrected version of the same example.
-    pub correct: &'static str,
-    /// Other diagnostic codes whose titles can be resolved with [`lookup`].
-    pub related: &'static [&'static str],
 }
 
-// The allocation tests enforce strict ordering across section boundaries.
-static SECTIONS: &[&[Entry]] = &[
-    invocation::ENTRIES,
-    config::ENTRIES,
-    registry::ENTRIES,
-    generation::ENTRIES,
-    findings::ENTRIES,
-    delivery::ENTRIES,
-    commands::ENTRIES,
-    cli::ENTRIES,
-];
-
-/// Lists active diagnostics in ascending code order.
+/// Returns the code used by the build adapter for this error.
 ///
 /// # Examples
-///
 /// ```
-/// # use sofi_core::diagnostics::entries;
-/// let codes = entries().map(|entry| entry.code);
-/// assert!(codes.is_sorted());
-/// ```
-pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    SECTIONS.iter().copied().flatten()
-}
-
-/// Finds an exact, case-sensitive code or returns `None` for an unknown or retired code.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::diagnostics::lookup;
-/// assert_eq!(lookup("SOFI0001").map(|entry| entry.title), Some("Invalid command arguments"));
-/// assert!(lookup("sofi0001").is_none());
+/// use sofi_core::diagnostics::for_error;
+/// assert!(for_error(&sofi_core::config::Error::NoSource).is_some());
 /// ```
 #[must_use]
-pub fn lookup(code: &str) -> Option<&'static Entry> {
-    let section_index =
-        SECTIONS.partition_point(|section| section.last().is_none_or(|last| last.code < code));
-    let section = SECTIONS.get(section_index)?;
-    let index = section.binary_search_by(|entry| entry.code.cmp(code)).ok()?;
-    section.get(index)
+pub fn for_error(error: &dyn Diagnostic) -> Option<&'static Entry> {
+    error.details().entry
 }
 
-/// Finds the first registered diagnostic on an error or its diagnostic sources.
+/// Supplies a diagnostic code and an optional remediation alongside the standard error chain.
 ///
 /// # Examples
+/// ```
+/// use sofi_core::diagnostics::Diagnostic as _;
+/// assert_eq!(sofi_core::config::Error::NoSource.code(), Some("SOFI0211"));
+/// ```
+pub trait Diagnostic: core::error::Error {
+    /// Describes the error without rendering it.
+    fn details(&self) -> Details<'_>;
+
+    /// Returns the stable error identifier.
+    fn code(&self) -> Option<&'static str> {
+        self.details().entry.map(|entry| entry.code)
+    }
+
+    /// Returns a suggestion for this particular error.
+    fn help(&self) -> Option<Cow<'_, str>> {
+        self.details().help
+    }
+}
+
+/// Holds the diagnostic information attached to one error.
 ///
+/// # Examples
 /// ```
-/// # use sofi_core::{diagnostics, file};
-/// let error = file::Error::Missing { path: "sofi.toml".into() };
-/// assert_eq!(diagnostics::for_error(&error).map(|entry| entry.code), Some("SOFI0105"));
+/// use sofi_core::diagnostics::Diagnostic as _;
+/// let details = sofi_core::config::Error::NoSource.details();
+/// assert!(details.help.is_some());
 /// ```
-#[must_use]
-pub fn for_error(error: &dyn miette::Diagnostic) -> Option<&'static Entry> {
-    core::iter::successors(Some(error), |cause| cause.diagnostic_source())
-        .find_map(|cause| lookup(&cause.code()?.to_string()))
+#[derive(Debug, Default)]
+pub struct Details<'a> {
+    /// Stable code if available.
+    pub entry: Option<&'static Entry>,
+    /// Suggested next step.
+    pub help: Option<Cow<'a, str>>,
 }
 
-/// Short help for records emitted directly by commands rather than the CLI renderer.
-pub(crate) fn help(code: &str) -> &'static str {
-    lookup(code).map(|entry| entry.help).unwrap_or_default()
+impl<'a> Details<'a> {
+    pub(crate) const fn coded(entry: &'static Entry) -> Self {
+        Self { entry: Some(entry), help: None }
+    }
+
+    pub(crate) fn with_help(self, hint: impl Into<Cow<'a, str>>) -> Self {
+        Self { help: Some(hint.into()), ..self }
+    }
 }
 
-/// Keep native miette help available to callers outside the CLI renderer.
-pub(crate) fn native_help(error: &dyn miette::Diagnostic) -> &'static str {
-    error.code().map(|code| help(&code.to_string())).unwrap_or_default()
+macro_rules! coded {
+    ($code:literal, $hint:expr $(,)?) => {
+        $crate::diagnostics::coded!($code).with_help($hint)
+    };
+    ($code:literal) => {
+        $crate::diagnostics::Details::coded(&$crate::diagnostics::Entry { code: $code })
+    };
 }
+pub(crate) use coded;
 
-#[cfg(test)]
-mod tests;
+impl Diagnostic for ParseError {
+    fn details(&self) -> Details<'_> {
+        match self {
+            Self::PackageName { .. } => coded!("SOFI0250"),
+            Self::Range { .. } => coded!("SOFI0251"),
+            Self::Integrity { .. } => coded!("SOFI0252"),
+            Self::IntegrityLength { .. } => coded!("SOFI0253"),
+            Self::IntegrityAmbiguous { .. } => coded!("SOFI0254"),
+            Self::Url { .. } => coded!("SOFI0255"),
+            Self::UnsupportedOrigin { .. } => coded!("SOFI0256", "use an HTTPS registry URL"),
+            Self::Insecure { .. } => coded!("SOFI0257", "use HTTPS outside localhost"),
+            Self::RegistryQueryOrFragment { .. } => coded!("SOFI0258"),
+            Self::Credentials { .. } => coded!(
+                "SOFI0259",
+                "remove the user name and password; set SOFI_REGISTRY_TOKEN or SOFI_REGISTRIES_<NAME>_TOKEN",
+            ),
+        }
+    }
+}

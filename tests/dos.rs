@@ -3,6 +3,7 @@ mod tests {
     use std::{path::Path, time::Duration};
 
     use rstest::rstest;
+    use sofi::used::{SourceFile, SourceKind, UsedMentions};
     use sofi_test_common::fixture;
     use tempfile::TempDir;
 
@@ -20,7 +21,7 @@ mod tests {
     }
 
     fn generate(dir: &Path) -> String {
-        crate::support::code(&sofi::html::Elements::new(dir.join("custom-elements.json")))
+        crate::support::code(&sofi::maud::Elements::new(dir.join("custom-elements.json")))
     }
 
     /// Runs `f` on a thread with the default 2 MiB stack.
@@ -90,17 +91,6 @@ mod tests {
         assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
     }
 
-    /// How many errors the linter reports on `source` as maud, on the default
-    /// 2 MiB stack.
-    fn lint_maud(source: String) -> usize {
-        small_stack(move || errors_in(&source))
-    }
-
-    fn errors_in(source: &str) -> usize {
-        let generated = sofi::html::Elements::new("fixtures/button.json").generate().unwrap();
-        sofi::lint::Linter::new(&generated).check(source, sofi::lint::Syntax::Maud).len()
-    }
-
     /// One class of the superclass chain.
     fn class(n: u32, element: &str, superclass: &str) -> String {
         format!(
@@ -117,10 +107,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::group(format!("html! {{ p {{ ({}) }} }}", "x".repeat(200_000)))]
-    #[case::statement(format!("html! {{ @let a = {}; p; }}", "x ".repeat(100_000)))]
-    #[case::attributes(format!("html! {{ p{}; }}", " a".repeat(100_000)))]
-    fn a_long_maud_source_does_not_overflow_the_linter(#[case] source: String) {
-        assert_eq!(lint_maud(source), 0);
+    #[case::group(format!("html! {{ p {{ ({}) x-end data-ok; }} }}", "x".repeat(200_000)))]
+    #[case::statement(format!("html! {{ @let a = {}; x-end data-ok; }}", "x ".repeat(100_000)))]
+    #[case::attributes(format!("html! {{ x-end{} data-ok; }}", " a".repeat(100_000)))]
+    #[case::nested(format!(
+        "html! {{ {}(html! {{ x-end data-ok; }}){} }}",
+        "div {".repeat(10_000), "}".repeat(10_000)
+    ))]
+    fn the_used_scan_reaches_the_end_of_long_and_deep_templates(#[case] text: String) {
+        let file = SourceFile { kind: SourceKind::Rust, text };
+        let mentions = small_stack(move || UsedMentions::scan(&[file]));
+        assert!(mentions.tags().contains("x-end"));
+        assert!(mentions.data_attributes().contains("data-ok"));
     }
 }

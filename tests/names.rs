@@ -1,4 +1,4 @@
-use sofi::{Cache, html::Elements};
+use sofi::{Cache, maud::Elements};
 
 /// The generated source of the manifest `fixtures/<manifest>.json` with
 /// the type package `fixtures/<types>`, else the error text.
@@ -16,13 +16,22 @@ fn generated(manifest: &str, types: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use quote::ToTokens as _;
     use rstest::rstest;
-    use sofi_compile_tests::for_html::names::{self, Level, Size, Size2, XA, XAB, XAMode, XD};
+    use sofi_compile_tests::for_maud::names::{Level, Size, Size2, XA, XAB, XAMode, XD};
+    use sofi_test_common::fixture;
 
     use crate::names::generated;
+
+    #[test]
+    fn prelude_names_and_default_setter_do_not_shadow_traits() {
+        use sofi_compile_tests::for_maud::colliding_traits::{UiSized, UiSizedStyle, Visitor};
+
+        let status: Visitor = "err".parse().unwrap();
+        assert_eq!(status, Visitor::Err);
+        assert_eq!("ok".parse::<Visitor>().unwrap(), Visitor::Ok);
+        assert_eq!(UiSized::new().status(status), UiSized::new().attr("status", "err"));
+        assert_ne!(UiSizedStyle::new().default("blue"), UiSizedStyle::new());
+    }
 
     #[test]
     fn generated_code_snapshot() {
@@ -35,7 +44,7 @@ mod tests {
             .self_("s")
             .foo_bar_2(2.0)
             .children_2("c")
-            .children(names::Html::Raw("<b></b>".to_owned()))
+            .children(maud::PreEscaped("<b></b>"))
             .mode(XAMode::Empty)
             .level(Level::High)
             .to_string()
@@ -56,13 +65,10 @@ mod tests {
 
     #[test]
     fn cyrillic_and_cjk_attribute_names_become_ascii_fields() {
-        // given
         let element = XA::new().iolka("c").zhong("z");
 
-        // when
         let html = element.to_string();
 
-        // then
         assert!(html.contains(" Ёлка=\"c\""), "{html}");
         assert!(html.contains(" 中=\"z\""), "{html}");
     }
@@ -79,13 +85,10 @@ mod tests {
     #[case(f64::NAN, "NaN")]
     #[case(f64::NEG_INFINITY, "-Infinity")]
     fn numeric_attributes_print_like_js_string(#[case] number: f64, #[case] text: &str) {
-        // given
         let element = XA::new().foo_bar_2(number);
 
-        // when
         let html = element.to_string();
 
-        // then
         assert!(html.contains(&format!(" foo-bar=\"{text}\"")), "{html}");
     }
 
@@ -101,31 +104,18 @@ mod tests {
         assert!(XD::new().size(Size::Small).to_string().contains(" size=\"small\""));
     }
 
-    /// Names of the structs and enums at the top level of `source`.
-    fn type_names(source: &str) -> syn::Result<Vec<String>> {
-        Ok(syn::parse_file(source)?.items.iter().filter_map(type_name).collect())
-    }
-
-    fn type_name(item: &syn::Item) -> Option<String> {
-        let tokens = item.to_token_stream();
-        syn::parse2::<syn::ItemStruct>(tokens.clone())
-            .map(|parsed| parsed.ident)
-            .or_else(|_| syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident))
-            .ok()
-            .map(|ident| ident.to_string())
-    }
-
-    #[rstest]
-    #[case("button", None)]
-    #[case("json", None)]
-    #[case("names", Some("names"))]
-    #[case("lion-0.26.0", Some("lion/dist-types"))]
-    #[case("material-web-2.5.0", None)]
-    #[case("shoelace-2.20.1", None)]
-    #[case("webawesome-3.14.0", Some("webawesome"))]
-    fn every_fixture_has_unique_type_names(#[case] manifest: &str, #[case] types: Option<&str>) {
-        let names = type_names(&generated(manifest, types)).unwrap();
-        let unique: BTreeSet<&String> = names.iter().collect();
-        assert_eq!(unique.len(), names.len(), "repeated type names in {names:?}");
+    // The full-kit consumer pins Lion's dependencies, which changes the generated types.
+    #[test]
+    fn lion_without_pins_compiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("lion.rs");
+        fixture::write(&source, generated("lion-0.26.0", Some("lion/dist-types"))).unwrap();
+        let compiled = crate::support::with_maud(fixture::rustc())
+            .args(["--crate-type=lib", "--emit=metadata", "--out-dir"])
+            .arg(dir.path())
+            .arg(source)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8(compiled.stderr).unwrap());
     }
 }

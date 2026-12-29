@@ -1,6 +1,6 @@
 use std::{error::Error, iter::once};
 
-use sofi::{Errors, html::Elements};
+use sofi::{Errors, maud::Elements};
 
 fn button() -> Elements {
     Elements::new("fixtures/button.json")
@@ -23,7 +23,7 @@ fn chains(errors: Errors) -> Vec<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use sofi::{Codegen, html::Elements};
+    use sofi::{Codegen, maud::Elements};
 
     use crate::{
         support::parsed,
@@ -43,14 +43,6 @@ mod tests {
         assert_eq!(
             error(&Elements::new("fixtures/empty.json")),
             r#"nothing to generate, "fixtures/empty.json" declares no custom element"#
-        );
-    }
-
-    #[test]
-    fn a_renamed_tag_error_names_the_tag_and_the_rule() {
-        assert_eq!(
-            error(&button().rename(parsed(["sl-*=*"]))),
-            r#"renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name"#
         );
     }
 

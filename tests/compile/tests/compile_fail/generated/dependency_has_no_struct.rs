@@ -1,5 +1,5 @@
-// `--only sl-dialog` pulls in `sl-icon` as a dependency: it gets a `Tag` variant, no struct.
-use sofi_compile_tests::for_html::scripts_dialog::SlIcon;
+// A transitive JavaScript dependency does not generate a Rust binding.
+use sofi_compile_tests::for_maud::scripts_dialog::SlIcon;
 
 fn main() {
     let _ = SlIcon::new();

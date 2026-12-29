@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{ "kind": "javascript-module", "path": "ui.js", "declarations": [
+    { "kind": "class", "name": "UiMarkup", "customElement": true, "tagName": "ui-markup" },
+    { "kind": "class", "name": "UiSlot", "customElement": true, "tagName": "ui-slot" },
+    { "kind": "class", "name": "UiOutput", "customElement": true, "tagName": "ui-output" },
+    { "kind": "class", "name": "UiPreEscaped", "customElement": true, "tagName": "ui-pre-escaped" }
+  ] }]
+}

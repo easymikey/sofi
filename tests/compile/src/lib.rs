@@ -1,74 +1,49 @@
 //! The code sofi generates, written by `build.rs` into `OUT_DIR` and compiled
 //! here under the lints of this crate, which list what generated code trips.
-//! `for_html` is always built; `for_maud`, `for_leptos` and `for_dioxus` are
-//! behind the feature of their backend.
 
 /// A Cargo-bundled, multi-library consumer.
 #[cfg(feature = "bundle-assets")]
 pub mod bundle_assets;
 
-/// Includes the generated file of each name in `files` and the generated module
-/// directory of each name in `modules`, as a module of that name.
+/// Includes each generated file as a module of the same name.
 macro_rules! generated {
-    ($dir:literal, files: [$($file:ident),*], modules: [$($module:ident),*]) => {
+    ([$($file:ident),*]) => {
         $(pub mod $file {
-            include!(concat!(env!("OUT_DIR"), "/", $dir, "/", stringify!($file), ".rs"));
-        })*
-        $(pub mod $module {
-            include!(concat!(env!("OUT_DIR"), "/", $dir, "/", stringify!($module), "/mod.rs"));
+            include!(concat!(env!("OUT_DIR"), "/for_maud/", stringify!($file), ".rs"));
         })*
     };
 }
 
-/// The dependency-free HTML port.
-pub mod for_html {
-    /// A page fixture whose tags can also be inspected during unwinding, when
-    /// `render_page` cannot return the head to its caller.
-    #[cfg(feature = "real-kits")]
-    pub mod scripts_shoelace {
-        include!(concat!(env!("OUT_DIR"), "/for_html/scripts_shoelace.rs"));
-
-        /// The tags currently registered on this thread, in page head order.
-        pub fn current_tags() -> Vec<Tag> {
-            Tag::with_rendered(|cell| {
-                let bits = cell.get();
-                Tag::ALL
-                    .iter()
-                    .copied()
-                    .filter(|tag| {
-                        let index = tag.index();
-                        bits.get(index / 64).is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
-                    })
-                    .collect()
-            })
-        }
-    }
-
-    generated!("for_html", files: [
-        bare, button, button_serde, css, deprecated, escaping, events, json, names,
-        properties, reserved, scripts_dialog, slot_entities, stripped_helpers
-    ], modules: [
-        colliding_features, colliding_modules, details_features, details_split,
-        keyword_features, keyword_modules
+/// Generated Maud bindings for the integration and compiler tests.
+pub mod for_maud {
+    generated!([
+        tag_map,
+        scripts_dialog,
+        bare,
+        button,
+        colliding_traits,
+        css,
+        deprecated,
+        escaping,
+        events,
+        json,
+        literal_tags,
+        names,
+        numeric_json,
+        properties,
+        reserved,
+        slot_and_property,
+        slot_entities,
+        stripped_helpers
     ]);
     #[cfg(feature = "real-kits")]
-    generated!("for_html", files: [
-        lion, material_web, scripts_acme, scripts_material, scripts_webawesome, shoelace, webawesome
-    ], modules: []);
-}
-
-/// The maud port.
-#[cfg(feature = "maud")]
-pub mod for_maud {
-    generated!("for_maud", files: [button, button_acme, deprecated], modules: []);
-    #[cfg(feature = "real-kits")]
-    generated!("for_maud", files: [shoelace], modules: [shoelace_split]);
+    generated!([lion, material_web, webawesome]);
 
     /// Generated files must work with `include!()` even when another item
     /// precedes them, and private generated items must not emit `dead_code`.
     #[cfg(feature = "real-kits")]
     #[deny(dead_code)]
-    pub mod include_after_item {
+    pub mod shoelace {
         /// A preceding item to prove `include!()` needs no inner crate/module attributes.
         pub type PrecedingItem = crate::for_maud::button::SlButton;
 
@@ -76,277 +51,20 @@ pub mod for_maud {
     }
 }
 
-/// The askama port.
-#[cfg(feature = "askama")]
-pub mod for_askama {
-    generated!("for_askama", files: [button], modules: []);
-    #[cfg(feature = "real-kits")]
-    generated!("for_askama", files: [shoelace], modules: []);
-}
-
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
-macro_rules! generated_client {
-    ($dir:literal) => {
-        generated!($dir, files: [
-            binary_tag, binding_locals, brace_names, button, button_acme, clash, details,
-            dotted_tag, emoji_tag, keyword_tag, plain, property, raw, slot_and_property,
-            slot_entities, stripped_helpers, unicode_tag
-        ], modules: [details_features]);
-        #[cfg(feature = "real-kits")]
-        generated!($dir, files: [shoelace], modules: [shoelace_split]);
-    };
-}
-
-/// The leptos port.
-#[cfg(feature = "leptos")]
-pub mod for_leptos {
-    generated_client!("for_leptos");
-
-    #[cfg(test)]
-    mod tests {
-        use std::collections::BTreeMap;
-
-        use leptos::prelude::{Owner, RwSignal, view};
-
-        use crate::for_leptos::{
-            binding_locals::components::{
-                XInput, XNullableTextProps, XOptionalFlagProps, XOptionalNumberProps,
-            },
-            button::{self, Slottable as _},
-            raw,
-        };
-
-        #[test]
-        fn nullable_values_bind_to_optional_signals() {
-            Owner::new().with(|| {
-                let text = RwSignal::new(None::<String>);
-                let number = RwSignal::new(Some(1.0));
-                let flag = RwSignal::new(Some(false));
-                assert_eq!(
-                    XNullableTextProps::builder().bind_value(text).build().bind_value,
-                    Some(text)
-                );
-                assert_eq!(
-                    XOptionalNumberProps::builder().bind_value(number).build().bind_value,
-                    Some(number)
-                );
-                assert_eq!(
-                    XOptionalFlagProps::builder().bind_value(flag).build().bind_value,
-                    Some(flag)
-                );
-            });
-        }
-
-        #[test]
-        fn json_helpers_preserve_attribute_props() {
-            Owner::new().with(|| {
-                let groups = BTreeMap::from([("a\"b".to_owned(), vec!["c\nd".to_owned()])]);
-                let _view = view! {
-                    <XInput js_number=6.0 samples=vec![1.0, 2.0] write_json_str="kept" groups=groups/>
-                };
-            });
-        }
-
-        /// A literal union with characters HTML would escape.
-        #[test]
-        fn passes_raw_values() {
-            assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
-        }
-
-        #[test]
-        fn an_element_in_a_slot_carries_the_slot_itself() {
-            let icon = button::SlButton::default();
-            let button =
-                button::SlButton { prefix: Some(icon.in_slot("prefix")), ..Default::default() };
-            assert_eq!(
-                button.to_string(),
-                r#"<sl-button><sl-button slot="prefix"></sl-button></sl-button>"#
-            );
-
-            let button = button::SlButton {
-                prefix: Some(button::Slotted::Markup("+".into())),
-                ..Default::default()
-            };
-            assert_eq!(
-                button.to_string(),
-                r#"<sl-button><span slot="prefix" style="display:contents">+</span></sl-button>"#
-            );
-        }
-    }
-}
-
-/// The dioxus port.
-#[cfg(feature = "dioxus")]
-pub mod for_dioxus {
-    generated_client!("for_dioxus");
-
-    #[cfg(test)]
-    mod tests {
-        use std::collections::BTreeMap;
-
-        use dioxus::{
-            core::{AttributeValue, DynamicNode, Mutation, TemplateNode},
-            // rsx! emits paths through both framework reexports.
-            prelude::{Element, ScopeId, VirtualDom, dioxus_core, dioxus_signals, rsx, use_signal},
-        };
-
-        use crate::for_dioxus::{
-            binary_tag::components::SlButton as BinaryButton,
-            binding_locals::components::{XInput, XNullableText, XOptionalFlag, XOptionalNumber},
-            dotted_tag::components::SlButton as DottedButton,
-            emoji_tag::components::SlButton as EmojiButton,
-            keyword_tag::components::SlButton as KeywordButton,
-            property::components::XP,
-            raw,
-            slot_and_property::{self, Slottable as _},
-            stripped_helpers::components::{MountedEvent, UiListeners, UiSentProperties, UiSized},
-            unicode_tag::components::SlButton as UnicodeButton,
-        };
-
-        fn rendered_tag(app: fn() -> Element) -> Option<&'static str> {
-            let mut dom = VirtualDom::new(app);
-            dom.rebuild_in_place();
-            let app = dom.get_scope(ScopeId::APP)?.root_node();
-            let [DynamicNode::Component(button)] = app.dynamic_nodes.as_ref() else {
-                return None;
-            };
-            let node = button.mounted_scope(0, app, &dom)?.root_node();
-            let [TemplateNode::Element { tag, .. }] = node.template.roots else {
-                return None;
-            };
-            Some(tag)
-        }
-
-        #[test]
-        fn numeric_segments_render_the_manifest_tag() {
-            assert_eq!(rendered_tag(|| rsx! { BinaryButton {} }), Some("x-0b2"));
-            assert_eq!(rendered_tag(|| rsx! { DottedButton {} }), Some("x-1.2"));
-        }
-
-        #[test]
-        fn a_keyword_segment_renders_the_manifest_tag() {
-            assert_eq!(rendered_tag(|| rsx! { KeywordButton {} }), Some("x-box"));
-        }
-
-        #[test]
-        fn decomposed_unicode_renders_the_original_codepoints() {
-            assert_eq!(rendered_tag(|| rsx! { UnicodeButton {} }), Some("x-e\u{301}"));
-        }
-
-        #[test]
-        fn a_tag_outside_rust_identifier_syntax_renders_verbatim() {
-            assert_eq!(rendered_tag(|| rsx! { EmojiButton {} }), Some("x-\u{1f600}"));
-        }
-
-        #[test]
-        fn nullable_values_bind_to_optional_signals() {
-            let mut dom = VirtualDom::new(|| {
-                let text = use_signal(|| None::<String>);
-                let number = use_signal(|| Some(1.0));
-                let flag = use_signal(|| Some(false));
-                rsx! {
-                    XNullableText { bind_value: text }
-                    XOptionalNumber { bind_value: number }
-                    XOptionalFlag { bind_value: flag }
-                }
-            });
-            dom.rebuild_in_place();
-        }
-
-        #[test]
-        fn binding_locals_preserve_attribute_props() {
-            let mut dom = VirtualDom::new(|| {
-                let value = use_signal(|| 1.0);
-                rsx! {
-                    XInput {
-                        use_hook: 0.0,
-                        js_number: 6.0,
-                        samples: vec![1.0, 2.0],
-                        write_json_str: "kept",
-                        groups: BTreeMap::from([("a\"b".to_owned(), vec!["c\nd".to_owned()])]),
-                        use_signal: 0.0,
-                        use_effect: 0.0,
-                        use_reactive: 0.0,
-                        use_callback: 0.0,
-                        use_listeners: 0.0,
-                        listen: 0.0,
-                        set_properties: 0.0,
-                        sofi_listeners: 1.0,
-                        sofi_binding_host: 2.0,
-                        sofi_read_value: 3.0,
-                        sofi_sent: 4.0,
-                        sofi_properties: 5.0,
-                        bind_value: value,
-                        on_input: move |_| {},
-                        caption: "caption",
-                    }
-                }
-            });
-            let edits = dom.rebuild_to_vec().edits;
-            for (name, expected) in [("write-json-str", "kept"), ("groups", r#"{"a\"b":["c\nd"]}"#)]
-            {
-                assert!(
-                    edits.iter().any(|edit| matches!(edit,
-                    Mutation::SetAttribute { name: attr, value: AttributeValue::Text(value), .. }
-                    if *attr == name && value == expected)),
-                    "{edits:?}"
-                );
-            }
-        }
-
-        #[test]
-        fn stripped_names_resolve_alongside_their_framework_helpers() {
-            let mut dom = VirtualDom::new(|| {
-                rsx! {
-                    UiSized {}
-                    MountedEvent {}
-                    UiListeners {}
-                    UiSentProperties { caption: "caption" }
-                }
-            });
-            dom.rebuild_in_place();
-        }
-
-        #[test]
-        fn native_render_accepts_string_properties_before_mount() {
-            let mut dom = VirtualDom::new(|| rsx! { XP { value: "before mount" } });
-            dom.rebuild_in_place();
-        }
-
-        #[test]
-        fn a_property_named_like_a_slot_keeps_the_slot_field() {
-            let element = slot_and_property::XS {
-                trigger: Some(slot_and_property::Slotted::Markup("t".into())),
-                ..Default::default()
-            };
-            assert_eq!(
-                element.to_string(),
-                r#"<x-s><span slot="trigger" style="display:contents">t</span></x-s>"#
-            );
-        }
-
-        #[test]
-        fn an_element_in_a_slot_carries_the_slot_itself() {
-            let element = slot_and_property::XS {
-                trigger: Some(slot_and_property::XS::default().in_slot("trigger")),
-                ..Default::default()
-            };
-            assert_eq!(element.to_string(), r#"<x-s><x-s slot="trigger"></x-s></x-s>"#);
-        }
-
-        /// A literal union with characters HTML would escape.
-        #[test]
-        fn passes_raw_values() {
-            assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
-        }
-    }
-}
-
 #[cfg(test)]
 mod slot_entity_tests {
-    #[cfg(feature = "dioxus")]
-    use crate::for_dioxus::slot_entities::{Slotted, XS as DioxusSlot};
-    use crate::for_html::slot_entities::{XA, XS};
+    use crate::for_maud::slot_entities::{XA, XS};
+
+    #[test]
+    fn a_property_named_like_a_slot_keeps_both_slot_setters() {
+        use crate::for_maud::slot_and_property::XS as WithProperty;
+
+        let element = WithProperty::new().trigger(WithProperty::new());
+        let markup = WithProperty::new().trigger_markup("text");
+        assert_ne!(element, WithProperty::new());
+        assert_ne!(markup, WithProperty::new());
+        assert_eq!(element.trigger_markup("text"), markup);
+    }
 
     // Decode the fixture's two possible character references exactly once.
     fn slot_name(rendered: &str) -> Option<String> {
@@ -370,12 +88,44 @@ mod slot_entity_tests {
         assert_ne!(child, XA::new());
         assert_eq!(slot_name(&XS::new().this(child).to_string()).as_deref(), Some("this"));
     }
+}
 
-    #[cfg(feature = "dioxus")]
+#[cfg(test)]
+mod declaration_tests {
     #[test]
-    fn fields_preserve_the_literal_slot_name() {
-        let markup =
-            DioxusSlot { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
-        assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
+    fn declaration_widgets_accept_renderable_children_and_writable_members() {
+        use crate::for_maud::tag_map::XWidget;
+        let widget = XWidget::new().label("Hi");
+        let body = maud::html! { span { "Save" } };
+        assert_ne!(widget.clone().children(body), widget);
+        let configured = XWidget::new().disabled(true).open(true).checked(true).level(2.0);
+        assert_ne!(configured, XWidget::new());
+    }
+
+    #[test]
+    fn inline_output_matches_builder_children() {
+        use crate::for_maud::tag_map::{__SofiElement, XWidget};
+        let widget = XWidget::new().label("Hi");
+        let body = maud::html! { span { "Save" } };
+        let mut output = String::new();
+        widget.__sofi_append_open(&mut output);
+        maud::Render::render_to(&body, &mut output);
+        XWidget::__sofi_append_close(&mut output);
+        assert_eq!(output, widget.children(body).to_string());
+    }
+
+    #[test]
+    fn tag_maps_generate_typed_maud_bindings_without_a_cem() {
+        use crate::for_maud::tag_map::{
+            Tone, XField, XPicker, XPickerPickedDetail, XPickerPickerCommitDetail,
+        };
+        let detail = XPickerPickedDetail { value: "A&B".into() };
+        let commit = XPickerPickerCommitDetail { index: 2.0 };
+        assert_eq!(commit.index, 2.0);
+        let picker = XPicker::new().disabled(true).tone(Tone::Light).label(detail.value);
+        assert_eq!(picker, XPicker::new().disabled(true).tone(Tone::Light).label("A&B"));
+        assert_ne!(XField::new().disabled(true), XField::new());
+        assert_eq!(XPicker::EVENT_X_PICKED, "x-picked");
+        assert_eq!(XPicker::EVENT_PICKER_COMMIT, "picker-commit");
     }
 }

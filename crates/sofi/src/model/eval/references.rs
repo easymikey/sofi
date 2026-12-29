@@ -20,8 +20,6 @@ use crate::model::eval::lower::to_type_analysis;
 #[cfg(test)]
 use crate::model::eval::root_eval_ctx;
 #[cfg(test)]
-use crate::model::typescript::TypeLookup;
-#[cfg(test)]
 use crate::model::{TypeCertainty, typescript::TypeAnalysis};
 use crate::{
     manifest::declarations::{
@@ -35,19 +33,25 @@ use crate::{
             expression::{enum_object, eval_array, eval_const_expr, eval_ts_type},
             index::index_by_key,
             ir::{
-                EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
-                prop_key_string,
+                EvalObject, EvalType, EvalUnion, PropKey, eval_key, from_union_members,
+                make_intersection,
             },
             object::eval_members,
             printer::format_ts_type,
             push_frame, record_cutoff, span_pair,
         },
-        typescript::{local_reference_module, type_arguments, unparen},
+        typescript::{TypeLookup, type_arguments},
         value_type::host_name_kind,
     },
 };
 
 const MAX_SELF_RECURSION: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::model::eval) enum BindingNamespace {
+    Type,
+    Value,
+}
 
 fn merge_packages<'a>(
     current: &[&'a Path],
@@ -61,157 +65,7 @@ fn merge_packages<'a>(
     set.into_iter().collect()
 }
 
-pub(in crate::model::eval) fn single_named_ref_hint<'a>(
-    scope: EvalScope<'_, '_, 'a>,
-    arms: &[&'a TSType<'a>],
-) -> Option<String> {
-    let mut present = arms.iter().copied().filter(|arm| !is_ast_nullish_or_never(arm));
-    let (Some(single), None) = (present.next(), present.next()) else { return None };
-    let TSType::TSTypeReference(reference) = unparen(single) else { return None };
-    named_ref_hint(scope, reference)
-}
-
-pub(in crate::model::eval) fn single_nested_ref_hint<'a>(
-    scope: EvalScope<'_, '_, 'a>,
-    ty: &'a TSType<'a>,
-) -> Option<String> {
-    named_ref_hint(scope, unique_reference(ty)?)
-}
-
-// Suspend only nonempty sibling slices. Flat unions and tail descents need no heap.
-struct UnionCursor<'a> {
-    remaining: &'a [TSType<'a>],
-    parent: Option<Box<Self>>,
-}
-
-fn next_union_node<'a>(cursor: &mut UnionCursor<'a>) -> Option<&'a TSType<'a>> {
-    let (head, rest) = cursor.remaining.split_first()?;
-    let arm = unparen(head);
-    cursor.remaining = rest;
-    if let TSType::TSUnionType(union) = arm {
-        suspend_siblings(cursor);
-        cursor.remaining = &union.types;
-    }
-    if cursor.remaining.is_empty()
-        && let Some(parent) = cursor.parent.take()
-    {
-        *cursor = *parent;
-    }
-    Some(arm)
-}
-
-fn suspend_siblings(cursor: &mut UnionCursor<'_>) {
-    if !cursor.remaining.is_empty() {
-        cursor.parent = Some(Box::new(UnionCursor {
-            remaining: cursor.remaining,
-            parent: cursor.parent.take(),
-        }));
-    }
-}
-
-fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
-    let mut cursor = UnionCursor { remaining: core::slice::from_ref(ty), parent: None };
-    let mut present = core::iter::from_fn(|| next_union_node(&mut cursor))
-        .filter(|arm| !matches!(arm, TSType::TSUnionType(_)) && !is_ast_nullish_or_never(arm));
-    let result = match present.next() {
-        Some(TSType::TSTypeReference(reference)) if present.next().is_none() => Some(&**reference),
-        _ => None,
-    };
-    // Early exits must also discard suspended frames iteratively.
-    while let Some(parent) = cursor.parent {
-        cursor = *parent;
-    }
-    result
-}
-
-fn named_ref_hint<'a>(
-    scope: EvalScope<'_, '_, 'a>,
-    reference: &'a TSTypeReference<'a>,
-) -> Option<String> {
-    let TSTypeName::IdentifierReference(id) = &reference.type_name else {
-        return None;
-    };
-    let name = id.name.as_str();
-    let args = type_arguments(reference);
-    if args.is_empty() && env_lookup(scope.env, name).is_some() {
-        return None;
-    }
-    if matches!(name, "String" | "Number" | "Boolean" | "Array" | "ReadonlyArray") {
-        return None;
-    }
-    let Some(arena) = scope.ctx.arena else {
-        return (name == "ReferrerPolicy" && args.is_empty()).then(|| "ReferrerPolicy".to_owned());
-    };
-    let resolved_name = resolve_alias_display_name(arena, scope.ctx, name, None)?;
-    let arg_texts: Vec<String> = args.iter().map(|arg| format_ts_type(arg, scope)).collect();
-    Some(instance_name(&resolved_name, &arg_texts))
-}
-
-fn is_ast_nullish_or_never(ty: &TSType<'_>) -> bool {
-    matches!(
-        unparen(ty),
-        TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_) | TSType::TSNeverKeyword(_)
-    )
-}
-
-struct DisplayVisit<'p, 'a> {
-    file: &'a Path,
-    name: &'a str,
-    parent: Option<&'p DisplayVisit<'p, 'a>>,
-}
-
-fn resolve_alias_display_name<'ar, 'a>(
-    arena: &'ar ArenaDeclarations<'a>,
-    ctx: &EvalCtx<'ar, 'a>,
-    requested: &str,
-    visited: Option<&DisplayVisit<'_, 'a>>,
-) -> Option<String> {
-    if core::iter::successors(visited, |v| v.parent).take(MAX_EVAL_DEPTH).count() >= MAX_EVAL_DEPTH
-    {
-        return None;
-    }
-    let Some(target) = resolve_target_in_ctx(arena, ctx, requested, false) else {
-        return (requested == "ReferrerPolicy").then(|| "ReferrerPolicy".to_owned());
-    };
-    let (file, name, params, body, source, packages) = match target {
-        ArenaTarget::Enum { resolved_name, .. } | ArenaTarget::Interface { resolved_name, .. } => {
-            return Some(resolved_name.to_owned());
-        }
-        ArenaTarget::Alias { file, resolved_name, params, body, source, packages } => {
-            (file, resolved_name, params, body, source, packages)
-        }
-        ArenaTarget::Opaque
-        | ArenaTarget::Cutoff
-        | ArenaTarget::ValueType { .. }
-        | ArenaTarget::ValueExpr { .. } => return None,
-    };
-    if core::iter::successors(visited, |v| v.parent).any(|v| v.file == file && v.name == name) {
-        return None;
-    }
-    let target_name = unparameterized_ident_ref(params, body);
-    let next_ctx = EvalCtx {
-        arena: Some(arena),
-        declarations: Some(arena.declarations()),
-        source,
-        file: Some(file),
-        packages,
-        ..EvalCtx::default()
-    };
-    let next_visit = DisplayVisit { file, name, parent: visited };
-    target_name
-        .and_then(|forwarded| {
-            resolve_alias_display_name(arena, &next_ctx, forwarded, Some(&next_visit))
-        })
-        .or_else(|| Some(name.to_owned()))
-}
-
-fn unparameterized_ident_ref<'a>(
-    params: &[TSTypeParameter<'_>],
-    body: &'a TSType<'a>,
-) -> Option<&'a str> {
-    if !params.is_empty() {
-        return None;
-    }
+pub(in crate::model::eval) fn bare_ident_ref<'a>(body: &'a TSType<'a>) -> Option<&'a str> {
     let TSType::TSTypeReference(inner) = body.without_parenthesized() else {
         return None;
     };
@@ -238,7 +92,7 @@ fn instance_name(name: &str, arguments: &[String]) -> String {
 pub(in crate::model::eval) struct EvalChain<'a> {
     file: &'a Path,
     binding: EvalBinding<'a>,
-    arg_keys: Vec<String>,
+    arg_keys: Option<Vec<String>>,
     parent: Option<Rc<EvalChain<'a>>>,
 }
 
@@ -266,46 +120,53 @@ fn chain_hits_cycle(
     chain: Option<&Rc<EvalChain<'_>>>,
     file: &Path,
     binding: EvalBinding<'_>,
-    arg_keys: &[String],
+    arg_keys: Option<&[String]>,
 ) -> bool {
     core::iter::successors(chain, |node| node.parent.as_ref())
         .filter(|node| node.file == file && node.binding == binding)
         .enumerate()
-        .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
+        .any(|(depth, node)| {
+            depth >= MAX_SELF_RECURSION
+                || (arg_keys.is_some() && node.arg_keys.as_deref() == arg_keys)
+        })
 }
+
+/// The value and the declaration name to use for a top-level literal union.
+/// Cached together, so following a re-export or forwarding alias needs one lookup.
+pub(in crate::model::eval) type Evaluated<'a> = (EvalType<'a>, Option<String>);
 
 pub(in crate::model::eval) fn eval_type_ref<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     reference: &'a TSTypeReference<'a>,
     full_ty: &'a TSType<'a>,
     state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
+) -> Evaluated<'a> {
     let args = type_arguments(reference);
     let TSTypeName::IdentifierReference(id) = &reference.type_name else {
-        return EvalType::Unresolved;
+        return (EvalType::Unresolved, None);
     };
     let name = id.name.as_str();
     if args.is_empty()
         && let Some(bound) = env_lookup(scope.env, name)
     {
-        return bound.val.clone();
+        return (bound.val.clone(), None);
     }
     match (name, args) {
-        ("String", []) => return EvalType::String,
-        ("Number", []) => return EvalType::Number,
-        ("Boolean", []) => return EvalType::Boolean,
+        ("String", []) => return (EvalType::String, None),
+        ("Number", []) => return (EvalType::Number, None),
+        ("Boolean", []) => return (EvalType::Boolean, None),
         ("Array" | "ReadonlyArray", [elem]) if !is_declared_in_ctx(scope.ctx, name) => {
-            return eval_array(scope, elem, full_ty, state);
+            return (eval_array(scope, elem, full_ty, state), None);
         }
         ("Array" | "ReadonlyArray", [_]) => {
             return eval_declared_or_builtin(scope, name, args, state);
         }
         _ => {}
     }
-    if let Some(kind) = host_name_kind(name, args, None)
+    if let Some(kind) = host_name_kind(name, args)
         && !is_declared_in_ctx(scope.ctx, name)
     {
-        return EvalType::from(HostValue { kind, text: format_ts_type(full_ty, scope) });
+        return (EvalType::from(HostValue { kind, text: format_ts_type(full_ty, scope) }), None);
     }
     eval_declared_or_builtin(scope, name, args, state)
 }
@@ -315,27 +176,33 @@ fn eval_declared_or_builtin<'ar, 'a>(
     name: &str,
     raw_args: &'a [TSType<'a>],
     state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
+) -> Evaluated<'a> {
     if let Some(arena) = scope.ctx.arena
-        && let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, false)
+        && let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, BindingNamespace::Type)
     {
         return eval_resolved_target(scope, target, raw_args, state);
     }
-    eval_builtin_type(scope, name, raw_args, state)
+    let builtin = eval_builtin_type(scope, name, raw_args, state);
+    let display = (name == "ReferrerPolicy" && raw_args.is_empty()).then(|| name.to_owned());
+    (builtin, display)
 }
 
 pub(in crate::model::eval) fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
-    let decls = ctx.declarations?;
+    let decls = ctx.arena?.declarations();
     let entry = decls.package_entry()?;
     ctx.file.is_none_or(|file| file != entry && decls.is_package_own(file)).then_some(entry)
 }
 
 fn is_declared_in_ctx(ctx: &EvalCtx<'_, '_>, name: &str) -> bool {
-    let Some(decls) = ctx.declarations else {
+    let Some(arena) = ctx.arena else {
         return false;
     };
+    let decls = arena.declarations();
     ctx.file.is_some_and(|file| decls.declares(file, name, None))
-        || ctx.declaration_file.is_some_and(|df| decls.declares(df, name, None))
+        || ctx
+            .lookup
+            .and_then(TypeLookup::declaration_file)
+            .is_some_and(|df| decls.declares(df, name, None))
         || package_fallback(ctx).is_some_and(|entry| decls.declares_exported(entry, name, None))
 }
 
@@ -343,12 +210,11 @@ fn resolve_target_in_ctx<'ar, 'a>(
     arena: &'ar ArenaDeclarations<'a>,
     ctx: &EvalCtx<'ar, 'a>,
     name: &str,
-    is_value: bool,
+    ns: BindingNamespace,
 ) -> Option<ArenaTarget<'a>> {
-    let (lex, exp) = if is_value {
-        (Namespace::ValueLexical, Namespace::ValueExported)
-    } else {
-        (Namespace::Lexical, Namespace::Exported)
+    let (lex, exp) = match ns {
+        BindingNamespace::Value => (Namespace::ValueLexical, Namespace::ValueExported),
+        BindingNamespace::Type => (Namespace::Lexical, Namespace::Exported),
     };
     if let Some(ref_file) = referenced_file(ctx, name) {
         let query = TargetQuery { file: ref_file, name, namespace: exp };
@@ -358,7 +224,8 @@ fn resolve_target_in_ctx<'ar, 'a>(
         .file
         .and_then(|file| resolve_in_file(arena, file, (name, lex), &ctx.packages))
         .or_else(|| {
-            ctx.declaration_file
+            ctx.lookup
+                .and_then(TypeLookup::declaration_file)
                 .and_then(|df| resolve_in_file(arena, df, (name, lex), &ctx.packages))
         })
         .or_else(|| {
@@ -366,16 +233,15 @@ fn resolve_target_in_ctx<'ar, 'a>(
                 .and_then(|entry| resolve_in_file(arena, entry, (name, exp), &ctx.packages))
         });
     local.or_else(|| {
-        ctx.package_range.then(|| arena.resolve_declared_target(name, lex, &ctx.packages)).flatten()
+        ctx.lookup
+            .is_some_and(TypeLookup::is_package_range)
+            .then(|| arena.resolve_declared_target(name, lex, &ctx.packages))
+            .flatten()
     })
 }
 
 fn referenced_file<'a>(ctx: &EvalCtx<'_, 'a>, name: &str) -> Option<&'a Path> {
-    let arena = ctx.arena?;
-    let decls = ctx.declarations?;
-    let module = local_reference_module(ctx.references, name)?;
-    let entry = decls.entry(module);
-    arena.path_key(&entry)
+    ctx.arena?.path_key(&ctx.lookup?.referenced_file(name)?)
 }
 
 fn resolve_in_file<'a>(
@@ -394,16 +260,14 @@ fn eval_resolved_target<'ar, 'a>(
     target: ArenaTarget<'a>,
     raw_args: &'a [TSType<'a>],
     state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
+) -> Evaluated<'a> {
     let (file, name, params, body, source, packages) = match target {
         ArenaTarget::Enum { resolved_name, members } => {
-            return from_union_members(
-                members,
-                (!resolved_name.is_empty()).then(|| resolved_name.to_owned()),
-            );
+            let display = (!resolved_name.is_empty()).then(|| resolved_name.to_owned());
+            return (from_union_members(members, display.clone()), display);
         }
-        ArenaTarget::Opaque => return EvalType::Opaque,
-        ArenaTarget::Cutoff => return record_cutoff(state),
+        ArenaTarget::Opaque => return (EvalType::Opaque, None),
+        ArenaTarget::Cutoff => return (record_cutoff(state), None),
         ArenaTarget::Alias { file, resolved_name, params, body, source, packages } => {
             (file, resolved_name, params, TypeBody::Alias(body), source, packages)
         }
@@ -424,42 +288,44 @@ fn eval_resolved_target<'ar, 'a>(
             packages,
         ),
         ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. } => {
-            return EvalType::Unresolved;
+            return (EvalType::Unresolved, None);
         }
     };
     let args = eval_call_args(scope, raw_args, state);
-    let Some(declarations) = scope.ctx.declarations else { return EvalType::Unresolved };
+    let Some(arena) = scope.ctx.arena else { return (EvalType::Unresolved, None) };
+    let declarations = arena.declarations();
     if args.len() > params.len() || declarations.exceeds_package_depth(file, &scope.ctx.packages) {
-        return record_cutoff(state);
+        return (record_cutoff(state), None);
     }
-    let arg_keys: Vec<_> = args.iter().map(|a| eval_key(&a.val)).collect();
+    // A deep argument can still be evaluated, but cannot prove a cycle or a cache hit.
+    let arg_keys: Option<Vec<_>> = args.iter().map(|a| eval_key(&a.val)).collect();
     let binding = EvalBinding::Type(name);
     if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
-        || chain_hits_cycle(scope.chain, file, binding, &arg_keys)
+        || chain_hits_cycle(scope.chain, file, binding, arg_keys.as_deref())
     {
-        return record_cutoff(state);
+        return (record_cutoff(state), None);
     }
     let packages = merge_packages(&scope.ctx.packages, &packages, declarations, Some(file));
     let arg_texts: Vec<_> = args.iter().map(|a| a.text.clone()).collect();
-    let (cache_key, interface_args) = match body {
-        TypeBody::Alias(_) => (
+    let (cache_key, uncached_args) = match (&body, &arg_keys) {
+        (TypeBody::Alias(_), Some(keys)) => (
             Some(AliasCacheKey {
                 file,
                 name,
-                arg_keys: arg_keys.clone(),
+                arg_keys: keys.clone(),
                 arg_texts,
                 packages: packages.clone(),
             }),
             Vec::new(),
         ),
-        TypeBody::Interface { .. } => (None, arg_texts),
+        (TypeBody::Interface { .. }, _) | (TypeBody::Alias(_), None) => (None, arg_texts),
     };
     if let Some(cached) = cache_key.as_ref().and_then(|key| state.alias_cache.get(key)) {
         return cached.clone();
     }
     let ctx = EvalCtx {
+        allocator: Some(state.allocator),
         arena: scope.ctx.arena,
-        declarations: Some(declarations),
         source,
         file: Some(file),
         packages,
@@ -468,17 +334,21 @@ fn eval_resolved_target<'ar, 'a>(
     let chain = Rc::new(EvalChain { file, binding, arg_keys, parent: scope.chain.cloned() });
     let base_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
     let Some(bound) = bind_alias_params(base_scope, params, args, state) else {
-        return record_cutoff(state);
+        return (record_cutoff(state), None);
     };
     let body_scope = EvalScope { env: bound.env.as_ref(), ..base_scope };
-    let result = match body {
-        TypeBody::Alias(ty) => eval_ts_type(body_scope, ty, state),
+    let (result, forwarded) = match body {
+        TypeBody::Alias(ty) if params.is_empty() && bare_ident_ref(ty).is_some() => {
+            crate::model::eval::expression::eval_named(body_scope, ty, state)
+        }
+        TypeBody::Alias(ty) => (eval_ts_type(body_scope, ty, state), None),
         TypeBody::Interface { extends, members } => {
-            eval_interface(body_scope, extends, members, state)
+            (eval_interface(body_scope, extends, members, state), None)
         }
     };
-    let texts = cache_key.as_ref().map(|key| &key.arg_texts).unwrap_or(&interface_args);
-    let result = stamp_alias_name(result, name, texts);
+    let texts = cache_key.as_ref().map(|key| &key.arg_texts).unwrap_or(&uncached_args);
+    let display = forwarded.unwrap_or_else(|| instance_name(name, texts));
+    let result = (stamp_alias_name(result, name, texts), Some(display));
     if let Some(key) = bound.into_cache_key(cache_key, state) {
         state.alias_cache.entry(key).or_insert_with(|| result.clone());
     }
@@ -530,7 +400,7 @@ fn eval_interface<'ar, 'a>(
         let span = members.first().map(|m| span_pair(m.span())).unwrap_or((0, 0));
         Some(EvalType::Object(eval_members(scope, members, span, state)))
     };
-    make_intersection(bases.into_iter().chain(own))
+    make_intersection(bases.into_iter().chain(own), state)
 }
 
 fn eval_heritage<'ar, 'a>(
@@ -548,7 +418,7 @@ fn eval_heritage<'ar, 'a>(
     {
         return bound.val.clone();
     }
-    eval_declared_or_builtin(scope, name, args, state)
+    eval_declared_or_builtin(scope, name, args, state).0
 }
 
 struct BoundParams<'a> {
@@ -607,7 +477,7 @@ pub(in crate::model::eval) fn eval_type_query<'ar, 'a>(
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
     if let TSTypeQueryExprName::TSImportType(imp) = &query.expr_name {
-        return eval_import_common(scope, imp, true, state);
+        return eval_import_common(scope, imp, BindingNamespace::Value, state);
     }
     query
         .expr_name
@@ -625,7 +495,7 @@ fn eval_value_type_name<'ar, 'a>(
         TSTypeName::IdentifierReference(id) => eval_value_ident(scope, id.name.as_str(), state),
         TSTypeName::QualifiedName(qual) => {
             let base = eval_value_type_name(scope, &qual.left, state);
-            index_by_key(&base, &prop_key_string(qual.right.name.as_str().to_owned()), state)
+            index_by_key(&base, &PropKey::String(qual.right.name.as_str().to_owned()), state)
         }
         TSTypeName::ThisExpression(_) => EvalType::Opaque,
     }
@@ -636,13 +506,14 @@ fn eval_value_ident<'ar, 'a>(
     name: &str,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let (Some(arena), Some(declarations)) = (scope.ctx.arena, scope.ctx.declarations) else {
+    let Some(arena) = scope.ctx.arena else {
         return EvalType::Unresolved;
     };
-    let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, true) else {
+    let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, BindingNamespace::Value)
+    else {
         return EvalType::Unresolved;
     };
-    eval_value_target(scope, declarations, target, state)
+    eval_value_target(scope, arena.declarations(), target, state)
 }
 
 fn eval_value_target<'ar, 'a>(
@@ -668,8 +539,8 @@ fn eval_value_target<'ar, 'a>(
     }
     let packages = merge_packages(&scope.ctx.packages, &packages, declarations, Some(file));
     let ctx = EvalCtx {
+        allocator: Some(state.allocator),
         arena: scope.ctx.arena,
-        declarations: Some(declarations),
         source,
         file: Some(file),
         packages,
@@ -680,12 +551,16 @@ fn eval_value_target<'ar, 'a>(
         ValueBody::Expr(expr) => expr.span(),
     });
     if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
-        || chain_hits_cycle(scope.chain, file, binding, &[])
+        || chain_hits_cycle(scope.chain, file, binding, Some(&[]))
     {
         return record_cutoff(state);
     }
-    let chain =
-        Rc::new(EvalChain { file, binding, arg_keys: Vec::new(), parent: scope.chain.cloned() });
+    let chain = Rc::new(EvalChain {
+        file,
+        binding,
+        arg_keys: Some(Vec::new()),
+        parent: scope.chain.cloned(),
+    });
     let body_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
     match value {
         ValueBody::Type(body) => eval_ts_type(body_scope, body, state),
@@ -701,14 +576,13 @@ enum ValueBody<'a> {
 pub(in crate::model::eval) fn eval_import_common<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     imp: &'a TSImportType<'a>,
-    is_value: bool,
+    ns: BindingNamespace,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let (Some(file), Some(declarations), Some(arena)) =
-        (scope.ctx.file, scope.ctx.declarations, scope.ctx.arena)
-    else {
+    let (Some(file), Some(arena)) = (scope.ctx.file, scope.ctx.arena) else {
         return EvalType::Unresolved;
     };
+    let declarations = arena.declarations();
     let specifier = imp.source.value.as_str();
     let Some(target_file) = declarations.resolve_import(file, specifier) else {
         return EvalType::Unresolved;
@@ -720,46 +594,46 @@ pub(in crate::model::eval) fn eval_import_common<'ar, 'a>(
         return EvalType::Unresolved;
     };
     let args = imp.type_arguments.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
-    eval_imported_qualifier((scope, arena), (target_file, is_value), (qualifier, args), state)
+    eval_imported_qualifier((scope, arena), (target_file, ns), (qualifier, args), state)
 }
 
 fn eval_imported_qualifier<'ar, 'a>(
     (scope, arena): (EvalScope<'_, 'ar, 'a>, &'ar ArenaDeclarations<'a>),
-    (file, is_value): (&'a Path, bool),
+    (file, ns): (&'a Path, BindingNamespace),
     (qualifier, raw_args): (&'a TSImportTypeQualifier<'a>, &'a [TSType<'a>]),
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
     match qualifier {
-        TSImportTypeQualifier::Identifier(id) => eval_imported_ident(
-            (scope, arena),
-            (file, is_value),
-            (id.name.as_str(), raw_args),
-            state,
-        ),
+        TSImportTypeQualifier::Identifier(id) => {
+            eval_imported_ident((scope, arena), (file, ns), (id.name.as_str(), raw_args), state)
+        }
         TSImportTypeQualifier::QualifiedName(qual) => {
             let base =
-                eval_imported_qualifier((scope, arena), (file, is_value), (&qual.left, &[]), state);
-            index_by_key(&base, &prop_key_string(qual.right.name.as_str().to_owned()), state)
+                eval_imported_qualifier((scope, arena), (file, ns), (&qual.left, &[]), state);
+            index_by_key(&base, &PropKey::String(qual.right.name.as_str().to_owned()), state)
         }
     }
 }
 
 fn eval_imported_ident<'ar, 'a>(
     (scope, arena): (EvalScope<'_, 'ar, 'a>, &'ar ArenaDeclarations<'a>),
-    (file, is_value): (&'a Path, bool),
+    (file, ns): (&'a Path, BindingNamespace),
     (name, raw_args): (&'a str, &'a [TSType<'a>]),
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let namespace = if is_value { Namespace::ValueExported } else { Namespace::Exported };
+    let namespace = match ns {
+        BindingNamespace::Value => Namespace::ValueExported,
+        BindingNamespace::Type => Namespace::Exported,
+    };
     let Some(target) = resolve_in_file(arena, file, (name, namespace), &scope.ctx.packages) else {
         return EvalType::Unresolved;
     };
     if matches!(target, ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. })
-        || (is_value && matches!(target, ArenaTarget::Enum { .. }))
+        || (ns == BindingNamespace::Value && matches!(target, ArenaTarget::Enum { .. }))
     {
         eval_value_target(scope, arena.declarations(), target, state)
     } else {
-        eval_resolved_target(scope, target, raw_args, state)
+        eval_resolved_target(scope, target, raw_args, state).0
     }
 }
 
@@ -775,18 +649,17 @@ pub(crate) fn lookup_resolved<'a>(
     else {
         return None;
     };
-    (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
+    (analysis.ty.kind.unmodelled().is_none() || analysis.ty.nullish != Nullish::Neither)
         .then_some((name, analysis.ty))
 }
 
 #[cfg(test)]
 pub(crate) fn lookup_analysis_in<'a>(
-    _allocator: &'a Allocator,
+    allocator: &'a Allocator,
     arena: &ArenaDeclarations<'a>,
     link: &Chain<'_>,
     caller: &TypeLookup<'_>,
 ) -> LookupOutcome {
-    let declarations = arena.declarations();
     let Some(link_file) = arena.path_key(link.file) else {
         return LookupOutcome::Unresolved;
     };
@@ -796,9 +669,8 @@ pub(crate) fn lookup_analysis_in<'a>(
     ) else {
         return LookupOutcome::Unresolved;
     };
-    let mut state =
-        EvalState { arena: Some(arena), declarations: Some(declarations), ..EvalState::default() };
-    let empty_ctx = root_eval_ctx(Some(arena), "", caller.file(), caller);
+    let mut state = EvalState::new(allocator, Some(arena));
+    let empty_ctx = root_eval_ctx(allocator, arena, "", caller);
     let root_scope = EvalScope { ctx: &empty_ctx, env: None, chain: None };
     let (resolved_name, params) = match target {
         ArenaTarget::Opaque | ArenaTarget::Cutoff => return LookupOutcome::OpaqueOrCutoff,
@@ -806,10 +678,9 @@ pub(crate) fn lookup_analysis_in<'a>(
             return LookupOutcome::Resolved {
                 name: link.arguments.is_empty().then(|| resolved_name.to_owned()),
                 analysis: TypeAnalysis {
+                    hosts: crate::model::typescript::HostArms::None,
                     ty: ValueType { kind: ValueKind::Union(members), nullish: Nullish::Neither },
-                    lattice: TypeCertainty::CONCRETE,
-                    is_fn_type: false,
-                    is_never: false,
+                    lattice: TypeCertainty::Concrete,
                 },
             };
         }
@@ -823,12 +694,12 @@ pub(crate) fn lookup_analysis_in<'a>(
         return LookupOutcome::OpaqueOrCutoff;
     }
     let is_alias = matches!(target, ArenaTarget::Alias { .. });
-    let val = eval_resolved_target(root_scope, target, &[], &mut state);
-    let mut analysis = to_type_analysis(val, || resolved_name.to_owned(), || None, &mut state);
+    let (val, _) = eval_resolved_target(root_scope, target, &[], &mut state);
+    let mut analysis = to_type_analysis(val, || resolved_name.to_owned(), None, &mut state);
     if is_alias && let ValueKind::Alias { members, .. } = analysis.ty.kind {
         analysis.ty.kind = ValueKind::Union(members);
     }
-    let name = (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
+    let name = (analysis.ty.kind.unmodelled().is_none() || analysis.ty.nullish != Nullish::Neither)
         .then(|| resolved_name.to_owned());
     LookupOutcome::Resolved { name, analysis }
 }

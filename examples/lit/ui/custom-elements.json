@@ -20,6 +20,7 @@
             { "kind": "field", "name": "step", "type": { "text": "number" }, "default": "1", "description": "What each click adds or removes.", "attribute": "step" }
           ],
           "attributes": [
+            { "name": "name", "type": { "text": "string" }, "description": "Form field name for the current count." },
             { "name": "count", "type": { "text": "number" }, "default": "0", "description": "The current count.", "fieldName": "count" },
             { "name": "step", "type": { "text": "number" }, "default": "1", "description": "What each click adds or removes.", "fieldName": "step" }
           ],

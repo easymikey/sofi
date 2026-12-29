@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "path": "button.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XButton",
+      "customElement": true,
+      "tagName": "x-button",
+      "attributes": [{ "name": "variant", "type": { "text": "'primary' | 'secondary'" } }],
+      "slots": [{ "name": "" }]
+    }]
+  }]
+}

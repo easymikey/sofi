@@ -1,0 +1,18 @@
+[package]
+name = "maud-028-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+maud = "0.28.0"
+sofi = { path = "../../crates/sofi", default-features = false, features = ["maud-0-28"] }
+
+# Match the in-process generator to the application's Maud version.
+[build-dependencies]
+sofi = { path = "../../crates/sofi", default-features = false, features = ["build", "maud", "maud-0-28"] }
+
+[lints.rust]
+unsafe_code = "forbid"

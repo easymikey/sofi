@@ -66,18 +66,16 @@ impl fmt::Display for Algorithm {
     }
 }
 
-/// The hash of the strongest sha256, sha384 or sha512 algorithm of an SRI
-/// string, which names the package in a store; weaker algorithms, such as sha1,
-/// are ignored, and two different digests of the strongest algorithm are
-/// refused, since a tarball matching either would be stored under the one
-/// directory of the other.
+/// Holds the strongest `sha256`, `sha384`, or `sha512` digest from an SRI string.
+///
+/// Ignores weaker algorithms and rejects strings with conflicting digests at the strongest level.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_types::{integrity::Integrity, range::ParseError};
 /// # fn main() -> Result<(), ParseError> {
-/// let sha256 = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+/// # let sha256 = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
 /// let integrity = format!("sha1-AQID {sha256}").parse::<Integrity>()?;
 /// assert_eq!(integrity.to_string(), sha256);
 /// # Ok(())
@@ -116,16 +114,12 @@ impl fmt::Display for Integrity {
 }
 
 impl Integrity {
-    /// The hash of one SRI token, `<algorithm>-<base64>` with optional `?options`;
-    /// none when the algorithm is unknown or weaker than sha256, or the base64
-    /// is not one.
     fn parse_token(token: &str) -> Result<Option<Self>, ParseError> {
         Self::decode_token(token)
             .map(|(algorithm, digest)| Self::from_digest(token, algorithm, digest))
             .transpose()
     }
 
-    /// The hash of `token` when `digest` is as long as `algorithm` makes it.
     fn from_digest(token: &str, algorithm: Algorithm, digest: Vec<u8>) -> Result<Self, ParseError> {
         let found = digest.len();
         let error = ParseError::IntegrityLength { text: token.to_owned(), algorithm, found };
@@ -134,7 +128,6 @@ impl Integrity {
             .ok_or(error)
     }
 
-    /// The algorithm and the decoded digest of one SRI token, of whatever length.
     fn decode_token(token: &str) -> Option<(Algorithm, Vec<u8>)> {
         // BASE64 accepts concatenated padded inputs, but SRI permits only one digest.
         let (name, base64) = token
@@ -146,8 +139,6 @@ impl Integrity {
         Some((Algorithm::from_name(name)?, digest))
     }
 
-    /// The one hash of the strongest algorithm of `hashes`, the SRI string `text`;
-    /// an error without any hash or with two different ones of that algorithm.
     fn strongest(hashes: Vec<Self>, text: &str) -> Result<Self, ParseError> {
         let algorithm = hashes
             .iter()
@@ -250,31 +241,33 @@ mod tests {
         "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
         "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
     )]
-    fn an_integrity_keeps_the_strongest_hashes(#[case] text: &str, #[case] kept: &str) {
+    fn keeps_strongest_integrity_digest(#[case] text: &str, #[case] kept: &str) {
         let integrity = text.parse::<Integrity>().unwrap();
+
         assert_eq!(integrity.to_string(), kept);
         assert_eq!(integrity, kept.parse().unwrap());
     }
 
     #[test]
-    fn two_digests_of_the_strongest_algorithm_cannot_share_a_directory() {
+    fn rejects_ambiguous_strongest_digests() {
         let real = "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==";
         let hostile = "sha512-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ==";
         let text = format!("{real} {hostile}");
-        assert_eq!(
-            text.parse::<Integrity>().unwrap_err(),
-            ParseError::IntegrityAmbiguous { text, algorithm: Algorithm::Sha512 }
-        );
+
+        let err = text.parse::<Integrity>().unwrap_err();
+
+        assert_eq!(err, ParseError::IntegrityAmbiguous { text, algorithm: Algorithm::Sha512 });
     }
 
     #[rstest]
-    fn an_integrity_needs_a_sha256_or_stronger_digest(
-        #[values("sha1-YWJj", "sha512-", "sha512-x", "")] text: &str,
-    ) {
-        assert_eq!(
-            text.parse::<Integrity>().unwrap_err().to_string(),
-            format!("{text} has no sha256, sha384 or sha512 digest")
-        );
+    #[case::weak_sha1("sha1-YWJj")]
+    #[case::empty_digest("sha512-")]
+    #[case::bad_base64("sha512-x")]
+    #[case::empty("")]
+    fn rejects_missing_sha2_digests(#[case] text: &str) {
+        let err = text.parse::<Integrity>().unwrap_err();
+
+        assert_eq!(err.to_string(), format!("{text} has no sha256, sha384 or sha512 digest"));
     }
 
     #[rstest]
@@ -284,9 +277,10 @@ mod tests {
     #[case::extra_padding("YQ===")]
     #[case::nonzero_trailing_bits("YR==")]
     #[case::interior_padding("YQ==YQ==")]
-    fn malformed_digests_are_ignored_before_checking_length(#[case] digest: &str) {
+    fn ignores_malformed_base64_tokens(#[case] digest: &str) {
         let token = format!("sha512-{digest}");
         let valid = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+
         assert_eq!(format!("{token} {valid}").parse::<Integrity>().unwrap().to_string(), valid);
         assert_eq!(token.parse::<Integrity>(), Err(ParseError::Integrity { text: token }));
     }
@@ -301,8 +295,9 @@ mod tests {
         "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha256-AQID",
         "sha256 digest of 3 bytes, not 32"
     )]
-    fn a_digest_has_the_length_of_its_algorithm(#[case] text: &str, #[case] digest_length: &str) {
+    fn rejects_wrong_digest_lengths(#[case] text: &str, #[case] digest_length: &str) {
         let error = text.parse::<Integrity>().unwrap_err().to_string();
+
         assert!(error.ends_with(&format!("has a {digest_length}")), "{error}");
     }
 
@@ -315,10 +310,9 @@ mod tests {
         "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==",
         "sha512/ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
     )]
-    fn a_cache_path_is_the_algorithm_and_the_hex_of_the_digest(
-        #[case] sri: &str,
-        #[case] path: &str,
-    ) {
-        assert_eq!(sri.parse::<Integrity>().unwrap().cache_path(), std::path::Path::new(path));
+    fn formats_hex_cache_paths(#[case] sri: &str, #[case] path: &str) {
+        let integrity: Integrity = sri.parse().unwrap();
+
+        assert_eq!(integrity.cache_path(), std::path::Path::new(path));
     }
 }

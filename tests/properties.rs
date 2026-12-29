@@ -1,29 +1,16 @@
 #[cfg(test)]
 mod tests {
-    use sofi_compile_tests::for_html::properties::{Property, XProps};
+    use sofi_compile_tests::for_maud::properties::XProps;
     use sofi_test_common::fixture;
 
     #[test]
     fn generated_code_snapshot() {
-        let fresh =
-            crate::support::code(&sofi::html::Elements::new("fixtures/properties.json").meta(true));
+        let fresh = crate::support::code(&sofi::maud::Elements::new("fixtures/properties.json"));
         insta::assert_snapshot!("properties", fresh);
     }
 
     #[test]
-    fn lists_properties_and_renders_attributes_only() {
-        let property = |name, ty, readonly| Property { name, ty, readonly };
-        assert_eq!(
-            XProps::PROPERTIES,
-            &[
-                property("value", "string", false),
-                property("validity", "ValidityState", true),
-                property("formatter", "(value: number) => string", false),
-                property("dates", "Date[]", false),
-                property("inherited", "number", false),
-                property("form", "HTMLFormElement | null", true),
-            ]
-        );
+    fn renders_attributes_only() {
         let element = XProps::new().anchor("a").target("t").label("l");
         assert_eq!(
             element.to_string(),
@@ -32,11 +19,11 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::protected_excluded(("protected", None, "string"), &[], &["name: \"val\""])]
-    #[case::quote_parity_function(("public", None, r#""a'b" | function"#), &["name: \"val\""], &[])]
+    #[case::protected_excluded(("protected", None, "string"), &[], &["pub fn val "])]
+    #[case::quote_parity_function(("public", None, r#""a'b" | function"#), &[], &["pub fn val "])]
     #[case::conditional_reflected_enum(
         ("public", Some("val"), "NonNull<'a' | 'b' | null>"),
-        &["pub enum NonNullAbNull", "Self::A => \"a\""],
+        &["pub enum NonNullAbNull", "Self :: A => \"a\""],
         &[],
     )]
     fn property_and_privacy_generation(
@@ -65,8 +52,7 @@ mod tests {
         }]}]});
         let manifest_path = dir.path().join("custom-elements.json");
         fixture::write(&manifest_path, manifest.to_string()).unwrap();
-        let generated =
-            sofi::html::Elements::new(&manifest_path).meta(true).generate().unwrap().to_string();
+        let generated = sofi::maud::Elements::new(&manifest_path).generate().unwrap().to_string();
         assert!(
             must_contain.iter().all(|needle| generated.contains(needle)),
             "missing fragment from {must_contain:?} in:\n{generated}"

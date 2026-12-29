@@ -1,15 +1,15 @@
 [package]
 name = "sofi"
-version = "0.7.0"
+version = "0.8.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
 authors.workspace = true
-keywords = ["custom-elements", "web-components", "codegen"]
-categories = ["development-tools"]
-description = "Rust types from a Custom Elements Manifest: the build-script API"
+keywords = ["maud", "htmx", "components", "web-components", "ssr"]
+categories = ["template-engine", "web-programming", "development-tools::build-utils"]
+description = "Typed components, HTMX checks, and Web Component bindings for Maud"
 include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]
@@ -18,19 +18,24 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 build = [
-    "packages",
-    "tooling",
-    "dep:data-encoding",
+    "codegen",
+    "dep:tempfile",
+    "dep:toml",
+    "dep:proc-macro2",
+    "sofi-codegen/tooling",
+    "dep:flate2",
     "dep:oxc_codegen",
     "dep:oxc_minifier",
     "dep:oxc_semantic",
-    "dep:sha2",
     "sofi-codegen/build",
     "dep:sofi-core",
 ]
 axum = ["build"]
-default = ["pretty", "packages"]
+minify-css = ["build", "dep:cssparser", "dep:lightningcss"]
+default = ["maud-0-27"]
 codegen = [
+    "dep:data-encoding",
+    "dep:graviola",
     "dep:oxc_allocator",
     "dep:oxc_ast",
     "dep:oxc_ast_visit",
@@ -42,41 +47,33 @@ codegen = [
     "dep:serde",
     "dep:serde_json",
     "dep:sofi-codegen",
-    "sofi-codegen/engine",
-    "dep:sofi-fs",
+    "sofi-codegen/maud",
     "dep:sofi-types",
     "sofi-types/model",
     "dep:thiserror",
-    "dep:wildmatch",
 ]
-maud = ["codegen", "sofi-codegen/maud"]
-maud-macro = ["dep:sofi-macros"]
-# Experimental: validate `hx-*` attribute names and `hx-swap` values.
-experimental-htmx = ["maud-macro", "sofi-macros/experimental-htmx", "sofi-types/htmx"]
-# Experimental: local `kit-*` components and `#[component]`; the API may change.
-experimental-components = [
-    "maud-macro",
-    "dep:maud",
-    "dep:sofi-types",
-    "sofi-macros/experimental-components",
+maud = ["codegen"]
+maud-macro = ["dep:maud", "dep:sofi-macros", "dep:sofi-types"]
+# Keep the existing consumer ABI when Cargo unifies both versions (e.g. --all-features).
+maud-0-27 = ["maud-macro", "sofi-macros/maud-0-27", "sofi-codegen?/maud-0-27"]
+# Includes strict HTMX support without the legacy `htmx` -> `maud-macro` dependency.
+maud-0-28 = [
+    "dep:maud-028",
+    "sofi-macros/maud-0-28",
+    "sofi-codegen?/maud-0-28",
+    "sofi-macros/htmx",
+    "sofi-types/htmx",
 ]
-askama = ["codegen", "sofi-codegen/askama"]
-leptos = ["pretty", "sofi-codegen/leptos"]
-dioxus = ["pretty", "sofi-codegen/dioxus"]
-pretty = ["codegen", "sofi-codegen/pretty"]
-packages = ["codegen", "sofi-fs/packages", "dep:toml_edit"]
-tooling = [
-    "codegen",
-    "dep:proc-macro2",
-    "proc-macro2/span-locations",
-    "dep:strsim",
-    "dep:syn",
-    "sofi-codegen/tooling",
-]
+htmx = ["maud-macro", "sofi-macros/htmx", "sofi-types/htmx"]
 
 [dependencies]
+cssparser = { version = "0.37", default-features = false, optional = true }
 data-encoding = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+graviola = { workspace = true, optional = true }
+lightningcss = { version = "=1.0.0-alpha.72", default-features = false, optional = true }
 maud = { version = "0.27", default-features = false, optional = true }
+maud-028 = { package = "maud", version = "0.28.0", default-features = false, optional = true }
 oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
 oxc_ast_visit = { workspace = true, optional = true }
@@ -91,23 +88,19 @@ oxc_syntax = { workspace = true, features = ["to_js_string"], optional = true }
 proc-macro2 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
 sofi-codegen = { workspace = true, optional = true }
 sofi-core = { workspace = true, default-features = false, features = ["config"], optional = true }
-sofi-fs = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, optional = true }
-strsim = { workspace = true, optional = true }
-syn = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
-toml_edit = { workspace = true, optional = true }
-wildmatch = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [dev-dependencies]
 data-encoding.workspace = true
-maud = "0.27"
+insta.workspace = true
+proptest.workspace = true
 rstest.workspace = true
-sha2.workspace = true
 sofi-test-common.workspace = true
 syn = { workspace = true, features = ["full", "visit"] }
 tempfile.workspace = true

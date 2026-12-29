@@ -1,7 +1,0 @@
----
-source: tests/build_script.rs
-expression: "causes(errors).replace(&root.display().to_string(), \"<root>\")"
----
-the path is absolute, give a path relative to the output root
-renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name
-<root>/hand.rs exists and was not written by sofi; move it or pick another path

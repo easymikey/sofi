@@ -1,20 +1,75 @@
-//! Code generation settings shared by the CLI, configuration and generator.
-#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
+//! Code generation settings and diagnostics shared across CLI, configuration, and codegen.
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use core::{fmt, str::FromStr};
+use core::fmt;
 use std::path::PathBuf;
 
 use crate::{
     element::{TagName, is_tag_char},
-    import_base::ImportBase,
     package_name::PackageId,
 };
 
-/// Names an exact `data-*` attribute allowed by a typed Maud template.
-///
-/// The `data-` prefix must be followed by one or more lowercase ASCII letters,
-/// digits, hyphens, underscores, periods or colons.
+/// Whether Rust 2024 reserves `name` as a strict or reserved keyword.
+#[must_use]
+pub fn is_rust_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "Self"
+            | "abstract"
+            | "as"
+            | "async"
+            | "await"
+            | "become"
+            | "box"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "do"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "final"
+            | "fn"
+            | "for"
+            | "gen"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "macro"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "override"
+            | "priv"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "typeof"
+            | "unsafe"
+            | "unsized"
+            | "use"
+            | "virtual"
+            | "where"
+            | "while"
+            | "yield"
+    )
+}
+
+/// Names an exact `data-*` attribute allowed in a typed Maud template.
 ///
 /// # Examples
 ///
@@ -26,49 +81,26 @@ use crate::{
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct DataAttributeName(Box<str>);
 
-impl_str_newtype!(@str_traits DataAttributeName);
+impl_str_newtype!(
+    DataAttributeName,
+    err = InvalidDataAttributeName,
+    parse = parse_data_attribute_name,
+    doc = "Returns the full spelling, including the `data-` prefix."
+);
 
-impl DataAttributeName {
-    /// Returns the full spelling, including the `data-` prefix.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
-    /// # fn main() -> Result<(), InvalidDataAttributeName> {
-    /// let name = DataAttributeName::try_from("data-v2:row_id".to_owned())?;
-    /// assert_eq!(name.as_str(), "data-v2:row_id");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+fn is_valid_data_attribute_name(name: &str) -> bool {
+    let allowed = |c: char| c == ':' || (c.is_ascii() && is_tag_char(c));
+    name.strip_prefix("data-").is_some_and(|rest| !rest.is_empty() && rest.chars().all(allowed))
 }
 
-impl FromStr for DataAttributeName {
-    type Err = InvalidDataAttributeName;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Self::try_from(name.to_owned())
-    }
-}
-
-impl TryFrom<String> for DataAttributeName {
-    type Error = InvalidDataAttributeName;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        let allowed = |c: char| c == ':' || (c.is_ascii() && is_tag_char(c));
-        match name.strip_prefix("data-") {
-            Some(rest) if !rest.is_empty() && rest.chars().all(allowed) => Ok(Self(name.into())),
-            Some(_) | None => Err(InvalidDataAttributeName(name)),
-        }
-    }
+fn parse_data_attribute_name(name: &str) -> Result<DataAttributeName, InvalidDataAttributeName> {
+    is_valid_data_attribute_name(name)
+        .then(|| DataAttributeName(name.into()))
+        .ok_or_else(|| InvalidDataAttributeName(name.to_owned()))
 }
 
 /// Reports a spelling that cannot be used as a [`DataAttributeName`].
@@ -76,7 +108,7 @@ impl TryFrom<String> for DataAttributeName {
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+/// use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
 /// let wildcard: Result<DataAttributeName, InvalidDataAttributeName> = "data-*".parse();
 /// assert!(wildcard.is_err());
 /// ```
@@ -84,23 +116,16 @@ impl TryFrom<String> for DataAttributeName {
 #[error("invalid build.data-attributes entry `{0}`; expected a name like `data-id`")]
 pub struct InvalidDataAttributeName(String);
 
-/// A glob of custom element tags: `*` stands for any run of characters, `?`
-/// for one, and every other character is one a tag can have.
+/// Matches custom element tags using `*` and `?` wildcards.
 ///
 /// # Examples
 ///
-/// Import with `use sofi::{GlobProblem, TagGlob};`.
-///
 /// ```
 /// # use sofi_types::codegen::{GlobProblem, TagGlob};
-///
 /// # fn main() -> Result<(), GlobProblem> {
 /// let glob: TagGlob = "sl-icon-*".parse()?;
 /// assert_eq!(glob.as_str(), "sl-icon-*");
-/// assert_eq!(
-///     "SL-*".parse::<TagGlob>(),
-///     Err(GlobProblem::UpperCase("sl-*".into())),
-/// );
+/// assert_eq!("SL-*".parse::<TagGlob>(), Err(GlobProblem::UpperCase("sl-*".into())));
 /// # Ok(())
 /// # }
 /// ```
@@ -108,13 +133,12 @@ pub struct InvalidDataAttributeName(String);
 #[serde(try_from = "String")]
 pub struct TagGlob(Box<str>);
 
-impl_str_newtype!(TagGlob, err = GlobProblem, parse = parse_tag_glob, doc = "The glob as written.");
-
-impl From<&TagGlob> for String {
-    fn from(glob: &TagGlob) -> Self {
-        glob.0.to_string()
-    }
-}
+impl_str_newtype!(
+    TagGlob,
+    err = GlobProblem,
+    parse = parse_tag_glob,
+    doc = "Returns the glob pattern as written."
+);
 
 fn parse_tag_glob(text: &str) -> Result<TagGlob, GlobProblem> {
     let lower = text.to_ascii_lowercase();
@@ -127,34 +151,30 @@ fn parse_tag_glob(text: &str) -> Result<TagGlob, GlobProblem> {
     }
 }
 
-/// What is wrong with a tag glob.
+/// Describes why a [`TagGlob`] pattern was rejected.
 ///
 /// # Examples
 ///
-/// Import with `use sofi::{GlobProblem, TagGlob};`.
-///
 /// ```
-/// # use sofi_types::codegen::{GlobProblem, TagGlob};
-///
+/// use sofi_types::codegen::{GlobProblem, TagGlob};
 /// assert_eq!("".parse::<TagGlob>(), Err(GlobProblem::Empty));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum GlobProblem {
-    /// The glob is empty, so it matches no tag.
+    /// Rejects an empty glob.
     #[error("the glob is empty")]
     Empty,
-    /// The glob has a character that no custom element name has: anything
-    /// but a lower-case ASCII letter, a digit, `-`, `.`, `_` or `*`.
+    /// Rejects a character disallowed in custom element names.
     #[error("the glob has {0:?}, which a custom element name cannot have")]
     Character(char),
-    /// The glob has an upper-case letter, but its lower-case form is a glob.
+    /// Rejects uppercase letters when the lowercase form is valid.
     #[error("the glob has an upper-case letter, did you mean {0:?}?")]
     UpperCase(String),
 }
 
 impl GlobProblem {
-    /// Returns the stable code accepted by `sofi explain`.
+    /// Returns the stable diagnostic code.
     ///
     /// # Examples
     ///
@@ -173,319 +193,24 @@ impl GlobProblem {
     }
 }
 
-/// What is wrong with the patterns of a rename rule.
-///
-/// # Examples
-///
-/// Import with `use sofi::{RenameProblem, RenameRule, RuleError};`.
-///
-/// ```
-/// # use sofi_types::codegen::{RenameProblem, RenameRule, RuleError};
-///
-/// assert_eq!(
-///     "a-*=b".parse::<RenameRule>(),
-///     Err(RuleError::Pair(RenameProblem::UnequalStars)),
-/// );
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum RenameProblem {
-    /// A pattern has more than one `*`, so the rest of the tag is ambiguous.
-    #[error("a pattern has more than one `*`")]
-    MoreThanOneStar,
-    /// One pattern has a `*` and the other has none, so the rest of the tag
-    /// is either lost or from nowhere.
-    #[error("the patterns need the same number of `*`")]
-    UnequalStars,
-    /// A pattern has a `?`, which has no counterpart in the new tag.
-    #[error("a pattern has a `?`")]
-    QuestionMark,
-}
+/// The prefix of Sofi's Rust banners. Use [`has_generated_header`] to check ownership.
+pub const GENERATED_HEADER: &str = "// Generated by sofi";
 
-impl RenameProblem {
-    /// Returns the stable code accepted by `sofi explain`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_types::codegen::RenameProblem;
-    /// let issue = RenameProblem::MoreThanOneStar;
-    /// assert_eq!(issue.diagnostic_code(), "SOFI0619");
-    /// ```
-    #[must_use]
-    pub const fn diagnostic_code(self) -> &'static str {
-        match self {
-            Self::MoreThanOneStar => "SOFI0619",
-            Self::UnequalStars => "SOFI0620",
-            Self::QuestionMark => "SOFI0621",
-        }
-    }
-}
-
-/// A rename rule written `FROM=TO`, as a command line or config value: both
-/// patterns are tag globs with the same number of `*`, none (one exact tag) or
-/// one (the rest of the tag), and no `?`.
-///
-/// # Examples
-///
-/// Import with `use sofi::{RenameRule, RuleError};`.
-///
-/// ```
-/// # use sofi_types::codegen::{RenameRule, RuleError};
-///
-/// # fn main() -> Result<(), RuleError> {
-/// let rule: RenameRule = "ui-*=x-*".parse()?;
-/// assert_eq!((rule.from().as_str(), rule.to().as_str()), ("ui-*", "x-*"));
-/// assert!("ui-*".parse::<RenameRule>().is_err());
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[serde(try_from = "String")]
-pub struct RenameRule {
-    from: TagGlob,
-    to: TagGlob,
-}
-
-impl RenameRule {
-    /// The rule that renames the tags `from` matches to `to`.
-    ///
-    /// # Errors
-    ///
-    /// [`RenameProblem`] when the patterns cannot rename tags.
-    ///
-    /// # Examples
-    ///
-    /// Import with `use sofi::RenameRule;`.
-    ///
-    /// ```
-    /// # use sofi_types::codegen::RenameRule;
-    ///
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rule = RenameRule::new("sl-*".parse()?, "acme-*".parse()?)?;
-    /// assert_eq!(rule.to_string(), "sl-*=acme-*");
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn new(from: TagGlob, to: TagGlob) -> Result<Self, RenameProblem> {
-        let stars = |glob: &TagGlob| glob.as_str().matches('*').count();
-        let question = from.as_str().contains('?') || to.as_str().contains('?');
-        match (question, stars(&from), stars(&to)) {
-            (true, ..) => Err(RenameProblem::QuestionMark),
-            (false, 0, 0) | (false, 1, 1) => Ok(Self { from, to }),
-            stars if stars.1.max(stars.2) > 1 => Err(RenameProblem::MoreThanOneStar),
-            _ => Err(RenameProblem::UnequalStars),
-        }
-    }
-
-    /// The pattern of the tags to rename.
-    ///
-    /// # Examples
-    ///
-    /// Import with `use sofi::{RenameRule, RuleError};`.
-    ///
-    /// ```
-    /// # use sofi_types::codegen::{RenameRule, RuleError};
-    ///
-    /// # fn main() -> Result<(), RuleError> {
-    /// assert_eq!("a-*=b-*".parse::<RenameRule>()?.from().as_str(), "a-*");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub const fn from(&self) -> &TagGlob {
-        &self.from
-    }
-
-    /// The pattern of the new tags.
-    ///
-    /// # Examples
-    ///
-    /// Import with `use sofi::{RenameRule, RuleError};`.
-    ///
-    /// ```
-    /// # use sofi_types::codegen::{RenameRule, RuleError};
-    ///
-    /// # fn main() -> Result<(), RuleError> {
-    /// assert_eq!("a-*=b-*".parse::<RenameRule>()?.to().as_str(), "b-*");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub const fn to(&self) -> &TagGlob {
-        &self.to
-    }
-}
-
-impl fmt::Display for RenameRule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}={}", self.from, self.to)
-    }
-}
-
-/// What is wrong with a rename rule written `FROM=TO`.
-///
-/// # Examples
-///
-/// Import with `use sofi::RenameRule;`.
-///
-/// ```
-/// # use sofi_types::codegen::RenameRule;
-///
-/// let error = "sl-x".parse::<RenameRule>().err().map(|error| error.to_string());
-/// assert_eq!(error.as_deref(), Some("sl-x is not FROM=TO"));
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum RuleError {
-    /// The rule has no `=`.
-    #[error("{0} is not FROM=TO")]
-    NotARule(String),
-    /// `FROM` is not a tag glob.
-    #[error("FROM: {0}")]
-    FromGlob(GlobProblem),
-    /// `TO` is not a tag glob.
-    #[error("TO: {0}")]
-    ToGlob(GlobProblem),
-    /// The patterns cannot rename tags together.
-    #[error(transparent)]
-    Pair(#[from] RenameProblem),
-}
-
-impl RuleError {
-    /// Returns the stable code accepted by `sofi explain`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_types::codegen::RuleError;
-    /// let issue = RuleError::NotARule("sl-button".into());
-    /// assert_eq!(issue.diagnostic_code(), "SOFI0618");
-    /// ```
-    #[must_use]
-    pub const fn diagnostic_code(&self) -> &'static str {
-        match self {
-            Self::NotARule(_) => "SOFI0618",
-            Self::FromGlob(problem) | Self::ToGlob(problem) => problem.diagnostic_code(),
-            Self::Pair(problem) => problem.diagnostic_code(),
-        }
-    }
-}
-
-impl FromStr for RenameRule {
-    type Err = RuleError;
-
-    fn from_str(rule: &str) -> Result<Self, RuleError> {
-        let (from, to) =
-            rule.split_once('=').ok_or_else(|| RuleError::NotARule(rule.to_owned()))?;
-        let from = from.parse().map_err(RuleError::FromGlob)?;
-        let to = to.parse().map_err(RuleError::ToGlob)?;
-        Ok(Self::new(from, to)?)
-    }
-}
-
-impl TryFrom<String> for RenameRule {
-    type Error = RuleError;
-
-    fn try_from(rule: String) -> Result<Self, RuleError> {
-        rule.parse()
-    }
-}
-
-/// The backend of the generated code, as a command line or config value.
+/// Checks whether a file starts with Sofi's generated source banner.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi_types::codegen::Backend;
-///
-/// assert_eq!(Backend::default(), Backend::Html);
-/// assert_eq!(Backend::Maud.name(), "maud");
+/// use sofi_types::codegen::has_generated_header;
+/// assert!(has_generated_header(b"// Generated by sofi"));
+/// assert!(has_generated_header(b"// Generated by sofi. Do not edit.\n"));
+/// assert!(!has_generated_header(b"// Generated by sofia\n"));
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-#[serde(rename_all = "lowercase")]
-pub enum Backend {
-    /// Plain markup strings.
-    #[default]
-    Html,
-    /// `maud::Render` impls.
-    Maud,
-    /// `askama::FastWritable` and `askama::filters::HtmlSafe` impls.
-    Askama,
-    /// A component per element.
-    Dioxus,
-    /// A module of leptos components.
-    Leptos,
-}
-
-impl Backend {
-    /// Returns the `--backend` value of this backend.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Html => "html",
-            Self::Maud => "maud",
-            Self::Askama => "askama",
-            Self::Dioxus => "dioxus",
-            Self::Leptos => "leptos",
-        }
-    }
-}
-
-/// Selects how the page loads a web component library.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_types::codegen::Loader;
-///
-/// assert_eq!(Loader::default(), Loader::ImportMap);
-/// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-#[serde(rename_all = "kebab-case")]
-pub enum Loader {
-    /// Generate import map and module script helpers.
-    #[default]
-    ImportMap,
-    /// The page loads the library's bundle itself.
-    Bundle,
-}
-
-/// How the generated module is laid out: the `--layout` value.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_types::codegen::Layout;
-///
-/// assert_eq!(Layout::default(), Layout::File);
-/// assert_eq!(Layout::Features.name(), "features");
-/// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-#[serde(rename_all = "lowercase")]
-pub enum Layout {
-    /// A file per manifest.
-    #[default]
-    File,
-    /// A directory with `mod.rs` and a file per element.
-    Modules,
-    /// As `modules`, each module behind a cargo feature named after its tag.
-    Features,
-}
-
-impl Layout {
-    /// Returns the `--layout` value of this layout.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::Modules => "modules",
-            Self::Features => "features",
-        }
-    }
+#[must_use]
+pub fn has_generated_header(contents: &[u8]) -> bool {
+    contents.strip_prefix(GENERATED_HEADER.as_bytes()).is_some_and(|suffix| {
+        suffix.first().is_none_or(u8::is_ascii_whitespace) || suffix.starts_with(b". Do not edit.")
+    })
 }
 
 /// A file a run read, named without the paths of the machine it ran on.
@@ -501,8 +226,7 @@ impl Layout {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-#[serde(tag = "from", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Input {
     /// A file of the project: the manifest as given, any other file relative
@@ -515,7 +239,6 @@ pub enum Input {
     /// change under one name and version.
     Cached {
         /// The package and its exact version.
-        #[serde(flatten)]
         id: PackageId,
     },
     /// A path the run looked for and did not find, as the run found it: a
@@ -536,14 +259,12 @@ pub enum Input {
 /// # use sofi_types::codegen::CodegenOutput;
 ///
 /// let output = CodegenOutput::default();
-/// assert!(output.files.is_empty() && output.features.is_empty());
+/// assert!(output.files.is_empty());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CodegenOutput {
     /// The text of each file, by path under the output root.
     pub files: BTreeMap<PathBuf, String>,
-    /// The cargo `[features]` table; empty when the layout has none.
-    pub features: BTreeMap<String, Vec<String>>,
     /// What went wrong without stopping generation, each with the manifest it
     /// is about, as given.
     pub diagnostics: Vec<(PathBuf, Diagnostic)>,
@@ -551,137 +272,122 @@ pub struct CodegenOutput {
     pub inputs: BTreeSet<Input>,
 }
 
-/// Something the person running sofi should hear about; the code is still
-/// generated.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, thiserror::Error)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// Records a non-fatal warning produced while generating Rust bindings.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::Diagnostic;
+/// let warning = Diagnostic::UnusedGlob { glob: "sl-*".into(), closest: None };
+/// assert_eq!(warning.diagnostic_code(), "SOFI0613");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Diagnostic {
-    /// The package.json at `path` is not valid JSON, so its `name`,
-    /// `customElements` and `exports` are ignored.
+    /// Ignores an invalid `package.json` file.
     #[error("{}: {problem}", path.display())]
     InvalidPackageJson {
-        /// The package.json.
+        /// Path to `package.json`.
         path: PathBuf,
-        /// What the JSON parser says.
+        /// Parser failure description.
         problem: String,
     },
-    /// A later declaration of `tag` in `module`; it is skipped.
+    /// Skips a duplicate custom element declaration in `module`.
     #[error("duplicate tag <{tag}> in {module:?}, keeping the first")]
     DuplicateTag {
-        /// The repeated tag.
+        /// Repeated tag name.
         tag: TagName,
-        /// The module path of the skipped declaration.
+        /// Module path of the skipped declaration.
         module: String,
     },
-    /// A declaration whose `tag` in `module` is not a custom element name; it
-    /// is skipped.
+    /// Skips a declaration whose tag is not a valid custom element name.
     #[error("tag {tag:?} in {module:?} is not a custom element name, skipping it")]
     InvalidTag {
-        /// The tag as the manifest gives it.
+        /// Raw tag spelling from the manifest.
         tag: String,
-        /// The module path of the skipped declaration.
+        /// Module path of the skipped declaration.
         module: String,
     },
-    /// An attribute or slot `name` of the element `tag` that is empty or holds
-    /// whitespace, a control character or one of `"'<>/=`; it is skipped, as
-    /// markup could not carry it safely.
+    /// Skips an attribute or slot name that cannot appear safely in markup.
     #[error("<{tag}> name {name:?} is not a markup name, skipping it")]
     InvalidName {
-        /// The element's tag.
+        /// Element tag name.
         tag: TagName,
-        /// The name as the manifest gives it.
+        /// Raw member name from the manifest.
         name: String,
     },
-    /// Something of the element `tag` that `backend` cannot express, so its
-    /// output omits it. Core builds it from what the backend returns in
-    /// `Backend::unsupported`, adding `tag` and
-    /// `backend`.
-    #[error("<{tag}> {}", Omission::new(backend, what))]
+    /// Omits a tag or member that Maud cannot express.
+    #[error("<{tag}> {}", fmt_omission(what))]
     Unsupported {
-        /// The lower-case name of the backend that cannot express it.
-        backend: &'static str,
-        /// The element's tag.
+        /// Element tag name.
         tag: TagName,
-        /// What is omitted.
+        /// Omitted construct.
         what: Unsupported,
     },
-    /// A dependency of `tag` that is not a custom element name; it is
-    /// skipped.
+    /// Skips a dependency that is not a valid custom element name.
     #[error("<{tag}> depends on {dependency:?}, which is not a custom element name")]
     InvalidDependency {
-        /// The element that lists it.
+        /// Declaring element tag.
         tag: TagName,
-        /// The dependency as the manifest gives it.
+        /// Raw dependency spelling.
         dependency: String,
     },
-    /// A dependency of `tag` that the manifest does not declare, so
-    /// `script_tags` cannot load its module.
+    /// Notes a dependency tag that the manifest never declares.
     #[error("<{tag}> depends on <{dependency}>, which the manifest does not declare")]
     UnknownDependency {
-        /// The element that renders it.
+        /// Declaring element tag.
         tag: TagName,
-        /// The undeclared tag.
+        /// Undeclared dependency tag.
         dependency: TagName,
     },
-    /// An attribute or property of a kept element whose type sofi does not
-    /// model, so the value is passed as text or `JsValue`.
+    /// Falls back to text or `JsValue` for an unmodelled TypeScript type.
     #[error("<{tag}> {member} {}: type {ty:?} is not modelled", name.escape_debug())]
     Unresolved {
-        /// The element that declares it.
+        /// Declaring element tag.
         tag: TagName,
-        /// Whether it is an attribute or a property.
+        /// Member category.
         member: Member,
-        /// Its name.
+        /// Member name.
         name: String,
-        /// Its type as the manifest writes it.
+        /// Raw type text from the manifest.
         ty: String,
     },
-    /// A package the lock names that a `.d.ts` imports, but the cache lacks,
-    /// so the types it holds are typed `Unknown`; `sofi fetch` fills the cache.
+    /// Warns when a locked `.d.ts` dependency is missing from the local cache.
     #[error("dependency {name}@{version} is not in the cache; run sofi fetch")]
     MissingDependency {
-        /// The package name.
+        /// Package name.
         name: String,
-        /// The version the lock names.
+        /// Locked version.
         version: String,
     },
-    /// A `rename` rule that renames no kept tag: no tag matches its `from`
-    /// pattern, or an earlier rule renames them first.
-    #[error("rename {from:?} renames no kept tag")]
-    UnusedRename {
-        /// The pattern of the rule as given.
-        from: String,
-    },
-    /// Stripping the prefix would give an element an unavailable Rust name.
+    /// Keeps the full Rust name when `strip-prefix` produces an invalid or colliding identifier.
     #[error("cannot shorten <{tag}> to {short:?}, keeping {kept}")]
     PrefixConflict {
-        /// The original manifest tag.
+        /// Original manifest tag.
         tag: TagName,
-        /// The requested short Rust name.
+        /// Shortened candidate name.
         short: String,
-        /// The full generated Rust name.
+        /// Retained Rust identifier.
         kept: String,
     },
-    /// An `only` or `except` glob that matches no tag of the manifest.
-    #[error("tag glob {glob:?} matches no tag{}", Suggestion::from(closest.as_ref()))]
+    /// Warns when an `only` or `except` glob matches no manifest tag.
+    #[error("tag glob {glob:?} matches no tag{}", fmt_suggestion(closest.as_ref()))]
     UnusedGlob {
-        /// The glob as given.
+        /// Unmatched glob pattern.
         glob: String,
-        /// The manifest tag within edit distance 2 of the glob without its
-        /// `*`s, the nearest first.
+        /// Closest manifest tag within edit distance 2.
         closest: Option<TagName>,
     },
-    /// A `[build].data-attributes` entry that never appears in scanned sources.
+    /// Warns when a `[build].data-attributes` entry never appears in scanned sources.
     #[error("data-attribute \"{name}\" in [build].data-attributes is unused")]
     UnusedDataAttribute {
-        /// The configured attribute name.
+        /// Unused data attribute name.
         name: DataAttributeName,
     },
 }
 
 impl Diagnostic {
-    /// Returns the stable code accepted by `sofi explain`.
+    /// Returns the stable diagnostic code.
     ///
     /// # Examples
     ///
@@ -705,7 +411,6 @@ impl Diagnostic {
             Self::UnknownDependency { .. } => "SOFI0608",
             Self::Unresolved { .. } => "SOFI0609",
             Self::MissingDependency { .. } => "SOFI0610",
-            Self::UnusedRename { .. } => "SOFI0611",
             Self::PrefixConflict { .. } => "SOFI0612",
             Self::UnusedGlob { .. } => "SOFI0613",
             Self::UnusedDataAttribute { .. } => "SOFI0622",
@@ -724,8 +429,7 @@ impl Diagnostic {
 ///
 /// assert_eq!(Member::Property.to_string(), "property");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Member {
     /// An HTML attribute.
     #[error("attribute")]
@@ -735,11 +439,17 @@ pub enum Member {
     Property,
 }
 
-/// What a `Backend` cannot express of an element. A backend
-/// returns it; core adds the tag and the backend's name to make the
-/// [`Diagnostic::Unsupported`], so a backend cannot forge other diagnostics.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Describes the omission reported by [`Diagnostic::Unsupported`].
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::Unsupported;
+///
+/// let member = Unsupported::Name("icon.size".to_owned());
+/// assert_ne!(member, Unsupported::Tag);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unsupported {
     /// The tag is not a token sequence, so the markup has no component for
@@ -750,102 +460,21 @@ pub enum Unsupported {
     Name(String),
 }
 
-/// What an [`Unsupported`] says after the tag in the text of
-/// [`Diagnostic::Unsupported`].
-#[derive(Debug, thiserror::Error)]
-enum Omission<'a> {
-    #[error("{name:?} is not a {backend} markup name, no prop")]
-    Name { backend: &'a str, name: &'a str },
-    #[error("is not a valid {} tag, no component markup", capitalised(backend))]
-    Tag { backend: &'a str },
+fn fmt_omission(what: &Unsupported) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match what {
+        Unsupported::Name(name) => write!(f, "{name:?} is not a maud markup name, no prop"),
+        Unsupported::Tag => f.write_str("is not a valid Maud tag, no component markup"),
+    })
 }
 
-impl<'a> Omission<'a> {
-    fn new(backend: &'a str, what: &'a Unsupported) -> Self {
-        match what {
-            Unsupported::Name(name) => Self::Name { backend, name },
-            Unsupported::Tag => Self::Tag { backend },
-        }
-    }
+fn fmt_suggestion(closest: Option<&TagName>) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match closest {
+        Some(tag) => write!(f, "; did you mean {:?}?", tag.as_str()),
+        None => Ok(()),
+    })
 }
 
-/// The tail of the text of [`Diagnostic::UnusedGlob`].
-#[derive(Debug, thiserror::Error)]
-enum Suggestion<'a> {
-    #[error("")]
-    None,
-    #[error("; did you mean {:?}?", .0.as_str())]
-    Tag(&'a TagName),
-}
-
-impl<'a> From<Option<&'a TagName>> for Suggestion<'a> {
-    fn from(closest: Option<&'a TagName>) -> Self {
-        closest.map(Self::Tag).unwrap_or(Self::None)
-    }
-}
-
-/// `name` with a capital first letter: how messages name a backend.
-fn capitalised(name: &str) -> String {
-    name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect()
-}
-
-/// What one generation is asked for, as the flags or an entry of the config
-/// file give it.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_types::codegen::{Backend, CodegenSettings, Layout, Loader};
-///
-/// let settings = CodegenSettings {
-///     output: "src/ui.rs".into(),
-///     types: None,
-///     backend: Backend::Html,
-///     layout: Layout::File,
-///     loader: Loader::ImportMap,
-///     only: Vec::new(),
-///     except: Vec::new(),
-///     rename: Vec::new(),
-///     strip_prefix: None,
-///     meta: false,
-///     serde: false,
-///     tokens: Vec::new(),
-///     used: false,
-///     import_base: None,
-/// };
-/// assert_eq!(settings.backend, Backend::default());
-/// ```
-#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CodegenSettings {
-    /// A `.rs` file, or a directory.
-    pub output: PathBuf,
-    /// Directory of the `.d.ts` files the manifests' module paths map onto.
-    pub types: Option<PathBuf>,
-    /// What the generated code plugs into.
-    pub backend: Backend,
-    /// How the module is laid out.
-    pub layout: Layout,
-    /// How the page loads the library.
-    pub loader: Loader,
-    /// Globs of the tags to keep.
-    pub only: Vec<TagGlob>,
-    /// Globs of the tags to drop.
-    pub except: Vec<TagGlob>,
-    /// Rules that rename tags, the first match wins.
-    pub rename: Vec<RenameRule>,
-    /// Literal tag prefix to omit from generated Rust names.
-    pub strip_prefix: Option<String>,
-    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`).
-    pub meta: bool,
-    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
-    pub serde: bool,
-    /// CSS files whose `--*` custom properties become `pub mod tokens` constants.
-    pub tokens: Vec<PathBuf>,
-    /// Filter generated elements to components used in project sources.
-    pub used: bool,
-    /// URL prefix for self-hosted/CDN import map entries.
-    pub import_base: Option<ImportBase>,
-}
+pub use crate::MaudVersion;
 
 pub use crate::error::{Error, Errors, PlacementProblem, Source};
 
@@ -857,53 +486,43 @@ mod tests {
 
     use crate::{
         codegen::{
-            DataAttributeName, Diagnostic, GlobProblem, InvalidDataAttributeName, Member,
-            RenameProblem, RenameRule, RuleError, TagGlob, Unsupported, capitalised,
+            DataAttributeName, Diagnostic, GlobProblem, InvalidDataAttributeName, Member, TagGlob,
+            Unsupported,
         },
         element::TagName,
     };
 
     #[test]
-    fn data_attribute_names_exclude_non_ascii_tag_characters() {
+    fn rejects_non_ascii_data_attribute_names() {
         let name = "data-café";
+
         assert_eq!(name.parse::<DataAttributeName>(), Err(InvalidDataAttributeName(name.into())));
     }
 
     #[rstest]
-    #[case::prefix("sl-*", Ok(()))]
-    #[case::exact("sl-button", Ok(()))]
-    #[case::question("sl-?utton", Ok(()))]
-    #[case::digits_and_dots("x-1.2_a", Ok(()))]
-    #[case::empty("", Err(GlobProblem::Empty))]
-    #[case::upper("SL-*", Err(GlobProblem::UpperCase("sl-*".to_owned())))]
-    #[case::upper_in_a_bad_glob("SL *", Err(GlobProblem::Character('S')))]
-    #[case::star_only("*", Ok(()))]
-    #[case::quote_and_star("x-\"*", Err(GlobProblem::Character('"')))]
-    #[case::upper_and_space("X Y", Err(GlobProblem::Character('X')))]
-    #[case::space("sl button", Err(GlobProblem::Character(' ')))]
-    #[case::quote("sl-\"", Err(GlobProblem::Character('"')))]
-    fn parses_tag_globs(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
-        assert_eq!(text.parse::<TagGlob>().map(|_| ()), expected);
+    #[case::prefix("sl-*")]
+    #[case::exact("sl-button")]
+    #[case::question("sl-?utton")]
+    #[case::digits_and_dots("x-1.2_a")]
+    #[case::star_only("*")]
+    fn parses_valid_tag_globs(#[case] text: &str) {
+        let glob: TagGlob = text.parse().unwrap();
+
+        assert_eq!(glob.as_str(), text);
     }
 
     #[rstest]
-    #[case::prefix("sl-*=acme-*", Ok("sl-*=acme-*"))]
-    #[case::exact("sl-button=acme-btn", Ok("sl-button=acme-btn"))]
-    #[case::affix("sl-*=sl-*-v2", Ok("sl-*=sl-*-v2"))]
-    #[case::equals_in_to("a-*=b-*=c", Err(RuleError::ToGlob(GlobProblem::Character('='))))]
-    #[case::no_equals("sl-x", Err(RuleError::NotARule("sl-x".to_owned())))]
-    #[case::empty_from("=x-*", Err(RuleError::FromGlob(GlobProblem::Empty)))]
-    #[case::empty_to("x-*=", Err(RuleError::ToGlob(GlobProblem::Empty)))]
-    #[case::upper_to("x-*=X-*", Err(RuleError::ToGlob(GlobProblem::UpperCase("x-*".to_owned()))))]
-    #[case::two_stars("a-*-*=b-*", Err(RuleError::Pair(RenameProblem::MoreThanOneStar)))]
-    #[case::two_stars_to("a-*=b-*-*", Err(RuleError::Pair(RenameProblem::MoreThanOneStar)))]
-    #[case::unequal("sl-*=acme", Err(RuleError::Pair(RenameProblem::UnequalStars)))]
-    #[case::unequal_back("sl-button=acme-*", Err(RuleError::Pair(RenameProblem::UnequalStars)))]
-    #[case::question("sl-?utton=acme-button", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
-    #[case::question_to("sl-*=acme-?", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
-    fn parses_rename_rules(#[case] text: &str, #[case] expected: Result<&str, RuleError>) {
-        let parsed = text.parse::<RenameRule>().map(|rule| rule.to_string());
-        assert_eq!(parsed, expected.map(str::to_owned));
+    #[case::empty("", GlobProblem::Empty)]
+    #[case::upper("SL-*", GlobProblem::UpperCase("sl-*".to_owned()))]
+    #[case::upper_in_bad_glob("SL *", GlobProblem::Character('S'))]
+    #[case::quote_and_star("x-\"*", GlobProblem::Character('"'))]
+    #[case::upper_and_space("X Y", GlobProblem::Character('X'))]
+    #[case::space("sl button", GlobProblem::Character(' '))]
+    #[case::quote("sl-\"", GlobProblem::Character('"'))]
+    fn rejects_invalid_tag_globs(#[case] text: &str, #[case] expected: GlobProblem) {
+        let err = text.parse::<TagGlob>().unwrap_err();
+
+        assert_eq!(err, expected);
     }
 
     // Each case builds its diagnostic from the tag `x-a`, as a TagName cannot
@@ -921,11 +540,6 @@ mod tests {
         |_| Diagnostic::MissingDependency { name: "@acme/ui".to_owned(), version: "1.2.3".to_owned() },
         "dependency @acme/ui@1.2.3 is not in the cache; run sofi fetch",
         "SOFI0610"
-    )]
-    #[case::unused_rename(
-        |_| Diagnostic::UnusedRename { from: "sl-*".to_owned() },
-        "rename \"sl-*\" renames no kept tag",
-        "SOFI0611"
     )]
     #[case::unused_glob(
         |_| Diagnostic::UnusedGlob { glob: "x-b*".to_owned(), closest: None },
@@ -959,7 +573,6 @@ mod tests {
     )]
     #[case::unsupported_name(
         |tag| Diagnostic::Unsupported {
-            backend: "maud",
             tag,
             what: Unsupported::Name("a b".to_owned()),
         },
@@ -967,7 +580,7 @@ mod tests {
         "SOFI0606"
     )]
     #[case::unsupported_tag(
-        |tag| Diagnostic::Unsupported { backend: "maud", tag, what: Unsupported::Tag },
+        |tag| Diagnostic::Unsupported { tag, what: Unsupported::Tag },
         "<x-a> is not a valid Maud tag, no component markup",
         "SOFI0605"
     )]
@@ -991,21 +604,16 @@ mod tests {
         "<x-a> property a\\nb: type \"TemplateResult | undefined\" is not modelled",
         "SOFI0609"
     )]
-    fn diagnostics_explain_generation_problems(
+    fn formats_generation_diagnostics(
         #[case] diagnostic: fn(TagName) -> Diagnostic,
         #[case] text: &str,
         #[case] code: &str,
     ) {
-        let issue = diagnostic("x-a".parse().unwrap());
+        let tag = "x-a".parse().unwrap();
+
+        let issue = diagnostic(tag);
+
         assert_eq!(issue.to_string(), text);
         assert_eq!(issue.diagnostic_code(), code);
-    }
-
-    #[test]
-    fn capitalised_keeps_non_ascii_and_empty_names() {
-        assert_eq!(capitalised("maud"), "Maud");
-        assert_eq!(capitalised("éclair"), "Éclair");
-        assert_eq!(capitalised("ß"), "SS");
-        assert_eq!(capitalised(""), "");
     }
 }

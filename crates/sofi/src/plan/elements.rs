@@ -1,280 +1,291 @@
-//! [`Elements`]: a description of one generation run, interpreted by
-//! [`Elements::generate`].
+//! Configures and runs code generation for a single manifest via [`Elements`].
 
-#[cfg(feature = "tooling")]
+#[cfg(feature = "build")]
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    iter::once,
     path::{Path, PathBuf},
 };
 
 use sofi_codegen::{
-    Backend,
-    engine::{self, PreparedModule, Scripts},
+    MaudVersion,
+    engine::{self, PreparedModule},
     ir::Element,
 };
 use sofi_types::{
-    codegen::{Diagnostic, Error, Errors, Input, Loader, RenameRule, TagGlob},
+    codegen::{Diagnostic, Error, Errors, Input, TagGlob},
     element::TagName,
-    import_base::ImportBase,
     pin::Pins,
 };
-use wildmatch::WildMatch;
 
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 use crate::packages::Cache;
 use crate::{
     GeneratedModule,
-    error::{all, check},
     files::read,
-    model::{from_manifest, specifier::with_specifiers},
-    packages::exports::Packages,
-    plan::{
-        import_map::ImportMap,
-        placement::{Codegen, ModuleParts},
+    glob::matches_glob,
+    model::{
+        from_manifest::{self, Projection},
+        specifier::with_specifiers,
     },
+    packages::exports::{ManifestCache, Packages},
+    plan::placement::Codegen,
 };
 
-/// What to generate: the manifest, which elements to keep, how to rename
-/// their tags and what the code plugs into. A value, not a procedure: every
-/// combinator returns a new description and nothing is read until
-/// [`generate`](Self::generate).
+/// Configures element selection, type resolution, and Maud generation for one manifest.
 ///
-/// Every setting matches the tags of the manifest, so [`only`](Self::only),
-/// [`except`](Self::except) and [`rename`](Self::rename) can be called in any
-/// order.
+/// Combinators match manifest tags in any order and perform no I/O until [`Self::generate`].
+///
+/// # Examples
 ///
 /// ```no_run
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let generated =
-///     sofi::html::Elements::new("node_modules/x-kit/custom-elements.json")
-///         .only(["x-*".parse()?])
-///         .except(["x-icon".parse()?])
-///         .rename(["x-*=acme-*".parse()?])
-///         .generate()?;
-/// println!("{generated}");
+/// let module = sofi::maud::Elements::new("custom-elements.json")
+///     .only(["x-*".parse()?])
+///     .strip_prefix("x-")
+///     .generate()?;
+/// # let _ = module;
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone)]
 #[must_use]
-pub struct Elements<B> {
+pub struct Elements {
     pub(crate) manifest: PathBuf,
     #[cfg(test)]
     fixture: Option<String>,
     types: Option<PathBuf>,
-    import_base: ImportBase,
     bundle_url: Option<String>,
     stylesheet_urls: Vec<String>,
-    loader: Loader,
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     cache: Option<Cache>,
+    manifests: ManifestCache,
     /// The packages pinned for the library, given instead of the `sofi.toml`
     /// ones.
     pins: Option<Pins>,
     selection_globs: SelectionGlobs,
-    rename: Rename,
     strip_prefix: Option<String>,
-    meta: bool,
-    serde: bool,
     tokens: Vec<PathBuf>,
-    #[cfg(feature = "tooling")]
-    used: Option<Arc<crate::used::UsedMentions>>,
-    #[cfg(feature = "tooling")]
-    allow_empty: bool,
-    backend: B,
+    #[cfg(feature = "build")]
+    selection: UsageSelection,
 }
 
-/// [`Elements`] for the dependency-free HTML backend.
-pub mod html {
-    /// Generates the dependency-free HTML port.
-    pub type Elements = crate::plan::elements::Elements<crate::Html>;
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum EmptySelection {
+    #[default]
+    Reject,
+    #[cfg(feature = "build")]
+    Allow,
+}
 
-    /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
-    /// `manifest` with the HTML port, and prints the cargo lines.
+#[cfg(feature = "build")]
+#[derive(Debug, Clone)]
+enum UsageSelection {
+    All(EmptySelection),
+    Pruned(Arc<crate::used::UsedMentions>),
+}
+
+impl Elements {
+    /// Creates an [`Elements`] plan for `manifest` keeping all tags unchanged.
     ///
-    /// ```no_run
-    /// // build.rs
-    /// fn main() -> Result<(), sofi::Errors> {
-    ///     sofi::html::build("custom-elements.json")
-    /// }
+    /// # Examples
+    ///
     /// ```
-    ///
-    /// # Errors
-    ///
-    /// Every failure of reading, generating or writing, together.
-    pub fn build(manifest: impl Into<std::path::PathBuf>) -> Result<(), crate::Errors> {
-        Elements::build(manifest)
-    }
-}
-
-impl<B: Backend + Default> Elements<B> {
-    /// A description of the elements of the `custom-elements.json` at
-    /// `manifest`, all kept, tags unchanged, written for `B`.
+    /// let plan = sofi::maud::Elements::new("custom-elements.json");
+    /// # let _ = plan;
+    /// ```
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
+        Self::from_path(manifest.into())
+    }
+
+    fn from_path(manifest: PathBuf) -> Self {
         Self {
-            manifest: manifest.into(),
+            manifest,
             #[cfg(test)]
             fixture: None,
             types: None,
-            import_base: ImportBase::default(),
             bundle_url: None,
             stylesheet_urls: Vec::new(),
-            loader: Loader::default(),
-            #[cfg(feature = "packages")]
+            #[cfg(feature = "build")]
             cache: None,
+            manifests: ManifestCache::default(),
             pins: None,
             selection_globs: SelectionGlobs::default(),
-            rename: Rename::default(),
             strip_prefix: None,
-            meta: false,
-            serde: false,
             tokens: Vec::new(),
-            #[cfg(feature = "tooling")]
-            used: None,
-            #[cfg(feature = "tooling")]
-            allow_empty: false,
-            backend: B::default(),
+            #[cfg(feature = "build")]
+            selection: UsageSelection::All(EmptySelection::Reject),
         }
     }
 
-    /// Keeps only the elements whose tag matches one of `globs` (`*` stands
-    /// for any run of characters), besides those already asked for. Without
-    /// any such call every element is kept, and no globs change nothing.
-    pub fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
-        Self { selection_globs: self.selection_globs.only(globs), ..self }
-    }
-
-    /// Drops the elements whose tag matches one of `globs`, besides those
-    /// already dropped.
-    pub fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
-        Self { selection_globs: self.selection_globs.except(globs), ..self }
-    }
-
-    /// Renames the tags that match the `from` side of a rule to its `to`
-    /// side. Both sides hold the same number of `*`, zero (one exact tag) or
-    /// one (the rest of the tag): `"x-*=acme-*"` swaps a prefix,
-    /// `"sl-*=sl-*-v2"` adds a suffix. Rules are tried in call order, the
-    /// first that matches renames the tag and a tag no rule matches keeps its
-    /// name.
-    ///
-    /// Rust struct names keep the original tag: after `"sl-*=acme-*"`,
-    /// `SlButton::new()` renders `<acme-button>`. `MODULE` and `script_tags`
-    /// still register the element under the old tag, so register it under the
-    /// new tag yourself.
-    pub fn rename(self, rules: impl IntoIterator<Item = RenameRule>) -> Self {
-        Self { rename: self.rename.rules(rules), ..self }
-    }
-
-    /// Removes a literal manifest tag prefix from generated Rust element names.
-    /// HTML tags keep their spelling. When a short name is unavailable, the
-    /// element keeps its full Rust name and generation reports a diagnostic.
+    /// Keeps only elements whose manifest tag matches any of `globs`.
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// # fn main() -> Result<(), sofi::Errors> {
-    /// let generated = sofi::html::Elements::new("custom-elements.json")
-    ///     .strip_prefix("sl-")
-    ///     .generate()?;
-    /// // The generated Button renders <sl-button>.
+    /// ```
+    /// # fn main() -> Result<(), sofi::GlobProblem> {
+    /// let plan = sofi::maud::Elements::new("kit.json").only(["x-*".parse()?]);
+    /// # let _ = plan;
     /// # Ok(())
     /// # }
     /// ```
+    pub fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        self.add_only(&mut globs.into_iter())
+    }
+
+    fn add_only(self, globs: &mut dyn Iterator<Item = TagGlob>) -> Self {
+        Self { selection_globs: self.selection_globs.only_iter(globs), ..self }
+    }
+
+    /// Excludes elements whose manifest tag matches any of `globs`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn main() -> Result<(), sofi::GlobProblem> {
+    /// let plan = sofi::maud::Elements::new("kit.json").except(["x-icon".parse()?]);
+    /// # let _ = plan;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        self.add_except(&mut globs.into_iter())
+    }
+
+    fn add_except(self, globs: &mut dyn Iterator<Item = TagGlob>) -> Self {
+        Self { selection_globs: self.selection_globs.except_iter(globs), ..self }
+    }
+
+    /// Strips a literal manifest tag `prefix` from generated Rust builder names while preserving HTML tag names.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").strip_prefix("sl-");
+    /// # let _ = plan;
+    /// ```
     pub fn strip_prefix(self, prefix: impl Into<String>) -> Self {
-        Self { strip_prefix: Some(prefix.into()), ..self }
+        self.with_strip_prefix(prefix.into())
     }
 
-    /// Emits reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`,
-    /// `STATES`, `CSS_PROPERTIES`) on server backends (default `false`).
-    pub fn meta(self, meta: bool) -> Self {
-        Self { meta, ..self }
+    fn with_strip_prefix(self, prefix: String) -> Self {
+        Self { strip_prefix: Some(prefix), ..self }
     }
 
-    /// Emits manual `serde::Serialize` and `serde::Deserialize` impls on
-    /// generated literal-union attribute enums (default `false`).
-    pub fn serde(self, serde: bool) -> Self {
-        Self { serde, ..self }
-    }
-
-    /// Scans `--*` CSS custom property declarations from `path` and emits
-    /// `pub mod tokens` constants (default none).
+    /// Scans `--*` CSS custom property declarations from `path` into `pub mod tokens`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").tokens_from("theme.css");
+    /// # let _ = plan;
+    /// ```
     pub fn tokens_from(self, path: impl Into<PathBuf>) -> Self {
-        let tokens = self.tokens.into_iter().chain([path.into()]).collect();
+        self.with_tokens_from(path.into())
+    }
+
+    fn with_tokens_from(self, path: PathBuf) -> Self {
+        let tokens = self.tokens.into_iter().chain([path]).collect();
         Self { tokens, ..self }
     }
 
-    /// The directory searched for `.d.ts` files; default: the directory of
-    /// package.json `types` next to the manifest, else the manifest's
-    /// directory.
-    pub fn types(self, dir: impl Into<PathBuf>) -> Self {
-        Self { types: Some(dir.into()), ..self }
-    }
-
-    /// Selects how the page registers its custom elements. The default emits
-    /// the import map. Choose [`Loader::Bundle`] when the page loads the
-    /// library's own bundle.
+    /// Overrides the directory searched for `.d.ts` declaration files.
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// # fn main() -> Result<(), sofi::Errors> {
-    /// let module = sofi::html::Elements::new("custom-elements.json")
-    ///     .loader(sofi::Loader::Bundle)
-    ///     .generate()?;
-    /// # Ok(())
-    /// # }
     /// ```
-    pub fn loader(self, loader: Loader) -> Self {
-        Self { loader, ..self }
+    /// let plan = sofi::maud::Elements::new("kit.json").types("dist/types");
+    /// # let _ = plan;
+    /// ```
+    pub fn types(self, dir: impl Into<PathBuf>) -> Self {
+        self.with_types(dir.into())
     }
 
-    /// Where the generated import map serves the library and its
-    /// dependencies from; default: self-hosted at `/vendor`.
-    pub fn import_base(self, base: impl Into<Option<ImportBase>>) -> Self {
-        Self { import_base: base.into().unwrap_or(self.import_base), ..self }
+    fn with_types(self, dir: PathBuf) -> Self {
+        Self { types: Some(dir), ..self }
     }
 
-    /// Overrides the generated import map so every component specifier maps to
-    /// `url`. For Maud it also generates `bundle_head_markup()` to load this
-    /// single module directly. `sofi sync --bundle` supplies the published URL.
-    #[cfg(feature = "tooling")]
+    /// Sets the bundled module URL for Maud’s `head()`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").bundle_url(Some("/vendor/bundle.js".into()));
+    /// # let _ = plan;
+    /// ```
     pub fn bundle_url(self, url: Option<String>) -> Self {
         Self { bundle_url: url.or(self.bundle_url), ..self }
     }
 
-    /// Sets the ordered public stylesheet URLs emitted into `STYLESHEET_URLS`,
-    /// `STYLESHEET_TAGS`, and `<head>` helpers.
+    /// Sets ordered public stylesheet URLs for `STYLESHEET_URLS`, `STYLESHEET_TAGS`, and head helpers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").stylesheet_urls(["/vendor/theme.css".into()]);
+    /// # let _ = plan;
+    /// ```
     pub fn stylesheet_urls(self, urls: impl IntoIterator<Item = String>) -> Self {
-        Self { stylesheet_urls: urls.into_iter().collect(), ..self }
+        self.with_stylesheet_urls(&mut urls.into_iter())
     }
 
-    /// Prunes generated elements to tags/idents referenced in `mentions` plus
-    /// transitive manifest `dependency_tags`.
-    #[cfg(feature = "tooling")]
+    fn with_stylesheet_urls(self, urls: &mut dyn Iterator<Item = String>) -> Self {
+        Self { stylesheet_urls: urls.collect(), ..self }
+    }
+
+    /// Prunes generated elements to tags and identifiers in `mentions` plus transitive dependencies.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let mentions = sofi::used::UsedMentions::default();
+    /// let plan = sofi::maud::Elements::new("kit.json").used_in(Some(mentions.into()));
+    /// # let _ = plan;
+    /// ```
+    #[cfg(feature = "build")]
     pub fn used_in(self, mentions: Option<Arc<crate::used::UsedMentions>>) -> Self {
         match mentions {
-            Some(used) => Self { used: Some(used), allow_empty: true, ..self },
+            Some(used) => Self { selection: UsageSelection::Pruned(used), ..self },
             None => self,
         }
     }
 
-    /// Permits zero selected elements without returning [`Error::NothingSelected`].
-    #[cfg(feature = "tooling")]
+    /// Allows zero selected elements without returning [`Error::NothingSelected`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").allow_empty(true);
+    /// # let _ = plan;
+    /// ```
+    #[cfg(feature = "build")]
     pub fn allow_empty(self, allow_empty: bool) -> Self {
-        Self { allow_empty, ..self }
+        let selection = match self.selection {
+            UsageSelection::All(_) if allow_empty => UsageSelection::All(EmptySelection::Allow),
+            UsageSelection::All(_) => UsageSelection::All(EmptySelection::Reject),
+            UsageSelection::Pruned(used) => UsageSelection::Pruned(used),
+        };
+        Self { selection, ..self }
     }
 
-    /// Returns the component module specifiers selected by this plan (after
-    /// `only`/`except`/`used_in` filtering and transitive dependencies).
+    /// Returns selected component module specifiers after filtering and transitive dependency closure.
     ///
     /// # Errors
     ///
-    /// Returns any errors from reading or validating the manifest.
-    #[cfg(feature = "tooling")]
+    /// Returns [`Errors`] if reading or validating the manifest fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let specs = sofi::maud::Elements::new("kit.json").selected_module_specifiers()?;
+    /// # let _ = specs;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(feature = "build")]
     pub fn selected_module_specifiers(&self) -> Result<Vec<String>, Errors> {
-        let ValidatedSelection(selected) = self.select_for_loader()?;
+        let selected = self.select_configured(Projection::Specifiers)?;
         Ok(selected
             .elements
             .into_iter()
@@ -283,71 +294,92 @@ impl<B: Backend + Default> Elements<B> {
             .collect())
     }
 
-    /// The cache `sofi fetch` filled, which dependency types are read from;
-    /// default: [`Cache::user`].
-    #[cfg(feature = "packages")]
+    /// Overrides the [`Cache`] used to resolve dependency types (default [`Cache::user`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").cache(sofi::Cache::new("/tmp/sofi"));
+    /// # let _ = plan;
+    /// ```
+    #[cfg(feature = "build")]
     pub fn cache(self, cache: impl Into<Option<Cache>>) -> Self {
-        Self { cache: cache.into().or(self.cache), ..self }
+        self.with_cache(cache.into())
     }
 
-    /// Every package of the library's tree, used when looking for the `.d.ts`
-    /// files and import map entries of its dependencies. Default: the
-    /// `[pins]` of the `sofi.toml` in `$CARGO_MANIFEST_DIR` (a build script
-    /// runs there); without `CARGO_MANIFEST_DIR`, or without a file, no pins.
+    #[cfg(feature = "build")]
+    fn with_cache(self, cache: Option<Cache>) -> Self {
+        Self { cache: cache.or(self.cache), ..self }
+    }
+
+    /// Supplies explicit package [`Pins`] for dependency `.d.ts` files.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let plan = sofi::maud::Elements::new("kit.json").pins(sofi::Pins::default());
+    /// # let _ = plan;
+    /// ```
     pub fn pins(self, pins: impl Into<Option<Pins>>) -> Self {
-        Self { pins: pins.into().or(self.pins), ..self }
+        self.with_pins(pins.into())
     }
 
-    /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
-    /// `manifest`, and prints the cargo lines.
+    fn with_pins(self, pins: Option<Pins>) -> Self {
+        Self { pins: pins.or(self.pins), ..self }
+    }
+
+    /// Writes `$OUT_DIR/elements.rs` from `manifest` and prints Cargo watch directives.
     ///
     /// # Errors
     ///
-    /// Every failure of reading, generating or writing, together.
-    pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors>
-    where
-        B: 'static,
-    {
-        Codegen::file("elements.rs", Self::new(manifest)).run()
+    /// Returns [`Errors`] if reading, generating, or writing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// sofi::maud::Elements::build("custom-elements.json")
+    /// # }
+    /// ```
+    pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
+        Self::build_path(manifest.into())
     }
 
-    /// Reads the manifest, package.json and `.d.ts` files, then generates
-    /// the module. The header names the manifest path as given.
+    pub(crate) fn build_path(manifest: PathBuf) -> Result<(), Errors> {
+        Codegen::file_path(Path::new("elements.rs"), Self::from_path(manifest)).run()
+    }
+
+    /// Reads manifest and type inputs and generates a [`GeneratedModule`] in memory.
     ///
     /// # Errors
     ///
-    /// Every problem the inputs have together: a tag that renaming makes
-    /// invalid, an unreadable or malformed manifest, a selection that keeps no
-    /// element ([`Error::NothingSelected`]).
+    /// Returns [`Errors`] for unreadable inputs, invalid inputs, or an empty selection.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let module = sofi::maud::Elements::new("custom-elements.json").generate()?;
+    /// # let _ = module;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn generate(&self) -> Result<GeneratedModule, Errors> {
-        let source = self.generate_source(
-            #[cfg(feature = "pretty")]
-            None,
-        )?;
+        let source = self.generate_source("")?;
         Ok(GeneratedModule {
             diagnostics: source.output.diagnostics,
             inputs: source.inputs,
-            parts: ModuleParts {
-                module_source: source.output.root.included(),
-                #[cfg(feature = "tooling")]
-                elements: source.elements,
-            },
+            source: source.output.root.included(),
+            #[cfg(feature = "build")]
+            elements: source.elements,
         })
     }
 
-    /// Generates all files while leaving the choice of formatter to placement.
-    pub(crate) fn generate_source(
-        &self,
-        #[cfg(feature = "pretty")] split: Option<engine::ModuleLayout<'_>>,
-    ) -> Result<GeneratedSource, Errors> {
-        let ValidatedSelection(selected) = self.select_for_loader()?;
-        let generated = self.emit(
-            &selected,
-            #[cfg(feature = "pretty")]
-            split,
-            #[cfg(feature = "maud")]
-            None,
-        )?;
+    /// Uses the placement path to distinguish multiple schemas for one manifest.
+    pub(crate) fn generate_source(&self, scope: &str) -> Result<GeneratedSource, Errors> {
+        let selected = self.select_configured(Projection::Bindings)?;
+        let target = Target { version: MaudVersion::compiled(), scope };
+        let generated = self.emit(&selected, None, target);
         let diagnostics = selected
             .diagnostics
             .into_iter()
@@ -356,46 +388,78 @@ impl<B: Backend + Default> Elements<B> {
             .collect();
         Ok(GeneratedSource {
             output: engine::Generated { diagnostics, ..generated },
-            #[cfg(feature = "tooling")]
+            #[cfg(feature = "build")]
             elements: selected.elements,
             inputs: selected.tracked.into_iter().collect(),
             package_json: selected.package_json.map(|package| package.path),
         })
     }
 
-    /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
+    /// Reuses the bundler's package manifests for declarations and module specifiers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi::build::bundle::{BundleError, PackageRegistry};
+    /// # fn main() -> Result<(), BundleError> {
+    /// let registry = PackageRegistry::new(&[], &[])?;
+    /// let plan = sofi::maud::Elements::new("kit.json").package_registry(&registry);
+    /// # let _ = plan;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(feature = "build")]
+    pub fn package_registry(self, registry: &crate::build::bundle::PackageRegistry) -> Self {
+        Self { manifests: Arc::clone(&registry.manifests), ..self }
+    }
+
+    /// Collects the selected bindings and their transitive script dependencies.
     #[cfg(feature = "build")]
     pub(crate) fn bundle_source(
         &self,
-        #[cfg(feature = "maud")] data_attributes: Option<&DataAttributes>,
-    ) -> Result<BundleSource, Errors> {
-        let ValidatedSelection(selected) =
-            validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?;
-        let generated = self.emit(
-            &selected,
-            #[cfg(feature = "pretty")]
-            None,
-            #[cfg(feature = "maud")]
-            data_attributes,
-        )?;
-        Ok(BundleSource {
+        data_attributes: Option<&DataAttributes>,
+        policy: BindingPolicy,
+        target: Target<'_>,
+    ) -> Result<Option<BundleSource>, Errors> {
+        let projection = Projection::Bindings;
+        let empty = EmptySelection::Reject;
+        let selection = match policy {
+            BindingPolicy::Required => Some(self.select(projection, empty)?),
+            BindingPolicy::IfDeclared => try_select(self, projection, empty)?,
+        };
+        Ok(selection.map(|selected| self.emit_bundle(selected, data_attributes, target)))
+    }
+
+    #[cfg(feature = "build")]
+    fn emit_bundle(
+        &self,
+        selected: Selection,
+        data_attributes: Option<&DataAttributes>,
+        target: Target<'_>,
+    ) -> BundleSource {
+        let generated = self.emit(&selected, data_attributes, target);
+        BundleSource {
             code: generated.root.included(),
             names: generated.names,
             elements: selected.elements,
             dependencies: selected.dependencies,
-        })
+        }
     }
 
-    fn select_for_loader(&self) -> Result<ValidatedSelection, Errors> {
-        let scripts = match self.loader {
-            Loader::ImportMap => Scripts::for_backend(&self.backend),
-            Loader::Bundle => Scripts::Omitted,
+    #[cfg(feature = "build")]
+    fn builder_names(&self, elements: &[Element]) -> Vec<String> {
+        engine::tooling::builder_names(elements, self.strip_prefix.as_deref())
+    }
+
+    fn select_configured(&self, projection: Projection) -> Result<Selection, Errors> {
+        #[cfg(feature = "build")]
+        let empty_selection = match &self.selection {
+            UsageSelection::All(empty) => *empty,
+            UsageSelection::Pruned(_) => EmptySelection::Allow,
         };
-        #[cfg(feature = "tooling")]
-        let allow_empty = self.allow_empty || self.used.is_some();
-        #[cfg(not(feature = "tooling"))]
-        let allow_empty = false;
-        validate_selection(self.select(scripts)?, &self.manifest, allow_empty)
+        #[cfg(not(feature = "build"))]
+        let empty_selection = EmptySelection::Reject;
+        self.select(projection, empty_selection)
     }
 
     #[cfg(test)]
@@ -403,76 +467,130 @@ impl<B: Backend + Default> Elements<B> {
         Self { fixture: Some(json.to_owned()), ..Self::new("custom-elements.json") }
     }
 
-    fn select(&self, scripts: Scripts) -> Result<Selection, Errors> {
-        let allocator = oxc_allocator::Allocator::default();
-        let inputs = load_inputs(self, &allocator).map_err(Errors::from)?;
-        let read::Inputs { source, manifest, package_json, tokens_css, tracked } = inputs;
-        let read::LoadedManifest { manifest, declarations, cache_diagnostics } = manifest?;
-        let (all, manifest_diagnostics) = from_manifest::elements(&manifest, Some(&declarations));
-        let all = (!all.is_empty())
-            .then_some(all)
-            .ok_or_else(|| Error::NoElements { manifest: PathBuf::from(&source) })?;
-        #[cfg(feature = "tooling")]
-        let settings = (self.loader, self.strip_prefix.as_deref(), self.meta);
-        #[cfg(feature = "tooling")]
-        let names = |items: &[_]| engine::tooling::builder_names(&self.backend, items, settings);
-        let (elements, dependencies, selection_diagnostics) = select_elements(
-            all,
-            (&self.selection_globs.compile(), &self.rename.compile()),
-            scripts,
-            #[cfg(feature = "tooling")]
-            self.used.as_deref().map(|mentions| UsageFilter { mentions, names: &names }),
-        )?;
-        let (elements, dependencies, invalid_package_json) =
-            apply_package_json(package_json.as_ref(), elements, dependencies);
-        let diagnostics = manifest_diagnostics
-            .into_iter()
-            .chain(selection_diagnostics)
-            .chain(invalid_package_json)
-            .collect();
-        Ok(Selection {
-            elements,
-            dependencies,
-            diagnostics,
-            cache_diagnostics,
-            source,
-            package_json,
-            tokens_css,
-            tracked,
-        })
+    fn select(
+        &self,
+        projection: Projection,
+        empty_selection: EmptySelection,
+    ) -> Result<Selection, Errors> {
+        let missing = || Error::Read {
+            path: self.manifest.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "no custom-elements.json or usable HTMLElementTagNameMap in the declaration entry",
+            ),
+        };
+        try_select(self, projection, empty_selection)?.ok_or_else(missing).map_err(Into::into)
     }
 
     fn emit(
         &self,
         selected: &Selection,
-        #[cfg(feature = "pretty")] split: Option<engine::ModuleLayout<'_>>,
-        #[cfg(feature = "maud")] data_attributes: Option<&DataAttributes>,
-    ) -> Result<engine::Generated, Errors> {
+        data_attributes: Option<&DataAttributes>,
+        Target { version, scope }: Target<'_>,
+    ) -> engine::Generated {
         let bundle_url = self.bundle_url.as_deref();
-        let scripts = Scripts::for_backend(&self.backend);
         let prepared = PreparedModule {
-            dependencies: &selected.dependencies,
-            imports: module_imports(self.loader, bundle_url, scripts, selected),
+            schema_scope: scope,
             stylesheets: &self.stylesheet_urls,
-            #[cfg(feature = "maud")]
             bundle_url,
-            #[cfg(feature = "maud")]
             data_attributes,
             strip_prefix: self.strip_prefix.as_deref(),
-            meta: self.meta,
-            serde: self.serde,
             tokens_css: &selected.tokens_css,
-            #[cfg(feature = "pretty")]
-            split,
             ..PreparedModule::new(&selected.source, &selected.elements)
         };
-        prepared.emit(&self.backend).map_err(Errors::from)
+        #[cfg(feature = "build")]
+        let output = engine::tooling::emit_pruned(&prepared, version, &selected.context);
+        #[cfg(not(feature = "build"))]
+        let output = prepared.emit_for(version);
+        output
     }
 }
 
-fn load_inputs<'a, B>(
-    elements: &Elements<B>,
+/// Consumer API and module identity for generated Maud bindings.
+pub(crate) struct Target<'a> {
+    pub(crate) version: MaudVersion,
+    pub(crate) scope: &'a str,
+}
+
+#[cfg(feature = "build")]
+#[derive(Clone, Copy)]
+pub(crate) enum BindingPolicy {
+    Required,
+    IfDeclared,
+}
+
+// A package used for scripts or styles may declare unrelated TypeScript types.
+// Only the absence of a tag map is optional, never CEM or file errors.
+fn try_select(
+    plan: &Elements,
+    projection: Projection,
+    empty_selection: EmptySelection,
+) -> Result<Option<Selection>, Errors> {
+    let allocator = oxc_allocator::Allocator::default();
+    let inputs = load_inputs(plan, &allocator, projection)?;
+    let read::Inputs { source, manifest, package_json, tokens_css, tracked } = inputs;
+    let read::LoadedManifest { manifest, declarations, cache_diagnostics } = manifest;
+    let package = package_json
+        .as_ref()
+        .and_then(|p| p.value.as_ref().ok())
+        .and_then(|p| p.manifest.name.as_ref())
+        .map(sofi_types::package_name::PackageName::as_str);
+    let tag_map = matches!(manifest, read::ElementSource::TagMap);
+    let (all, manifest_diagnostics) = match manifest {
+        read::ElementSource::Cem(cem) => {
+            from_manifest::project(&cem, Some(&declarations), projection)
+        }
+        read::ElementSource::TagMap => crate::manifest::declarations::synthesis::elements(
+            &allocator,
+            &declarations,
+            package,
+            projection,
+        ),
+    };
+    if all.is_empty() && tag_map {
+        return Ok(None);
+    }
+    if all.is_empty() {
+        return Err(Error::NoElements { manifest: PathBuf::from(&source) }.into());
+    }
+    #[cfg(feature = "build")]
+    let names = |items: &[_]| plan.builder_names(items);
+    #[cfg(feature = "build")]
+    let mut context = Vec::new();
+    #[cfg(feature = "build")]
+    let used = match &plan.selection {
+        UsageSelection::Pruned(mentions) => Some(mentions.as_ref()),
+        UsageSelection::All(_) => None,
+    };
+    let (elements, dependencies, selection_diagnostics) = select_elements(
+        all,
+        &plan.selection_globs,
+        #[cfg(feature = "build")]
+        used.map(|mentions| UsageFilter { mentions, names, context: &mut context }),
+    );
+    ensure_nonempty_selection(empty_selection, &elements, &selection_diagnostics, &plan.manifest)?;
+    let resolved = apply_package_json(package_json.as_ref(), elements, dependencies);
+    let diagnostics =
+        manifest_diagnostics.into_iter().chain(selection_diagnostics).chain(resolved.2).collect();
+    Ok(Some(Selection {
+        #[cfg(feature = "build")]
+        context,
+        elements: resolved.0,
+        #[cfg(feature = "build")]
+        dependencies: resolved.1,
+        diagnostics,
+        cache_diagnostics,
+        source,
+        package_json,
+        tokens_css,
+        tracked,
+    }))
+}
+
+fn load_inputs<'a>(
+    elements: &Elements,
     allocator: &'a oxc_allocator::Allocator,
+    projection: Projection,
 ) -> Result<read::Inputs<'a>, Error> {
     #[cfg(test)]
     if let Some(json) = &elements.fixture {
@@ -480,22 +598,25 @@ fn load_inputs<'a, B>(
     }
 
     let packages = Packages {
-        #[cfg(feature = "packages")]
+        #[cfg(feature = "build")]
         cache: elements.cache.as_ref(),
         pins: elements.pins.as_ref(),
+        manifests: &elements.manifests,
     };
-    let import_base = (elements.loader == Loader::ImportMap).then_some(&elements.import_base);
     read::inputs(
         (allocator, &elements.manifest),
         (elements.types.as_deref(), &elements.tokens),
-        import_base,
         packages,
+        projection,
     )
 }
 
-/// Renamed elements with package specifiers, before Rust code generation.
+/// Selected elements with package specifiers, before Rust code generation.
 struct Selection {
+    #[cfg(feature = "build")]
+    context: Vec<TagName>,
     elements: Vec<Element>,
+    #[cfg(feature = "build")]
     dependencies: Vec<Element>,
     diagnostics: Vec<Diagnostic>,
     cache_diagnostics: Vec<Diagnostic>,
@@ -505,31 +626,15 @@ struct Selection {
     tracked: Vec<Input>,
 }
 
-/// A selection accepted by the loader's empty-selection policy.
-struct ValidatedSelection(Selection);
-
-fn validate_selection(
-    selected: Selection,
-    manifest: &Path,
-    allow_empty: bool,
-) -> Result<ValidatedSelection, Errors> {
-    if !allow_empty && selected.elements.is_empty() {
-        let hint = selected.diagnostics.iter().find_map(closest_glob);
-        return Err(Error::NothingSelected { manifest: manifest.to_path_buf(), hint }.into());
-    }
-    Ok(ValidatedSelection(selected))
-}
-
-/// Generated files and the inputs that the build script must track.
+/// Generated source and the inputs that the build script must track.
 pub(crate) struct GeneratedSource {
     pub(crate) output: engine::Generated,
-    #[cfg(feature = "tooling")]
+    #[cfg(feature = "build")]
     pub(crate) elements: Vec<Element>,
     pub(crate) inputs: BTreeSet<Input>,
     pub(crate) package_json: Option<PathBuf>,
 }
 
-#[cfg(feature = "maud")]
 pub(crate) type DataAttributes = BTreeSet<sofi_types::codegen::DataAttributeName>;
 
 /// The selected elements and their generated names for the persisted build catalog.
@@ -541,11 +646,43 @@ pub(crate) struct BundleSource {
     pub(crate) dependencies: Vec<Element>,
 }
 
+#[cfg(feature = "build")]
+type UsageSource = (Vec<Element>, Vec<(String, String)>, Vec<Element>);
+
+// Cross-library reachability needs the catalog's names and script edges, not its Rust source.
+#[cfg(feature = "build")]
+pub(crate) fn usage_source(library: &Elements) -> Result<UsageSource, Errors> {
+    let Selection { elements, dependencies, context, .. } =
+        library.select(Projection::Specifiers, EmptySelection::Reject)?;
+    let builders = library.builder_names(&elements);
+    // A prior `used_in` keeps a subsequence of the original roots. Even removed roots
+    // reserve their variant numbers, but only surviving roots get a builder.
+    let tags = if context.is_empty() { manifest_tags(&elements) } else { context };
+    let mut roots = elements.iter().peekable();
+    let variants = tags
+        .iter()
+        .zip(engine::tooling::variant_names(&tags))
+        .filter_map(|(tag, variant)| roots.next_if(|el| &el.tag == tag).map(|_| variant));
+    let names = builders.into_iter().zip(variants).collect();
+    Ok((elements, names, dependencies))
+}
+
 fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
     let Diagnostic::UnusedGlob { closest, .. } = diagnostic else {
         return None;
     };
     closest.as_ref().map(ToString::to_string)
+}
+
+/// The nearest tag within edit distance two, breaking ties by tag name.
+#[cfg(feature = "build")]
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a TagName>) -> Option<&'a TagName> {
+    candidates
+        .filter_map(|tag| {
+            sofi_types::text::bounded_levenshtein(name, tag.as_str(), 2).map(|d| (d, tag))
+        })
+        .min()
+        .map(|(_, tag)| tag)
 }
 
 /// Which elements to keep, by tag glob.
@@ -557,33 +694,31 @@ struct SelectionGlobs {
 
 impl SelectionGlobs {
     /// `globs` added to the ones that select.
+    #[cfg(test)]
     fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        self.only_iter(&mut globs.into_iter())
+    }
+
+    /// `globs` added to the ones that select.
+    fn only_iter(self, globs: &mut dyn Iterator<Item = TagGlob>) -> Self {
         Self { only: self.only.into_iter().chain(globs).collect(), ..self }
     }
 
     /// `globs` added to the ones that drop.
+    #[cfg(test)]
     fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        self.except_iter(&mut globs.into_iter())
+    }
+
+    /// `globs` added to the ones that drop.
+    fn except_iter(self, globs: &mut dyn Iterator<Item = TagGlob>) -> Self {
         Self { except: self.except.into_iter().chain(globs).collect(), ..self }
     }
 
-    /// The globs ready to match tags.
-    fn compile(&self) -> TagFilter {
-        let compile = |globs: &[TagGlob]| globs.iter().cloned().map(CompiledGlob::new).collect();
-        TagFilter { only: compile(&self.only), except: compile(&self.except) }
-    }
-}
-
-/// [`SelectionGlobs`] ready to match tags.
-struct TagFilter {
-    only: Vec<CompiledGlob>,
-    except: Vec<CompiledGlob>,
-}
-
-impl TagFilter {
     /// Whether the element with the manifest tag `tag` is kept: no `only`
     /// glob was given or one matches, and no `except` glob matches.
     fn keeps(&self, tag: &str) -> bool {
-        let matches = |globs: &[CompiledGlob]| globs.iter().any(|glob| glob.matches(tag));
+        let matches = |globs: &[TagGlob]| globs.iter().any(|glob| matches_glob(glob.as_str(), tag));
         (self.only.is_empty() || matches(&self.only)) && !matches(&self.except)
     }
 
@@ -591,247 +726,36 @@ impl TagFilter {
     /// `tags`.
     fn unused<'tag>(
         &self,
-        tags: impl Iterator<Item = &'tag str> + Clone,
+        tags: impl Iterator<Item = &'tag TagName> + Clone,
     ) -> impl Iterator<Item = Diagnostic> {
-        #[cfg(feature = "tooling")]
+        #[cfg(feature = "build")]
         let candidates = tags.clone();
         self.only
             .iter()
             .chain(&self.except)
-            .filter(move |glob| !tags.clone().any(|tag| glob.matches(tag)))
+            .map(TagGlob::as_str)
+            .filter(move |glob| !tags.clone().any(|tag| matches_glob(glob, tag.as_str())))
             .map(move |glob| Diagnostic::UnusedGlob {
-                glob: glob.source.to_string(),
-                #[cfg(feature = "tooling")]
-                closest: glob.closest(candidates.clone()),
-                #[cfg(not(feature = "tooling"))]
+                glob: glob.to_owned(),
+                #[cfg(feature = "build")]
+                closest: closest(&glob.replace('*', ""), candidates.clone()).cloned(),
+                #[cfg(not(feature = "build"))]
                 closest: None,
             })
     }
 }
 
-/// A tag glob: `*` stands for any run of characters, `?` for one.
-struct CompiledGlob {
-    source: TagGlob,
-    pattern: WildMatch,
-}
-
-impl CompiledGlob {
-    /// The tag of `tags` within edit distance 2 of the glob text without its
-    /// `*`s, the nearest first.
-    #[cfg(feature = "tooling")]
-    fn closest<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
-        let text = self.source.as_str().replace('*', "");
-        crate::lint::closest(&text, tags).and_then(|tag| tag.parse().ok())
-    }
-
-    fn new(glob: TagGlob) -> Self {
-        Self { pattern: WildMatch::new(glob.as_str()), source: glob }
-    }
-
-    /// Whether `text` matches.
-    fn matches(&self, text: &str) -> bool {
-        self.pattern.matches(text)
-    }
-}
-
-/// How tags are renamed in the generated code: the rules, in call order.
-///
-/// The default renames nothing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Rename {
-    rules: Vec<RenameRule>,
-}
-
-impl Rename {
-    /// `rules` added after the ones given so far.
-    fn rules(self, rules: impl IntoIterator<Item = RenameRule>) -> Self {
-        Self { rules: self.rules.into_iter().chain(rules).collect() }
-    }
-
-    /// The rules split around their `*`.
-    fn compile(&self) -> Renamer {
-        Renamer(self.rules.iter().map(compile_rule).collect())
-    }
-}
-
-/// [`Rename`] ready to rename tags.
-#[derive(Default)]
-struct Renamer(Vec<Rule>);
-
-/// One parsed rule.
-enum Rule {
-    /// `from` is one tag, which becomes `to`.
-    Exact { from: String, to: String },
-    /// Tags that start with `from.before` and end with `from.after` keep what
-    /// is between, inside `to.before` and `to.after`.
-    Star { from: Affixes, to: Affixes },
-}
-
-/// What surrounds the `*` of a pattern.
-struct Affixes {
-    before: String,
-    after: String,
-}
-
-impl Affixes {
-    fn split(pattern: &str) -> Self {
-        let (before, after) = pattern.split_once('*').unwrap_or((pattern, ""));
-        Self { before: before.to_owned(), after: after.to_owned() }
-    }
-
-    /// The part of `tag` between the affixes, `None` when `tag` lacks one.
-    fn between<'tag>(&self, tag: &'tag str) -> Option<&'tag str> {
-        tag.strip_prefix(self.before.as_str())?.strip_suffix(self.after.as_str())
-    }
-}
-
-/// `RenameRule` guarantees that both patterns are exact or both contain one `*`.
-fn compile_rule(rule: &RenameRule) -> Rule {
-    let (from, to) = (rule.from().as_str(), rule.to().as_str());
-    if from.contains('*') {
-        Rule::Star { from: Affixes::split(from), to: Affixes::split(to) }
-    } else {
-        Rule::Exact { from: from.to_owned(), to: to.to_owned() }
-    }
-}
-
-impl Rule {
-    /// The part of `tag` that the `*` of `from` covers, `None` when `tag`
-    /// does not match.
-    fn captures<'tag>(&self, tag: &'tag str) -> Option<&'tag str> {
-        match self {
-            Self::Exact { from, .. } => (tag == from).then_some(""),
-            Self::Star { from, .. } => from.between(tag),
-        }
-    }
-
-    /// `renamed`, the result of this rule on `tag`, as a tag name.
-    fn checked(&self, tag: &TagName, renamed: String) -> Result<TagName, Error> {
-        renamed.parse().map_err(|_| Error::RenamedTag {
-            tag: tag.clone(),
-            from: self.pattern_text(),
-            to: self.target_text(),
-            renamed,
-        })
-    }
-
-    /// The new tag when `rest` stood for the `*`.
-    fn rewrite(&self, rest: &str) -> String {
-        match self {
-            Self::Exact { to, .. } => to.clone(),
-            Self::Star { to, .. } => format!("{}{rest}{}", to.before, to.after),
-        }
-    }
-
-    /// The `to` pattern as given.
-    fn target_text(&self) -> String {
-        match self {
-            Self::Exact { to, .. } => to.clone(),
-            Self::Star { to, .. } => format!("{}*{}", to.before, to.after),
-        }
-    }
-
-    /// The `from` pattern as given.
-    fn pattern_text(&self) -> String {
-        match self {
-            Self::Exact { from, .. } => from.clone(),
-            Self::Star { from, .. } => format!("{}*{}", from.before, from.after),
-        }
-    }
-}
-
-impl Renamer {
-    /// The first rule that matches `tag`, its place, and the tag it makes.
-    fn first_match(&self, tag: &str) -> Option<(usize, &Rule, String)> {
-        self.0
-            .iter()
-            .enumerate()
-            .find_map(|(at, rule)| rule.captures(tag).map(|rest| (at, rule, rule.rewrite(rest))))
-    }
-
-    /// `tag` renamed, `None` when no rule matches it.
-    #[cfg(test)]
-    fn renamed(&self, tag: &str) -> Option<String> {
-        self.first_match(tag).map(|(.., renamed)| renamed)
-    }
-
-    /// `tag` as the generated code names it.
-    #[cfg(test)]
-    fn apply(&self, tag: &str) -> String {
-        self.renamed(tag).unwrap_or_else(|| tag.to_owned())
-    }
-
-    /// `tag` renamed, `tag` itself when no rule matches it;
-    /// [`Error::RenamedTag`] when the result is not a custom element name.
-    fn rename(&self, tag: &TagName) -> Result<TagName, Error> {
-        self.first_match(tag.as_str())
-            .map(|(_, rule, renamed)| rule.checked(tag, renamed))
-            .unwrap_or_else(|| Ok(tag.clone()))
-    }
-
-    /// [`Self::rename`], or `tag` itself when the result is no tag name: the
-    /// modules that emit `tag` report that through `validate_renames`.
-    fn rename_or_keep(&self, tag: &TagName) -> TagName {
-        self.rename(tag).unwrap_or_else(|_| tag.clone())
-    }
-
-    /// A diagnostic for each rule that is not the first match of any of
-    /// `tags`.
-    fn unused<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Vec<Diagnostic> {
-        let used: BTreeSet<usize> =
-            tags.filter_map(|tag| self.first_match(tag)).map(|(at, ..)| at).collect();
-        self.0
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| !used.contains(at))
-            .map(|(_, rule)| Diagnostic::UnusedRename { from: rule.pattern_text() })
-            .collect()
-    }
-}
-
-/// Every renamed tag among the tags and dependencies of `elements` that is
-/// invalid, once each, in order.
-fn validate_renames<'a>(
-    elements: impl Iterator<Item = &'a Element>,
-    scripts: Scripts,
-    rules: &Renamer,
+fn ensure_nonempty_selection(
+    empty_selection: EmptySelection,
+    elements: &[Element],
+    diagnostics: &[Diagnostic],
+    manifest: &Path,
 ) -> Result<(), Errors> {
-    let invalid: BTreeMap<&TagName, Error> = elements
-        .flat_map(|element| once(&element.tag).chain(script_dependencies(element, scripts)))
-        .filter_map(|tag| {
-            let (_, rule, renamed) = rules.first_match(tag.as_str())?;
-            rule.checked(tag, renamed).err().map(|error| (tag, error))
-        })
-        .collect();
-    check(invalid.into_values().collect())
-}
-
-/// The dependencies of `element` that the module names: with `scripts`
-/// omitted it names none.
-fn script_dependencies(element: &Element, scripts: Scripts) -> &[TagName] {
-    match scripts {
-        Scripts::Included => &element.dependency_tags,
-        Scripts::Omitted => &[],
+    if empty_selection == EmptySelection::Reject && elements.is_empty() {
+        let hint = diagnostics.iter().find_map(closest_glob);
+        return Err(Error::NothingSelected { manifest: manifest.to_path_buf(), hint }.into());
     }
-}
-
-/// `elements` renamed, or every error of the ones that fail.
-fn rename_all(
-    elements: impl IntoIterator<Item = Element>,
-    rules: &Renamer,
-) -> Result<Vec<Element>, Errors> {
-    if rules.0.is_empty() {
-        return Ok(elements.into_iter().collect());
-    }
-    all(elements.into_iter().map(|element| rename_element(element, rules)))
-}
-
-/// `element` with its tag and dependencies renamed.
-fn rename_element(element: Element, rules: &Renamer) -> Result<Element, Error> {
-    let tag = rules.rename(&element.tag)?;
-    let dependency_tags =
-        element.dependency_tags.iter().map(|dependency| rules.rename_or_keep(dependency)).collect();
-    Ok(Element { tag, dependency_tags, ..element })
+    Ok(())
 }
 
 fn apply_package_json(
@@ -840,10 +764,12 @@ fn apply_package_json(
     dependencies: Vec<Element>,
 ) -> (Vec<Element>, Vec<Element>, Option<Diagnostic>) {
     match package_json {
-        Some(read::PackageJson { value: Ok(value), .. }) => {
-            (with_specifiers(elements, value), with_specifiers(dependencies, value), None)
-        }
-        Some(read::PackageJson { path, value: Err(problem), .. }) => (
+        Some(read::PackageJson { value: Ok(value), .. }) => (
+            with_specifiers(elements, &value.manifest),
+            with_specifiers(dependencies, &value.manifest),
+            None,
+        ),
+        Some(read::PackageJson { path, value: Err(problem) }) => (
             elements,
             dependencies,
             Some(Diagnostic::InvalidPackageJson {
@@ -855,173 +781,65 @@ fn apply_package_json(
     }
 }
 
-fn module_imports<'a>(
-    loader: Loader,
-    bundle_url: Option<&str>,
-    scripts: Scripts,
-    selected: &'a Selection,
-) -> Option<engine::ModuleImports<'a>> {
-    if loader != Loader::ImportMap {
-        return None;
-    }
-    let specifiers =
-        || selected.elements.iter().chain(&selected.dependencies).map(|el| el.module.as_str());
-    let map = match bundle_url {
-        Some(url) => ImportMap::bundle(url, specifiers()),
-        None => selected
-            .package_json
-            .as_ref()
-            .and_then(|found| {
-                let value = found.value.as_ref().ok()?;
-                Some(found.imports.with_library(value, specifiers()))
-            })
-            .unwrap_or_default(),
-    };
-    let preload_urls = match scripts {
-        Scripts::Included => {
-            specifiers().filter_map(|module| Some((module, map.resolve_url(module)?))).collect()
-        }
-        Scripts::Omitted => BTreeMap::new(),
-    };
-    Some(engine::ModuleImports { json: map.json(), preload_urls })
-}
-
 /// The elements, their dependencies and the selection diagnostics of [`select_elements`].
 type SelectedElements = (Vec<Element>, Vec<Element>, Vec<Diagnostic>);
 
-#[cfg(feature = "tooling")]
-struct UsageFilter<'a> {
+#[cfg(feature = "build")]
+struct UsageFilter<'a, F> {
+    context: &'a mut Vec<TagName>,
     mentions: &'a crate::used::UsedMentions,
-    names: &'a dyn Fn(&[Element]) -> Vec<String>,
+    names: F,
 }
 
-/// What the module emits of the `all` elements: those `selection` keeps and,
-/// with `scripts` included, the dependencies reached from them, all renamed
-/// by `rules`, the dependencies in tag order; with the diagnostics for globs
-/// that match no tag of `all`, for rules that rename none of them and for
-/// dependencies `all` lacks. A tag that `rules` make invalid is an error only
-/// when the module emits it.
+/// Selects manifest elements and their transitive dependencies in tag order.
 fn select_elements(
     all: Vec<Element>,
-    (selection, rules): (&TagFilter, &Renamer),
-    scripts: Scripts,
-    #[cfg(feature = "tooling")] used: Option<UsageFilter<'_>>,
-) -> Result<SelectedElements, Errors> {
-    let unused_globs: Vec<_> =
-        selection.unused(all.iter().map(|element| element.tag.as_str())).collect();
+    selection: &SelectionGlobs,
+    #[cfg(feature = "build")] used: Option<UsageFilter<'_, impl Fn(&[Element]) -> Vec<String>>>,
+) -> SelectedElements {
+    let unused_globs: Vec<_> = selection.unused(all.iter().map(|element| &element.tag)).collect();
     let (kept, others): (Vec<_>, Vec<_>) =
         all.into_iter().partition(|element| selection.keeps(element.tag.as_str()));
-    #[cfg(feature = "tooling")]
-    let unused_before_pruning =
-        used.is_some().then(|| rules.unused(kept.iter().map(|element| element.tag.as_str())));
-    #[cfg(feature = "tooling")]
+    #[cfg(feature = "build")]
     let (kept, others) = match used {
-        Some(filter) => prune_unused(kept, others, rules, &filter),
+        Some(mut filter) => prune_unused(kept, others, &mut filter),
         None => (kept, others),
     };
-    let (reached, unknown) = match scripts {
-        Scripts::Included => collect_dependencies(kept.iter(), &others),
-        Scripts::Omitted => (Vec::new(), Vec::new()),
-    };
-    let emitted = || kept.iter().chain(reached.iter().copied());
-    if !rules.0.is_empty() {
-        validate_renames(emitted(), scripts, rules)?;
-        check_collisions(emitted(), rules)?;
-    }
-    let unused_renames = || rules.unused(emitted().map(|element| element.tag.as_str()));
-    #[cfg(feature = "tooling")]
-    let unused_renames = unused_before_pruning.unwrap_or_else(unused_renames);
-    #[cfg(not(feature = "tooling"))]
-    let unused_renames = unused_renames();
+    let (reached, unknown) = collect_dependencies(kept.iter(), &others);
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
-        .chain(unused_renames)
         .chain(unknown.into_iter().map(|(tag, dependency)| Diagnostic::UnknownDependency {
-            tag: rules.rename_or_keep(tag),
-            dependency: rules.rename_or_keep(dependency),
+            tag: tag.clone(),
+            dependency: dependency.clone(),
         }))
         .collect();
-    let reached: BTreeSet<String> = reached.iter().map(|element| element.tag.to_string()).collect();
-    let dependencies = rename_all(
-        others.into_iter().filter(|element| reached.contains(element.tag.as_str())),
-        rules,
-    )
-    .map(|dependencies| first_by_tag(dependencies, |element| &element.tag))?;
-    let elements = rename_all(kept, rules)?;
-    Ok((elements, dependencies, diagnostics))
+    let reached: BTreeSet<TagName> = reached.iter().map(|element| element.tag.clone()).collect();
+    let dependencies =
+        others.into_iter().filter(|element| reached.contains(&element.tag)).collect();
+    (kept, first_by_tag(dependencies, |element| &element.tag), diagnostics)
 }
 
-#[cfg(feature = "tooling")]
+#[cfg(feature = "build")]
+fn manifest_tags(elements: &[Element]) -> Vec<TagName> {
+    elements.iter().map(|element| element.tag.clone()).collect()
+}
+
+#[cfg(feature = "build")]
 fn prune_unused(
     kept: Vec<Element>,
     others: Vec<Element>,
-    rules: &Renamer,
-    filter: &UsageFilter<'_>,
+    filter: &mut UsageFilter<'_, impl Fn(&[Element]) -> Vec<String>>,
 ) -> (Vec<Element>, Vec<Element>) {
     let names = (filter.names)(&kept);
-    let renamed_tags: Vec<_> =
-        kept.iter().map(|element| rules.rename_or_keep(&element.tag)).collect();
+    *filter.context = manifest_tags(&kept);
     let reachable = crate::used::reachable_tags(
         &kept,
-        renamed_tags.iter().map(TagName::as_str),
-        &names,
+        names.into_iter().zip(engine::tooling::variant_names(filter.context)),
         filter.mentions,
     );
     let (used_kept, pruned): (Vec<_>, Vec<_>) =
         kept.into_iter().partition(|element| reachable.contains(element.tag.as_str()));
     (used_kept, others.into_iter().chain(pruned).collect())
-}
-
-/// Checks each emitted tag against the first element with its final name.
-fn check_collisions<'a>(
-    elements: impl Iterator<Item = &'a Element>,
-    rules: &Renamer,
-) -> Result<(), Errors> {
-    let errors = elements
-        .scan(BTreeMap::new(), |seen, element| Some(record_tag(seen, &element.tag, rules)))
-        .flatten()
-        .collect();
-    check(errors)
-}
-
-fn record_tag<'a>(
-    seen: &mut BTreeMap<TagName, &'a TagName>,
-    tag: &'a TagName,
-    rules: &Renamer,
-) -> Option<Error> {
-    match seen.entry(rules.rename_or_keep(tag)) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(tag);
-            None
-        }
-        std::collections::btree_map::Entry::Occupied(entry) => {
-            rename_collision(entry.get(), tag, entry.key(), rules)
-        }
-    }
-}
-
-/// [`Error::RenameCollision`] of the elements `first` and `second`, which
-/// `rules` both rename to `renamed`.
-fn rename_collision(
-    first: &TagName,
-    second: &TagName,
-    renamed: &TagName,
-    rules: &Renamer,
-) -> Option<Error> {
-    let matching_rule = |tag: &TagName| {
-        rules
-            .first_match(tag.as_str())
-            .map(|(_, rule, _)| (rule.pattern_text(), rule.target_text()))
-    };
-    matching_rule(first).or_else(|| matching_rule(second)).map(|(from, to)| {
-        Error::RenameCollision {
-            first: first.clone(),
-            second: second.clone(),
-            renamed: renamed.clone(),
-            from,
-            to,
-        }
-    })
 }
 
 /// `items` ordered by tag, the first of each equal tag only.
@@ -1057,14 +875,20 @@ struct DependencyWalk<'a> {
     pending: Frontier<'a>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LookupStrategy {
+    Linear,
+    Indexed,
+}
+
 /// Avoid building an index for tiny manifests and for a lone initial lookup.
 fn first_definition<'a>(
     traversal: &mut DependencyWalk<'a>,
     dependency: &TagName,
-    single_lookup: bool,
+    strategy: LookupStrategy,
 ) -> Option<&'a Element> {
     let candidates = traversal.candidates;
-    if single_lookup || candidates.len() <= 8 {
+    if strategy == LookupStrategy::Linear || candidates.len() <= 8 {
         return candidates.iter().find(|element| &element.tag == dependency);
     }
     let by_tag = traversal.index.get_or_insert_with(|| {
@@ -1078,12 +902,12 @@ fn visit_dependency<'a>(
     traversal: &mut DependencyWalk<'a>,
     dependency: &'a TagName,
     parent: &'a TagName,
-    single_lookup: bool,
+    strategy: LookupStrategy,
 ) -> Option<MissingDependency<'a>> {
-    if !traversal.seen.record(dependency) {
+    if !crate::record(&mut traversal.seen, dependency) {
         return None;
     }
-    let Some(element) = first_definition(traversal, dependency, single_lookup) else {
+    let Some(element) = first_definition(traversal, dependency, strategy) else {
         return Some((parent, dependency));
     };
     traversal.reached.entry(dependency).or_insert(element);
@@ -1096,11 +920,15 @@ fn next_layer<'a>(traversal: &mut DependencyWalk<'a>) -> Option<Vec<MissingDepen
         return None;
     }
     let current = std::mem::take(&mut traversal.pending);
-    let single_lookup = traversal.reached.is_empty() && current.len() == 1;
+    let strategy = if traversal.reached.is_empty() && current.len() == 1 {
+        LookupStrategy::Linear
+    } else {
+        LookupStrategy::Indexed
+    };
     let missing = current
         .into_iter()
         .filter_map(|(dependency, parent)| {
-            visit_dependency(traversal, dependency, parent, single_lookup)
+            visit_dependency(traversal, dependency, parent, strategy)
         })
         .collect();
     Some(missing)
@@ -1135,21 +963,226 @@ fn collect_dependencies<'a>(
 mod tests {
     use rstest::rstest;
     use sofi_codegen::ir::{Element, Module, ModuleSpecifier, Style};
-    #[cfg(feature = "tooling")]
-    use sofi_types::codegen::Loader;
     use sofi_types::{
-        codegen::{Diagnostic, RenameRule, TagGlob},
+        codegen::{Diagnostic, TagGlob},
         element::TagName,
     };
 
-    use crate::plan::elements::{
-        Rename, Renamer, SelectionGlobs, collect_dependencies, first_by_tag, html,
+    use crate::{
+        maud,
+        plan::elements::{SelectionGlobs, collect_dependencies, first_by_tag},
     };
+
+    #[cfg(feature = "build")]
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(24))]
+        #[test]
+        fn cem_and_declarations_agree_on_typed_members(
+            suffix in "[a-z]{2,6}",
+            ty in proptest::sample::select(vec!["boolean", "string", "number", "'one' | 'two'"])
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("index.d.ts");
+            let declaration = format!(
+                "interface Item {{ value: {ty} }} interface HTMLElementTagNameMap {{ 'ui-{suffix}': Item }}"
+            );
+            sofi_test_common::fixture::write(&path, declaration).unwrap();
+            let cem = serde_json::json!({"modules":[{"path":"index.js","declarations":[{
+                "name":"Item", "customElement":true,"tagName":format!("ui-{suffix}"),
+                "attributes":[{"name":"value","type":{"text":ty}}]
+            }]}]});
+            let explicit = maud::Elements::from_manifest_json(&cem.to_string()).generate().unwrap();
+            let plan = maud::Elements::new(path);
+            let inferred = plan.generate().unwrap();
+            let [expected] = explicit.elements() else { return Err(proptest::test_runner::TestCaseError::fail("missing CEM element")) };
+            let [actual] = inferred.elements() else { return Err(proptest::test_runner::TestCaseError::fail("missing declaration element")) };
+            proptest::prop_assert_eq!(&expected.tag, &actual.tag);
+            proptest::prop_assert_eq!(&expected.attributes, &actual.attributes);
+            proptest::prop_assert_eq!(inferred.to_string(), plan.generate().unwrap().to_string());
+        }
+    }
+
+    #[test]
+    fn an_explicit_declaration_entry_ignores_unrelated_package_types() {
+        use sofi_test_common::fixture;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture::write(root.join("package.json"), r#"{"name":"kit","types":"unrelated.d.ts"}"#)
+            .unwrap();
+        fixture::write(
+            root.join("unrelated.d.ts"),
+            "interface Unrelated {} interface HTMLElementTagNameMap { 'x-unrelated': Unrelated }",
+        )
+        .unwrap();
+        let entry = root.join("index.d.ts");
+        fixture::write(&entry, "export type Value = string").unwrap();
+        let message = maud::Elements::new(entry).generate().unwrap_err().to_string();
+        assert!(
+            message.contains("HTMLElementTagNameMap") && message.contains("index.d.ts"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn declaration_graph_stays_inside_the_package() {
+        use sofi_test_common::fixture;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("kit");
+        fixture::create_dir(&root).unwrap();
+        fixture::write(root.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        let outside = dir.path().join("outside.d.ts");
+        fixture::write(
+            &outside,
+            "interface HTMLElementTagNameMap { 'x-leaked': Leak } interface Leak {}",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        fixture::symlink(&outside, root.join("linked.d.ts")).unwrap();
+        let entry = root.join("index.d.ts");
+        fixture::write(&entry, "import '../outside.js'; import './linked.js';").unwrap();
+        let error = maud::Elements::new(entry).generate().unwrap_err().to_string();
+        assert!(
+            error.contains("custom-elements.json")
+                && error.contains("HTMLElementTagNameMap")
+                && error.contains("index.d.ts"),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "build")]
+    #[test]
+    fn declaration_bindings_keep_writable_members_and_default_children() {
+        use sofi_test_common::fixture;
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("index.d.ts");
+        fixture::write(dir.path().join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(
+            dir.path().join("base.d.ts"),
+            "export class Base extends HTMLElement { inherited: boolean; locked: string; }
+             export interface Options { label: string; }",
+        )
+        .unwrap();
+        fixture::write(
+            &entry,
+            "import * as ns from './base.js';
+             interface Shared extends ns.Options { shared: number; }
+             type Props = Shared & ({ variant?: 'primary' | 'ghost' } & { active: boolean });
+             declare class Widget extends ns.Base implements Props {
+                 get locked(): string;
+                 get checked(): boolean;
+                 set checked(value: boolean);
+                 set inferred(value);
+                 get inferred(): string;
+                 set level(value: number);
+                 accessor open: boolean;
+                 protected accessor secret: number;
+                 private set internal(value: string);
+                 static get version(): number;
+                 static set version(value: number);
+             }
+             interface HTMLElementTagNameMap { 'x-widget': Widget; }",
+        )
+        .unwrap();
+        let bindings = maud::Elements::new(entry).generate().unwrap();
+        let widget = bindings.elements().first().unwrap();
+        assert_eq!(widget.slots, [sofi_codegen::ir::Slot::Default]);
+        assert_eq!(
+            widget.attributes.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            [
+                "active",
+                "checked",
+                "inferred",
+                "inherited",
+                "label",
+                "level",
+                "open",
+                "shared",
+                "variant"
+            ],
+        );
+    }
+
+    #[cfg(feature = "build")]
+    #[test]
+    fn declaration_heritage_follows_import_expressions_and_local_namespaces() {
+        use sofi_test_common::fixture;
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("index.d.ts");
+        fixture::write(dir.path().join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::write(
+            dir.path().join("base.d.ts"),
+            "class Base { hidden: string; }
+             class Parent { label: string; }
+             export { Parent as Base };
+             export interface Props { rank: number; }",
+        )
+        .unwrap();
+        fixture::write(
+            &entry,
+            "declare namespace UI { interface Options { enabled: boolean; } }
+             type Props = import('./base.js').Props & UI.Options;
+             declare class Widget extends import('./base.js').Base implements Props {}
+             interface HTMLElementTagNameMap { 'x-widget': Widget; }",
+        )
+        .unwrap();
+        let bindings = maud::Elements::new(entry).generate().unwrap();
+        let widget = bindings.elements().first().unwrap();
+        assert_eq!(
+            widget.attributes.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["enabled", "label", "rank"],
+        );
+    }
+
+    #[cfg(feature = "build")]
+    #[test]
+    fn tag_maps_merge_global_augmentations_and_handle_inheritance_cycles() {
+        use sofi_test_common::fixture;
+        let dir = tempfile::tempdir().unwrap();
+        fixture::write(dir.path().join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        let entry = dir.path().join("index.d.ts");
+        fixture::write(
+            dir.path().join("events.d.ts"),
+            "export {}; declare global {
+                interface ParentEventMap { 'x-pick': CustomEvent<{ index: number }> }
+            }",
+        )
+        .unwrap();
+        fixture::write(
+            &entry,
+            "
+            import './events.js';
+            interface Parent extends Card { readonly id: number; label: string }
+            interface Card extends Parent { active: boolean }
+            declare global {
+                interface HTMLElementTagNameMap { 'x-card': Card; 'div': Parent }
+                interface HTMLElementTagNameMap { 'x-parent': Parent }
+            }
+        ",
+        )
+        .unwrap();
+        let plan = maud::Elements::new(entry);
+        let result = plan.generate().unwrap();
+        assert_eq!(plan.only(globs(["x-card"])).selected_module_specifiers().unwrap(), ["kit"]);
+        assert_eq!(result.elements().len(), 2);
+        assert!(
+            matches!(result.diagnostics.as_slice(), [Diagnostic::InvalidTag { tag, .. }] if tag == "div"),
+            "{:?}",
+            result.diagnostics
+        );
+        let card = result.elements().first().unwrap();
+        assert_eq!(card.tag.as_str(), "x-card");
+        assert_eq!(
+            card.attributes.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["active", "label"]
+        );
+        assert!(matches!(card.events.as_slice(), [event] if event.name == "x-pick" &&
+            matches!(event.detail, sofi_codegen::ir::Detail::Mapped(_))));
+    }
 
     #[test]
     fn generates_valid_rust_for_button_fixture() {
         let generated =
-            html::Elements::new("../../tests/fixtures/button.json").generate().unwrap().to_string();
+            maud::Elements::new("../../tests/fixtures/button.json").generate().unwrap().to_string();
         assert!(generated.contains("pub struct SlButton"), "{generated}");
         assert!(generated.contains("dead_code"), "{generated}");
         syn::parse_file(&generated).unwrap();
@@ -1158,8 +1191,7 @@ mod tests {
     fn element(tag: &str, dependencies: &[&str]) -> Element {
         let tag: TagName = tag.parse().unwrap();
         Element {
-            tag: tag.clone(),
-            manifest_tag: tag,
+            tag,
             summary: None,
             description: None,
             deprecated: None,
@@ -1216,21 +1248,20 @@ mod tests {
     }
 
     #[test]
-    fn missing_dependency_uses_renamed_parent_and_child() {
-        let plan = html::Elements::from_manifest_json(
+    fn selection_reports_missing_dependencies() {
+        let plan = maud::Elements::from_manifest_json(
             r#"{"modules":[{"path":"x.js","declarations":[
             {"name":"Root","customElement":true,"tagName":"x-root","dependencies":["x-child"]},
             {"name":"Child","customElement":true,"tagName":"x-child","dependencies":["x-missing"]}
         ]}]}"#,
         )
-        .only(globs(["x-root"]))
-        .rename(["x-*=app-*".parse().unwrap()]);
+        .only(globs(["x-root"]));
         let selected = plan.generate().unwrap();
         assert_eq!(
             selected.diagnostics,
             [Diagnostic::UnknownDependency {
-                tag: "app-child".parse().unwrap(),
-                dependency: "app-missing".parse().unwrap(),
+                tag: "x-child".parse().unwrap(),
+                dependency: "x-missing".parse().unwrap(),
             }]
         );
     }
@@ -1244,26 +1275,50 @@ mod tests {
         assert_eq!(kept, [2, 1]);
     }
 
-    #[cfg(feature = "tooling")]
-    #[rstest]
-    #[case::imports(Loader::ImportMap, &["@acme/kit/dist/button.js", "@acme/kit/dist/spinner.js"])]
-    #[case::bundle(Loader::Bundle, &["@acme/kit/dist/button.js"])]
-    fn selected_specifiers_resolve_package_exports_and_script_dependencies(
-        #[case] loader: Loader,
-        #[case] expected: &[&str],
-    ) {
-        let plan = html::Elements::new("../../tests/fixtures/sync-kit/dist/custom-elements.json")
-            .only(globs(["x-button"]))
-            .rename(["x-*=app-*".parse().unwrap()])
-            .loader(loader);
+    #[cfg(feature = "build")]
+    #[test]
+    fn selected_specifiers_resolve_package_exports_and_script_dependencies() {
+        let expected = ["@acme/kit/dist/button.js", "@acme/kit/dist/spinner.js"];
+        let plan = maud::Elements::new("../../tests/fixtures/sync-kit/dist/custom-elements.json")
+            .only(globs(["x-button"]));
         assert_eq!(plan.selected_module_specifiers().unwrap(), expected);
     }
 
-    #[cfg(feature = "tooling")]
+    #[cfg(feature = "build")]
+    #[rstest]
+    #[case::named_slot("Sized", &[])]
+    #[case::property("Property", &["property.js"])]
+    fn used_specifiers_respect_reserved_builder_names(
+        #[case] ident: &str,
+        #[case] expected: &[&str],
+    ) {
+        use crate::used::{SourceFile, SourceKind, UsedMentions};
+
+        let used = UsedMentions::scan(&[SourceFile {
+            kind: SourceKind::Rust,
+            text: format!("{ident}::new();"),
+        }]);
+        let plan = maud::Elements::from_manifest_json(
+            r#"{"modules":[
+                {"path":"sized.js","declarations":[
+                    {"name":"Base","slots":[{"name":"title"}]},
+                    {"name":"Panel","customElement":true,"tagName":"x-sized","superclass":{"name":"Base"}}
+                ]},
+                {"path":"property.js","declarations":[
+                    {"name":"Prop","customElement":true,"tagName":"x-property","members":[{"kind":"field","name":"value"}]}
+                ]}
+            ]}"#,
+        )
+        .strip_prefix("x-")
+        .used_in(Some(used.into()));
+        assert_eq!(plan.selected_module_specifiers().unwrap(), expected);
+    }
+
+    #[cfg(feature = "build")]
     #[test]
     fn selected_specifiers_respect_empty_selection_and_typo_hints() {
         let plan =
-            html::Elements::new("../../tests/fixtures/button.json").only(globs(["sl-buton"]));
+            maud::Elements::new("../../tests/fixtures/button.json").only(globs(["sl-buton"]));
         assert_eq!(
             plan.selected_module_specifiers().unwrap_err().to_string(),
             plan.generate().unwrap_err().to_string()
@@ -1274,10 +1329,10 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tooling")]
+    #[cfg(feature = "build")]
     #[test]
     fn nothing_selected_by_a_typo_hints_the_closest_tag() {
-        let text = html::Elements::new("../../tests/fixtures/button.json")
+        let text = maud::Elements::new("../../tests/fixtures/button.json")
             .only(globs(["sl-buton"]))
             .generate()
             .map(|_| String::new())
@@ -1298,73 +1353,29 @@ mod tests {
     #[case::an_empty_only_keeps_all(SelectionGlobs::default().only([]), "sl-button", true)]
     #[case::no_filter_keeps_all(SelectionGlobs::default(), "sl-button", true)]
     fn tags_only_then_except(#[case] tags: SelectionGlobs, #[case] tag: &str, #[case] kept: bool) {
-        assert_eq!(tags.compile().keeps(tag), kept);
+        assert_eq!(tags.keeps(tag), kept);
     }
 
-    /// `tag` through `rules`: `None` when `tag` is no tag, else the result or
-    /// the error text.
-    fn renamed(rules: &Renamer, tag: &str) -> Option<Result<String, String>> {
-        let tag = tag.parse::<TagName>().ok()?;
-        Some(rules.rename(&tag).map(String::from).map_err(|error| error.to_string()))
-    }
-
-    fn rules(pairs: &[(&str, &str)]) -> Renamer {
-        let rules = pairs.iter().map(|(from, to)| format!("{from}={to}").parse::<RenameRule>());
-        Rename::default().rules(rules.collect::<Result<Vec<_>, _>>().unwrap()).compile()
-    }
-
-    #[rstest]
-    #[case::wildcard(rules(&[("sl-*", "acme-*-v2")]), "sl-button", "acme-button-v2")]
-    #[case::a_tag_it_does_not_match(rules(&[("sl-*", "acme-*-v2")]), "md-button", "md-button")]
-    #[case::no_rules(Renamer::default(), "button", "button")]
-    #[case::exact_first(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-button", "acme-btn")]
-    #[case::then_wildcard(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-buttons", "acme-buttons")]
-    #[case::an_empty_star(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-", "acme-")]
-    #[case::a_middle_star_misses_a_short_tag(rules(&[("a-*-b", "*")]), "a-b", "a-b")]
-    fn rename_applies_the_first_match(
-        #[case] rules: Renamer,
-        #[case] tag: &str,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(rules.apply(tag), expected);
-    }
-
-    #[rstest]
-    #[case::renamed(rules(&[("sl-*", "acme-*-v2")]), Some(Ok("acme-button-v2".to_owned())))]
-    #[case::to_no_element_name(
-        rules(&[("sl-*", "*")]),
-        Some(Err(
-            "renaming <sl-button> with \"sl-*\" = \"*\" gives \"button\", which is not a custom element name".to_owned()
-        ))
-    )]
-    fn rename_result_of_a_tag(
-        #[case] rules: Renamer,
-        #[case] expected: Option<Result<String, String>>,
-    ) {
-        assert_eq!(renamed(&rules, "sl-button"), expected);
-    }
-
-    #[rstest]
-    #[case::onto_a_kept_tag(
-        "x-a=x-b",
-        "<x-a> and <x-b> both become <x-b> by the rename \"x-a\" = \"x-b\""
-    )]
-    fn a_rename_onto_another_tag_fails(#[case] rule: &str, #[case] text: &str) {
-        let result = html::Elements::new("../../tests/fixtures/dependent.json")
-            .rename(rule.parse::<RenameRule>())
-            .generate()
-            .map(|_| String::new())
-            .map_err(|errors| errors.to_string());
-        assert_eq!(result, Err(text.to_owned()));
-    }
-
+    #[cfg(feature = "build")]
     #[test]
-    fn a_shadowed_rule_is_unused() {
-        let rules = rules(&[("sl-*", "a-*"), ("sl-button", "b"), ("md-*", "c-*")]);
-        let unused = rules.unused(["sl-button", "sl-badge"].into_iter());
-        assert_eq!(
-            unused,
-            ["sl-button", "md-*"].map(|from| Diagnostic::UnusedRename { from: from.to_owned() })
-        );
+    fn pruning_by_short_builder_name_keeps_the_manifest_tag() {
+        use crate::used::{SourceFile, SourceKind, UsedMentions};
+
+        let used = UsedMentions::scan(&[SourceFile {
+            kind: SourceKind::Rust,
+            text: "Kept::new();".to_owned(),
+        }]);
+        let json = r#"{"modules":[{"path":"x.js","declarations":[
+            {"name":"Kept","customElement":true,"tagName":"x-kept"},
+            {"name":"Pruned","customElement":true,"tagName":"x-pruned"}
+        ]}]}"#;
+        let generated = maud::Elements::from_manifest_json(json)
+            .strip_prefix("x-")
+            .used_in(Some(used.into()))
+            .generate()
+            .unwrap();
+        assert_eq!(generated.diagnostics, []);
+        let tags: Vec<_> = generated.elements().iter().map(|el| el.tag.as_str()).collect();
+        assert_eq!(tags, ["x-kept"]);
     }
 }

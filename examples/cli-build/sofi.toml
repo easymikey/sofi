@@ -1,0 +1,5 @@
+[build]
+scan = ["src"]
+
+[dependencies]
+"@acme/kit" = { path = "../../tests/fixtures/sync-kit" }

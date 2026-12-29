@@ -1,89 +1,59 @@
 # `sofi.toml` configuration
 
-```toml
-[dependencies]
-"@shoelace-style/shoelace" = { version = "^2", backend = "maud", output = "src/shoelace.rs", strip-prefix = "sl-", assets = ["dist/assets"] }
-"@acme/ui" = { path = "../ui-kit", output = "src/ui.rs", only = ["acme-*"], rename = ["acme-*=ui-*"] }
-"htmx.org" = "^2.0.0"
+Paths are relative to the configuration file. This example assumes the directory
+layout of [Lit + HTMX](../../examples/lit-htmx/).
 
-[pins]
-"@shoelace-style/shoelace" = { version = "2.20.1", integrity = "sha512-..." }
+```toml
+registry = "https://registry.npmjs.org/"
+
+[dependencies]
+"@example/ui" = { path = "../lit/ui", only = ["my-*"] }
+"htmx.org" = "^2.0.11"
+
+[build]
+scan = ["src", "templates"]
+minify_css = true
+data-attributes = ["data-id", "data-confirm"]
+
+[build.budget]
+js = "150 KB"
+css = 32768
 ```
 
-## Default registry
+## Dependencies
 
-Set `registry = "https://npm.example.com/"` at the top level, or under `[package.metadata.sofi]` in `Cargo.toml`. Sofi uses that URL for packages without a scope route.
+Use a package name as the key. A string is a version range. In a table choose
+either `version` or a local `path`. To route one scoped dependency, set `registry`
+on its version entry. For shared routes see [registries](../guides/packages.md).
 
-`sofi registry default <URL>` writes this field while preserving existing scope routes and pins. See [registry configuration](../guides/packages.md#configure-npm-registries) for route priority.
+Declaration order matters for scripts and the CSS cascade. For example, put
+`"htmx.org"` before `htmx-ext-sse` so HTMX loads before its extension. `sofi add`
+appends a new package or updates one in place. `sofi remove` preserves the
+order of the remaining entries.
 
-## `[registries.<name>]` keys
+| Key | Purpose |
+| --- | --- |
+| `only`, `except` | Include or exclude tag globs. The patterns match the original tags. |
+| `types` | Locate TypeScript declarations in a nonstandard directory. |
+| `strip-prefix` | Remove a literal prefix from Rust names, keeping the original tag in templates. |
+| `tokens` | Read CSS custom properties from the listed files. |
+| `assets` | Include package files or directories, for example `["dist/theme.css"]`. |
+| `bundle` | Select a prebuilt `.min.js` script. Only its matching source map can accompany it. |
 
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `url` | string | Required | npm registry URL |
-| `scopes` | list of strings | `[]` | npm scopes to route to this URL, including the leading `@` |
-| `strict-ssl` | boolean | `true` | Verify certificates for HTTPS requests within this registry URL |
+## Build and delivery
 
-Scopes apply to direct and transitive packages. Each scope must have one URL across named registries and dependency entries. Named registries with the same URL must agree on `strict-ssl`.
+`build.url-prefix` sets the URL prefix for served assets and defaults to `/vendor`.
+Use `build.scan` to include additional Rust sources and HTML templates. `build.module`
+names the generated module file in Cargo's `OUT_DIR` (`ui.rs` by default). In strict
+templates, `build.data-attributes` lists the exact allowed `data-*` names. Omit it for
+unrestricted names or use `[]` to reject all of them.
 
-Use `sofi registry set @scope URL` to add or move one scope. The command keeps pinned versions and the TLS settings of existing endpoints.
+`build.minify_css` requests native CSS minification. For an embedded build enable the
+`minify-css` feature. `build.budget` values accept byte counts or sizes with units.
+The [build guide](../guides/cargo-bundle.md) explains how to serve the output.
 
-An entry with no scopes can set the TLS policy for the default registry when their URLs match. For Cargo metadata, use `[package.metadata.sofi.registries.<name>]`.
+## Lockfile
 
-## `[dependencies.<name>]` keys
-
-Every entry needs exactly one of `path` or `version`. Paths resolve relative to `sofi.toml`.
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `path` | string | — | Local package directory (exclusive with `version`) |
-| `version` | string | — | npm semver range satisfied by `[pins]` (exclusive with `path`) |
-| `registry` | string | — | npm registry URL for the package's scope. Requires a scoped npm package and `version`. |
-| `output` | string | — | Target `.rs` file, or directory for `modules`/`features` layouts |
-| `backend` | string | `"html"` | `"html"`, `"maud"`, `"askama"`, `"leptos"`, or `"dioxus"` |
-| `layout` | string | `"file"` | `"file"`, `"modules"` (`mod.rs` + per-tag files), or `"features"` (gated by tag feature) |
-| `loader` | string | `"import-map"` | `"import-map"` generates import map/script helpers; `"bundle"` omits them |
-| `bundle` | string | — | Single `.min.js` path in the package to vendor (requires `loader = "bundle"`) |
-| `assets` | list | `[]` | Extra package files or directories for `sofi vendor` (only `.map` when `bundle` is set) |
-| `types` | string | `package.json` `types` or manifest dir | Directory of `.d.ts` / `.d.mts` / `.d.cts` files |
-| `only` | list | `[]` (all) | Tag globs (`*`, `?`) to keep |
-| `except` | list | `[]` | Tag globs (`*`, `?`) to skip |
-| `rename` | list | `[]` | `"FROM=TO"` tag rewrite rules; first match wins, Rust names keep original tag |
-| `strip-prefix` | string | — | Literal tag prefix omitted from generated Rust names (e.g. `"sl-"`) |
-| `meta` | boolean | `false` | Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends |
-| `serde` | boolean | `false` | Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums |
-| `tokens` | list | `[]` | CSS files (relative to `sofi.toml`) whose `--*` custom properties become `pub mod tokens` constants |
-| `used` | boolean | `false` | Tree-shake generated bindings for this entry to components used in project sources (requires `output`) |
-| `import-base` | string | `[vendor].url-prefix` or `"/vendor"` | Base URL path for `IMPORT_MAP` and module script helpers (requires `output`) |
-
-## `[vendor]` keys
-
-Configure default vendoring, `--used` source scanning, and ESM bundling for `sofi vendor`, `sofi gen`, `sofi sync`, and `sofi::build`. For Cargo metadata, use `[package.metadata.sofi.vendor]`.
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `dir` | string | Required | Directory where vendored files and bundles are written |
-| `url-prefix` | string | `"/vendor"` | URL prefix for serving vendored files and bundles |
-| `used` | boolean | `false` | Tree-shake generated Rust bindings and vendored JS to components used in project sources |
-| `bundle` | boolean | `false` | Bundle and minify reachable ESM modules into `<dir>/bundle.<hash>.js` |
-| `scan` | list of strings | `[]` (default layout) | Relative directories, files, or glob patterns (`*`, `**`, `?`) scanned for `--used` components (e.g. `["src", "crates/*/src", "templates"]`); when empty, scans Rust under `src/` and templates under `templates/`. The CLI also scans `**/*.html` |
-
-Sofi recognizes `.rs` as Rust and `.html`, `.htm`, `.askama`, `.jinja`, `.jinja2`, `.j2` and `.tera` as markup in scan paths. Under `templates/` it also scans `.txt`, `.md`, `.xml`, `.tmpl`, `.tpl`, `.hbs`, `.handlebars`, `.mustache`, `.liquid` and `.twig` as markup. Other extensions and extensionless files are skipped, even when matched by a glob.
-
-Each scanned source must be UTF-8 and at most 64 MiB. If Sofi cannot traverse a directory or read a selected source, CLI `--used` keeps all otherwise selected components. Cargo builds instead report an error naming the affected path.
-
-Missing scan targets and globs with no matches contribute no sources. Cargo watches missing targets and the directory before the first wildcard so that creating them triggers a rescan. Cargo reruns the build script while a watched path is missing.
-
-## Notes
-
-- **`Cargo.toml` metadata**: You can place `[dependencies]` and `[pins]` under `[package.metadata.sofi.dependencies]` and `[package.metadata.sofi.pins]` instead of `sofi.toml`. The CLI rejects projects with both configurations. The Cargo build adapter prefers the metadata and falls back to `sofi.toml` when it is absent.
-- **Entries without `output`**: Table entries without `output` (such as `sofi init --build-rs` libraries) and bare-range script packages (`"htmx.org" = "^2.0.0"`) are pinned and vendored, and skipped by `sofi gen`. Setting `layout`, `loader` (without `bundle`), `used`, or `import-base` without `output` is an error; `backend`, `types`, `only`, `except`, `rename`, `strip-prefix`, `meta`, `serde`, and `tokens` are allowed without `output` for `sofi::build` (`build.rs`) and `sofi lint`.
-- **`[pins]`**: Managed by `sofi add`, `sofi update`, `sofi remove`, and `sofi prune`. Stores exact `version` and `integrity` (`sha256-`, `sha384-`, or `sha512-`) for every resolved package.
-
-## Build script
-
-`[build] module` names the generated Rust file (default `ui.rs`); `[build] backend` selects the shared head helper and the backend of CEM libraries without `output`. These settings also work under `[package.metadata.sofi.build]`. See [Cargo bundling](../guides/cargo-bundle.md) for asset paths, configuration and deployment.
-
-`[build] data-attributes` is an optional array of exact `data-*` names, for example `data-attributes = ["data-confirm", "data-id"]`. Use the `data-` prefix followed by one or more lowercase ASCII letters, digits, hyphens, underscores, periods or colons. Wildcards are not supported.
-
-`sofi::build::sync_used_bundle` embeds the list in every generated typed Maud kit. With `experimental-htmx`, [typed templates](../guides/backends.md#typed-maud-templates) reject unlisted names. An empty array rejects all `data-*` names. Omit the key to keep unrestricted pass-through. Standalone manifest generation does not read this setting.
+Commit `sofi.lock` alongside `sofi.toml`. The lockfile starts with `version = 1`;
+`[pins]` records each exact version and integrity digest. Inline pins are rejected.
+Run `sofi update --dry-run` to review changes.

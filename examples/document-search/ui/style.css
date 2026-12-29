@@ -1,0 +1,18 @@
+body { margin: 0; background: #f5f7fb; color: #17243b; font: 1.05rem/1.5 system-ui, sans-serif; }
+main { max-width: 48rem; margin: 8vh auto; padding: 0 1rem; }
+h1 { letter-spacing: -.04em; }
+form { display: flex; gap: .6rem; }
+input, button { font: inherit; border-radius: .6rem; padding: .8rem 1rem; }
+input { flex: 1; min-width: 0; border: 1px solid #aebacc; }
+button { cursor: pointer; color: white; background: #284ac0; border: none; }
+button:hover { background: #18338f; }
+#results { overflow-x: auto; margin-top: 1.6rem; }
+table { width: 100%; background: white; border-spacing: 0; border-radius: .8rem; }
+caption, th, td { padding: .9rem; text-align: left; }
+caption, thead { color: #52617a; font-size: .95rem; }
+tbody :is(th, td) { border-top: 1px solid #e6ebf2; }
+tbody th { font-weight: 550; }
+@media (max-width: 32rem) {
+  table { font-size: .9rem; }
+  th, td { padding: .6rem .35rem; }
+}

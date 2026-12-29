@@ -1,63 +1,11 @@
-use sofi::{Cache, Diagnostic, PackageName, Pin, Pins, html::Elements};
+#[path = "compile/kits.rs"]
+mod kits;
 
-/// The pins of the packages of the cache fixture that the manifest `source`
-/// depends on, each with the digest that names its directory.
-fn pins(source: &str) -> Pins {
-    let lion = [
-        (
-            "awesome-phonenumber",
-            "6.0.0",
-            "sha512-AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-        ),
-        (
-            "cycle-a",
-            "1.0.0",
-            "sha512-AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-        ),
-        (
-            "cycle-b",
-            "1.0.0",
-            "sha512-AwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-        ),
-        (
-            "deeper-package",
-            "1.0.0",
-            "sha512-BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-        ),
-    ];
-    [lion]
-        .into_iter()
-        .filter(|_| source == LION)
-        .flatten()
-        .map(|(name, version, integrity)| pin(name, version, integrity))
-        .collect()
-}
-
-fn pin(name: &str, version: &str, integrity: &str) -> (PackageName, Pin) {
-    let pin = Pin { version: version.parse().unwrap(), integrity: integrity.parse().unwrap() };
-    (name.parse().unwrap(), pin)
-}
-
-/// `source` with the cache and pins of the fixtures, and `package` for types.
-fn elements(source: &str, package: Option<&str>) -> Elements {
-    let cached = Elements::new(source).cache(Cache::new("fixtures/cache")).pins(pins(source));
-    package.into_iter().fold(cached, Elements::types)
-}
-
-/// Snapshot of the generated code of a fixture.
-fn assert_generated(name: &str, source: &str, package: Option<&str>) {
-    let elements = elements(source, package);
-    let fresh = elements
-        .generate()
-        .map(|generated| generated.to_string())
-        .unwrap_or_else(|error| error.to_string());
-    insta::assert_snapshot!(name, fresh);
-}
+use sofi::{Diagnostic, GeneratedModule};
 
 /// Snapshot of the `Unresolved` diagnostics of a fixture: the attributes and
 /// properties whose types sofi does not model.
-fn assert_unresolved(name: &str, source: &str, package: Option<&str>) {
-    let generated = elements(source, package).generate().unwrap();
+fn assert_unresolved(name: &str, generated: &GeneratedModule) {
     let report = generated
         .diagnostics()
         .filter(|diagnostic| matches!(diagnostic, Diagnostic::Unresolved { .. }))
@@ -67,43 +15,60 @@ fn assert_unresolved(name: &str, source: &str, package: Option<&str>) {
     insta::assert_snapshot!(format!("unresolved_{name}"), report);
 }
 
-const LION: &str = "fixtures/lion-0.26.0.json";
-const LION_PACKAGE: Option<&str> = Some("fixtures/lion/dist-types");
-const WEBAWESOME: &str = "fixtures/webawesome-3.14.0.json";
-const WEBAWESOME_PACKAGE: Option<&str> = Some("fixtures/webawesome");
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi_compile_tests::for_html::shoelace::{
-        SlButton, SlButtonEvent, SlButtonPart, SlProgressBar, SlProgressBarStyle, Tag,
-        module_imports, script_tags,
+    use sofi_compile_tests::for_maud::{
+        lion::{LionInputTel, PhoneNumberFormat, RegionCode},
+        material_web::{MdFocusRing, MdFocusRingEvent},
+        shoelace::{SlButton, SlButtonEvent, SlButtonPart, SlProgressBar, SlProgressBarStyle},
+        webawesome::{IconAnimation, WaIcon},
     };
 
-    use crate::real::{
-        LION, LION_PACKAGE, WEBAWESOME, WEBAWESOME_PACKAGE, assert_generated, assert_unresolved,
-    };
+    use crate::real::{assert_unresolved, kits};
 
     #[rstest]
-    #[case::lion("lion", LION, LION_PACKAGE)]
-    #[case::material_web("material_web", "fixtures/material-web-2.5.0.json", None)]
-    #[case::shoelace("shoelace", "fixtures/shoelace-2.20.1.json", None)]
-    #[case::webawesome("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE)]
-    fn generated_snapshot(#[case] name: &str, #[case] source: &str, #[case] package: Option<&str>) {
-        assert_generated(name, source, package);
+    #[case::lion("lion", 58)]
+    #[case::material_web("material_web", 54)]
+    #[case::shoelace("shoelace", 58)]
+    #[case::webawesome("webawesome", 73)]
+    fn generated_elements_and_unresolved_types(#[case] name: &str, #[case] count: usize) {
+        let generated = kits::libraries(".").unwrap()[name].generate().unwrap();
+        let module = syn::parse_file(&generated.to_string()).unwrap();
+        let builders = module.items.iter().filter(|item| {
+            matches!(item, syn::Item::Impl(block) if block.trait_.as_ref()
+                .is_some_and(|(path, _)| path.segments.last().is_some_and(|s| s.ident == "Render")))
+        });
+        assert_eq!(builders.count(), count);
+        assert_unresolved(name, &generated);
     }
 
-    #[rstest]
-    #[case::lion("lion", LION, LION_PACKAGE)]
-    #[case::material_web("material_web", "fixtures/material-web-2.5.0.json", None)]
-    #[case::shoelace("shoelace", "fixtures/shoelace-2.20.1.json", None)]
-    #[case::webawesome("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE)]
-    fn unresolved_snapshot(
-        #[case] name: &str,
-        #[case] source: &str,
-        #[case] package: Option<&str>,
-    ) {
-        assert_unresolved(name, source, package);
+    #[test]
+    fn lion_uses_local_and_pinned_phone_types() {
+        assert_eq!(
+            LionInputTel::new()
+                .allowed_regions(vec![RegionCode::Gb, RegionCode::Nl])
+                .format_strategy(PhoneNumberFormat::E164),
+            LionInputTel::new()
+                .attr("allowedRegions", r#"["GB","NL"]"#)
+                .attr("format-strategy", "e164")
+        );
+    }
+
+    #[test]
+    fn material_web_preserves_the_dispatched_event_name() {
+        assert_eq!(
+            MdFocusRing::new().hx_trigger(MdFocusRingEvent::VisibilityChanged),
+            MdFocusRing::new().attr("hx-trigger", "visibility-changed")
+        );
+    }
+
+    #[test]
+    fn webawesome_resolves_the_icon_animation_union() {
+        assert_eq!(
+            WaIcon::new().animation(IconAnimation::SpinSnap4),
+            WaIcon::new().attr("animation", "spin-snap-4")
+        );
     }
 
     #[rstest]
@@ -128,40 +93,17 @@ mod tests {
     }
 
     #[test]
-    fn script_tags_pull_in_dependencies() {
-        assert_eq!(
-            module_imports(&[Tag::SlDialog, Tag::SlDialog]),
-            [
-                "components/dialog/dialog.js",
-                "components/icon-button/icon-button.js",
-                "components/icon/icon.js",
-            ]
-        );
-        assert_eq!(
-            script_tags(&[Tag::SlIcon]),
-            r#"<script type="module">import "components/icon/icon.js";</script>"#
-        );
-    }
-
-    #[test]
-    fn style_builder_sets_custom_properties_in_call_order() {
+    fn style_builder_and_setter_preserve_order_override_repeats_and_accept_text() {
         let style = SlProgressBarStyle::new().track_color("red").height("8px");
         assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
-        let bar = SlProgressBar::new().style(style);
         assert_eq!(
-            bar.to_string(),
+            SlProgressBar::new().style(style).to_string(),
             r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
         );
-    }
 
-    #[test]
-    fn style_builder_replaces_a_repeated_property() {
-        let style = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
-        assert_eq!(style.to_string(), "--track-color: red; --height: 2px;");
-    }
+        let overridden = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
+        assert_eq!(overridden.to_string(), "--track-color: red; --height: 2px;");
 
-    #[test]
-    fn style_setter_takes_text_too() {
         assert_eq!(
             SlProgressBar::new().style("color: red").to_string(),
             r#"<sl-progress-bar style="color: red"></sl-progress-bar>"#

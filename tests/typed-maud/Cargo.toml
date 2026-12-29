@@ -12,25 +12,21 @@ publish = false
 [package.metadata.release]
 release = false
 
-# The bundle generator references axum in OUT_DIR.
-[package.metadata.cargo-machete]
-ignored = ["axum"]
-
 [features]
-experimental-components = ["kitgen/experimental-components"]
-experimental-htmx = ["kitgen/experimental-htmx"]
-used-bundle = ["dep:axum", "kitgen/axum", "kitgen/maud"]
+htmx = ["kitgen/htmx"]
+used-bundle = ["kitgen/build", "kitgen/maud"]
 
 [dependencies]
-axum = { version = "0.8", default-features = false, optional = true }
-kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
+kitgen = { package = "sofi", path = "../../crates/sofi" }
 maud = "0.27"
 
 [dev-dependencies]
+rstest.workspace = true
+serde_json.workspace = true
 trybuild.workspace = true
 
 [build-dependencies]
-kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud", "pretty"] }
+kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud"] }
 proc-macro2.workspace = true
 quote.workspace = true
 serde_json.workspace = true

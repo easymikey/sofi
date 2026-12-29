@@ -13,19 +13,86 @@ use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions,
     ResolverGeneric,
 };
+use serde::Deserialize;
 use sofi_types::{
     codegen::{Diagnostic, Error},
-    exports::{BROWSER, reverse_export},
+    exports::{BROWSER, ExportNode, reverse_export},
+    package_json::{PackageJson, SideEffects, deserialize_optional_string, present},
+    package_name::PackageName,
     paths::normal,
     pin::Pins,
+    range::Version,
+    record::Record,
 };
 
 use crate::manifest::declarations::{
     self, ArenaModule, DeclarationFile, Declarations, LoadedDeclarations, Resolution,
     UncachedPackage,
 };
-#[cfg(feature = "packages")]
+#[cfg(feature = "build")]
 use crate::packages::Cache;
+
+/// Sofi consumes the typed manifest; Oxc needs the same input including `imports` and `browser`.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PackageSource {
+    pub(crate) manifest: PackageJson,
+    pub(crate) bytes: Vec<u8>,
+}
+
+// Discovery and declaration probes need no dependency validation. A malformed
+// unrelated field must not turn a private exports map into an absent one.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct ResolutionFields {
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    pub(crate) name: Option<String>,
+    #[serde(deserialize_with = "present")]
+    version: Option<Version>,
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    custom_elements: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    types: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    typings: Option<String>,
+    #[serde(deserialize_with = "present")]
+    exports: Option<ExportNode>,
+    side_effects: SideEffects,
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    module: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional_string")]
+    main: Option<String>,
+}
+
+impl ResolutionFields {
+    pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
+        serde_json::from_slice(bytes).map(|Record(fields)| fields)
+    }
+
+    pub(crate) fn into_manifest(self, name: Option<PackageName>) -> PackageJson {
+        PackageJson {
+            name,
+            version: self.version,
+            custom_elements: self.custom_elements,
+            types: self.types.or(self.typings),
+            module: self.module,
+            main: self.main,
+            exports: self.exports,
+            side_effects: self.side_effects,
+            ..PackageJson::default()
+        }
+    }
+}
+
+impl PackageSource {
+    pub(crate) fn parse(bytes: Vec<u8>) -> serde_json::Result<Arc<Self>> {
+        let fields = ResolutionFields::parse(&bytes)?;
+        let name = fields.name.as_deref().and_then(|raw| raw.parse().ok());
+        let manifest = fields.into_manifest(name);
+        Ok(Arc::new(Self { manifest, bytes }))
+    }
+}
+
+pub(crate) type ManifestCache = Arc<BTreeMap<PathBuf, Arc<PackageSource>>>;
 
 /// Use the same filesystem for Oxc probes, boundary checks and declaration reads.
 pub(crate) trait PackageFs: FileSystem + Clone + 'static {
@@ -35,20 +102,23 @@ pub(crate) trait PackageFs: FileSystem + Clone + 'static {
         self.canonicalize(path).ok().filter(|real| is_typescript(real) && within(&boundary.0, real))
     }
 
-    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
-        serde_json::from_slice(&self.read(&root.join("package.json")).ok()?).ok()
+    fn package_json(&self, root: &Path) -> Option<Arc<PackageSource>> {
+        PackageSource::parse(self.read(&root.join("package.json")).ok()?).ok()
     }
 }
 
 // Oxc and optional declaration probes can treat a read error as a missing file.
 // Keep the first size violation across resolver clones for the caller to report.
 #[derive(Clone)]
-pub(crate) struct ResolverFs(mpsc::SyncSender<PathBuf>);
+pub(crate) struct ResolverFs {
+    oversized: mpsc::SyncSender<PathBuf>,
+    manifests: ManifestCache,
+}
 
 impl ResolverFs {
-    pub(crate) fn reporting() -> (Self, mpsc::Receiver<PathBuf>) {
-        let (sender, receiver) = mpsc::sync_channel(1);
-        (Self(sender), receiver)
+    pub(crate) fn reporting(manifests: ManifestCache) -> (Self, mpsc::Receiver<PathBuf>) {
+        let (oversized, receiver) = mpsc::sync_channel(1);
+        (Self { oversized, manifests }, receiver)
     }
 }
 
@@ -61,17 +131,21 @@ fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Er
 
 impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
-        sofi_fs::is_file(path)
+        crate::files::bounded::is_file(path)
     }
 }
 
 impl FileSystem for ResolverFs {
     fn new() -> Self {
-        Self::reporting().0
+        Self::reporting(ManifestCache::default()).0
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        sofi_fs::read_text_bytes(path).inspect_err(|err| report_oversize(&self.0, path, err))
+        self.manifests
+            .get(path)
+            .map(|source| Ok(source.bytes.clone()))
+            .unwrap_or_else(|| crate::files::bounded::read_text_bytes(path))
+            .inspect_err(|err| report_oversize(&self.oversized, path, err))
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
@@ -195,10 +269,10 @@ pub(crate) fn declarations<'a>(
     entries: impl IntoIterator<Item = PathBuf>,
     scope: &DeclarationSources<'_>,
 ) -> Result<(LoadedDeclarations<'a>, Vec<Diagnostic>), Error> {
-    let (fs, oversized) = ResolverFs::reporting();
+    let (fs, oversized) = ResolverFs::reporting(Arc::clone(&scope.manifests));
     let loaded = declarations_with_fs(allocator, roots, entries, (scope, &fs));
     if let Ok(path) = oversized.try_recv() {
-        return Err(Error::Read { path, source: sofi_fs::text_file_too_large() });
+        return Err(Error::Read { path, source: crate::files::bounded::text_file_too_large() });
     }
     Ok(loaded)
 }
@@ -210,9 +284,9 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     entries: impl IntoIterator<Item = PathBuf>,
     (scope, fs): (&DeclarationSources<'_>, &F),
 ) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     let cache_npm = scope.cache.and_then(|cache| fs.canonicalize(&cache.npm()).ok());
-    #[cfg(not(feature = "packages"))]
+    #[cfg(not(feature = "build"))]
     let cache_npm = None;
     let boundary = Boundary::new(roots, cache_npm.clone(), fs);
     let resolver = build_dts_resolver(fs);
@@ -229,7 +303,10 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
         .filter(|file| !loader.fs.is_file(file))
         .filter_map(|file| Some((file.clone(), fallback_entry(file, roots.types, &loader)?)))
         .collect();
-    let package_entry = package_entry_file(&loader);
+    let package_entry = match scope.entry {
+        Entry::Sidecars => package_entry_file(&loader),
+        Entry::Explicit => None,
+    };
     let frontier = entries
         .into_iter()
         .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
@@ -328,7 +405,7 @@ fn exports_entry_candidate<F: PackageFs>(
     loader: &Loader<'_, '_, F>,
 ) -> Option<PathBuf> {
     let lib = loader.scope.library.as_ref()?;
-    let exports = lib.package_json.get("exports")?;
+    let exports = lib.package_json.exports.as_ref()?;
     let prefix = relative_types_prefix(types_dir, lib.root, loader.fs);
     let prefixed = prefix.map(|dir| dir.join(rel));
     [Some(rel), prefixed.as_deref()]
@@ -362,7 +439,7 @@ struct Loader<'a, 's, F> {
     boundary: &'a Boundary,
     resolver: &'a ResolverGeneric<F>,
     fs: &'a F,
-    package_jsons: BTreeMap<PathBuf, Option<Arc<serde_json::Value>>>,
+    package_jsons: BTreeMap<PathBuf, Option<Arc<PackageSource>>>,
 }
 
 /// Visit each path once, including unreadable files and cycles.
@@ -410,7 +487,7 @@ fn read_module<'a, F: PackageFs>(
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).ok().or_else(|| sofi_fs::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| crate::files::bounded::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -438,7 +515,7 @@ fn resolve<F: PackageFs>(
     let (name, tail) = split_bare(specifier);
     let subpath = format!(".{tail}");
     if let Some(lib) = loader.scope.library.as_ref()
-        && lib.package_json.get("name").and_then(serde_json::Value::as_str) == Some(name)
+        && lib.package_json.name.as_ref().map(PackageName::as_str) == Some(name)
     {
         return resolve_package_specifier(loader, lib, &subpath);
     }
@@ -508,14 +585,18 @@ fn resolve_cached_package<F: PackageFs>(
     root: &Path,
     subpath: &str,
 ) -> Resolution {
-    let cached = loader
-        .package_jsons
-        .entry(root.to_path_buf())
-        .or_insert_with(|| loader.fs.package_json(root).map(Arc::new));
-    let Some(package_json) = cached.clone() else {
+    let cached = loader.package_jsons.entry(root.to_path_buf()).or_insert_with(|| {
+        loader
+            .scope
+            .manifests
+            .get(&root.join("package.json"))
+            .cloned()
+            .or_else(|| loader.fs.package_json(root))
+    });
+    let Some(source) = cached.clone() else {
         return Resolution::Nowhere(None);
     };
-    let lib = Library { root, package_json: &package_json };
+    let lib = Library { root, package_json: &source.manifest };
     resolve_package_specifier(loader, &lib, subpath)
 }
 
@@ -525,13 +606,15 @@ fn resolve_package_specifier<F: PackageFs>(
     subpath: &str,
 ) -> Resolution {
     let Some(dir) = abs_dir(loader, library.root) else { return Resolution::Nowhere(None) };
-    let has_exports = library.package_json.get("exports").is_some();
+    let has_exports = library.package_json.exports.is_some();
     let mapped = library
         .package_json
-        .get("name")
+        .name
+        .as_ref()
         .filter(|_| has_exports)
-        .and_then(serde_json::Value::as_str)
-        .map(|name| resolve_mapped(loader, &dir, &package_subpath_specifier(name, subpath)))
+        .map(|name| {
+            resolve_mapped(loader, &dir, &package_subpath_specifier(name.as_str(), subpath))
+        })
         .unwrap_or(Resolution::Nowhere(None));
     // Only the root may fall back to types/typings when exports missed.
     if has_exports && subpath != "." {
@@ -562,7 +645,7 @@ fn resolve_package_subpath<F: PackageFs>(
     if let Resolution::Found(path) = resolve_package_specifier(loader, library, subpath) {
         return Some(path);
     }
-    if subpath == "." || library.package_json.get("exports").is_none() {
+    if subpath == "." || library.package_json.exports.is_none() {
         return None;
     }
     let dir = abs_dir(loader, library.root)?;
@@ -601,9 +684,10 @@ fn package_subpath_specifier(pkg_name: &str, subpath: &str) -> String {
 
 fn best_package_absent(library: &Library<'_>, subpath: &str) -> Option<PathBuf> {
     if subpath == "." {
-        return ["types", "typings"]
-            .into_iter()
-            .find_map(|key| library.package_json.get(key)?.as_str())
+        return library
+            .package_json
+            .types
+            .as_deref()
             .map(|t| first_file_candidate(&library.root.join(t.trim_start_matches("./"))));
     }
     Some(first_file_candidate(&library.root.join(subpath.trim_start_matches("./"))))
@@ -618,16 +702,27 @@ fn first_file_candidate(path: &Path) -> PathBuf {
 /// The library being read: its directory and its package.json.
 pub(crate) struct Library<'a> {
     pub(crate) root: &'a Path,
-    pub(crate) package_json: &'a serde_json::Value,
+    pub(crate) package_json: &'a PackageJson,
+}
+
+/// Sidecars may also need the package barrel; a tag map starts from its chosen entry alone.
+#[derive(Default)]
+pub(crate) enum Entry {
+    #[default]
+    Sidecars,
+    Explicit,
 }
 
 /// What a bare specifier resolves against: the library and its pins.
+#[derive(Default)]
 pub(crate) struct DeclarationSources<'a> {
+    pub(crate) entry: Entry,
     pub(crate) library: Option<Library<'a>>,
+    pub(crate) manifests: ManifestCache,
     /// The packages of the library's tree.
     pub(crate) pins: Option<&'a Pins>,
     /// The cache; none when there is no home to put one in.
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     pub(crate) cache: Option<&'a Cache>,
 }
 
@@ -637,11 +732,11 @@ impl DeclarationSources<'_> {
     fn pinned_package_dir<F: PackageFs>(
         &self,
         name: &str,
-        #[cfg(feature = "packages")] fs: &F,
-        #[cfg(not(feature = "packages"))] _: &F,
+        #[cfg(feature = "build")] fs: &F,
+        #[cfg(not(feature = "build"))] _: &F,
     ) -> Option<Result<PathBuf, UncachedPackage>> {
         let pin = self.pins?.get(name)?;
-        #[cfg(feature = "packages")]
+        #[cfg(feature = "build")]
         let dir = match self.cache.map(|cache| cache.package(&pin.integrity)) {
             Some(package) => match package.check(fs) {
                 Ok(()) => return Some(Ok(package.0)),
@@ -650,7 +745,7 @@ impl DeclarationSources<'_> {
             },
             None => None,
         };
-        #[cfg(not(feature = "packages"))]
+        #[cfg(not(feature = "build"))]
         let dir = None;
         Some(Err(UncachedPackage { name: name.to_owned(), version: pin.version.to_string(), dir }))
     }
@@ -679,24 +774,17 @@ fn declaration_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_extension(ext))
 }
 
-/// The registry key and the remaining slash-prefixed suffix (empty for the root).
-pub(crate) fn split_bare(specifier: &str) -> (&str, &str) {
-    let slash = usize::from(specifier.starts_with('@'));
-    specifier
-        .match_indices('/')
-        .nth(slash)
-        .and_then(|(at, _)| specifier.split_at_checked(at))
-        .unwrap_or((specifier, ""))
-}
+pub(crate) use sofi_types::package_name::split_bare;
 
 /// Where the packages of the library's tree come from: the [`Cache`] and
 /// the pins given to [`Elements::pins`](crate::Elements::pins), else those
 /// of `sofi.toml`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Packages<'a> {
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     pub(crate) cache: Option<&'a Cache>,
     pub(crate) pins: Option<&'a Pins>,
+    pub(crate) manifests: &'a ManifestCache,
 }
 
 /// `dir`, or the current directory for the empty path.
@@ -735,58 +823,6 @@ fn within(roots: &[PathBuf], file: &Path) -> bool {
     roots.iter().any(|root| file.starts_with(root))
 }
 
-/// The files under the package directory `dir`, as paths inside it; a
-/// directory that cannot be read is an error naming it.
-#[cfg(feature = "packages")]
-pub(crate) fn files_in(root: &Path) -> Result<Vec<PathBuf>, Error> {
-    let batches = crate::files::depth_first(root, |dir| scan_dir(root, &dir));
-    Ok(batches.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
-}
-
-#[cfg(feature = "packages")]
-enum DirItem {
-    Subdir(PathBuf),
-    File(PathBuf),
-}
-
-#[cfg(feature = "packages")]
-fn classify_entry(
-    root: &Path,
-    entry: io::Result<sofi_fs::DirEntry>,
-    unread: &impl Fn(io::Error) -> Error,
-) -> Result<Option<DirItem>, Error> {
-    let entry = entry.map_err(unread)?;
-    let kind = sofi_fs::file_type(&entry).map_err(unread)?;
-    if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
-        return Ok(None);
-    }
-    if kind.is_dir() {
-        return Ok(Some(DirItem::Subdir(entry.path())));
-    }
-    Ok(kind
-        .is_file()
-        .then(|| entry.path().strip_prefix(root).ok().map(Path::to_path_buf))
-        .flatten()
-        .map(DirItem::File))
-}
-
-/// Reads one directory `dir`, returning subdirectories to recurse into and
-/// ordinary files relative to `root`.
-#[cfg(feature = "packages")]
-fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
-    let unread = |source| Error::Read { path: dir.to_path_buf(), source };
-    let items: Vec<DirItem> = sofi_fs::read_dir(dir)
-        .map_err(&unread)?
-        .filter_map(|entry| classify_entry(root, entry, &unread).transpose())
-        .collect::<Result<_, _>>()?;
-    let (subdirs, files): (Vec<_>, Vec<_>) =
-        items.into_iter().partition(|item| matches!(item, DirItem::Subdir(_)));
-    let path_of = |item| match item {
-        DirItem::Subdir(path) | DirItem::File(path) => path,
-    };
-    Ok((subdirs.into_iter().map(path_of).collect(), files.into_iter().map(path_of).collect()))
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -797,14 +833,14 @@ mod tests {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
     use oxc_allocator::Allocator;
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     use oxc_resolver::FileSystem as _;
     use rstest::rstest;
     use sofi_codegen::ir::ValueKind;
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     use sofi_test_common::fixture;
     use sofi_types::exports::{BROWSER, is_package_target, reverse_export};
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     use sofi_types::{
         codegen::Diagnostic,
         pin::{Pin, Pins},
@@ -812,15 +848,12 @@ mod tests {
 
     #[cfg(unix)]
     use crate::packages::exports::first_file_candidate;
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     use crate::test_support::integrity;
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     use crate::{
         manifest::declarations::UncachedPackage,
-        packages::{
-            Cache,
-            exports::{ResolverFs, files_in},
-        },
+        packages::{Cache, exports::ResolverFs},
     };
     use crate::{
         manifest::declarations::{DeclarationSource, LoadedDeclarations, Resolution},
@@ -852,7 +885,7 @@ mod tests {
         assert_eq!(within(&roots, Path::new(path)), expected);
     }
 
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     #[test]
     fn a_cached_package_counts_only_under_the_integrity_the_lock_names() {
         let tmp = tempfile::tempdir().unwrap();
@@ -862,7 +895,11 @@ mod tests {
         cache.package(&integrity(b"evil")).store(package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
-        let scope = DeclarationSources { library: None, pins: Some(&pins), cache: Some(&cache) };
+        let scope = DeclarationSources {
+            pins: Some(&pins),
+            cache: Some(&cache),
+            ..DeclarationSources::default()
+        };
 
         let dir = cache.package(&real);
         let uncached = UncachedPackage {
@@ -878,33 +915,19 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "packages")]
-    #[test]
-    fn a_package_directory_that_cannot_be_listed_is_an_error_naming_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let gone = tmp.path().join("gone");
-
-        let error = files_in(&gone).unwrap_err();
-
-        assert_eq!(error.to_string(), format!("cannot read {}", gone.display()));
-    }
-
     fn resolve_in_virtual(
         files: &[(&str, &str)],
         from: &str,
         specifier: &str,
-        package_json: Option<&serde_json::Value>,
+        package_json: Option<&str>,
     ) -> Option<PathBuf> {
         let fs = VirtualPackageFs::from_files(files.iter().copied());
         let resolver = build_dts_resolver(&fs);
         let boundary = Boundary(vec![PathBuf::from("/lib"), PathBuf::from("/a")]);
-        let library = package_json.map(|pj| Library { root: Path::new("/lib"), package_json: pj });
-        let scope = DeclarationSources {
-            library,
-            pins: None,
-            #[cfg(feature = "packages")]
-            cache: None,
-        };
+        let package = package_json.map(|json| serde_json::from_str(json).unwrap());
+        let library =
+            package.as_ref().map(|pj| Library { root: Path::new("/lib"), package_json: pj });
+        let scope = DeclarationSources { library, ..DeclarationSources::default() };
         let mut loader = Loader {
             scope: &scope,
             boundary: &boundary,
@@ -927,10 +950,9 @@ mod tests {
         #[case] specifier: &str,
         #[case] expected: Option<&str>,
     ) {
-        let manifest = serde_json::json!({"name":"kit"});
-        let json = manifest.to_string();
+        let manifest = r#"{"name":"kit"}"#;
         let files = [
-            ("/lib/package.json", json.as_str()),
+            ("/lib/package.json", manifest),
             ("/lib/component.ts", ""),
             ("/lib/component.d.ts", ""),
             ("/lib/view.d.ts", ""),
@@ -938,7 +960,7 @@ mod tests {
             ("/lib/node_modules/other/index.d.ts", ""),
         ];
         assert_eq!(
-            resolve_in_virtual(&files, "/lib", specifier, Some(&manifest)),
+            resolve_in_virtual(&files, "/lib", specifier, Some(manifest)),
             expected.map(PathBuf::from)
         );
     }
@@ -951,16 +973,15 @@ mod tests {
         #[case] specifier: &str,
         #[case] expected: Option<&str>,
     ) {
-        let manifest = serde_json::json!({"name":"kit", "exports":{"./public":"./view.js"}, "main":"./private.js"});
-        let json = manifest.to_string();
+        let manifest = r#"{"name":"kit","exports":{"./public":"./view.js"},"main":"./private.js"}"#;
         let files = [
-            ("/lib/package.json", json.as_str()),
+            ("/lib/package.json", manifest),
             ("/lib/private.d.ts", ""),
             ("/lib/view.d.ts", ""),
             ("/lib/node_modules/kit/private.d.ts", ""),
         ];
         assert_eq!(
-            resolve_in_virtual(&files, "/lib", specifier, Some(&manifest)),
+            resolve_in_virtual(&files, "/lib", specifier, Some(manifest)),
             expected.map(PathBuf::from)
         );
     }
@@ -986,9 +1007,7 @@ mod tests {
         let package_json = serde_json::from_str(json).unwrap();
         let scope = DeclarationSources {
             library: Some(Library { root, package_json: &package_json }),
-            pins: None,
-            #[cfg(feature = "packages")]
-            cache: None,
+            ..DeclarationSources::default()
         };
         let source = format!("export * from '{specifier}';");
         let fs = VirtualPackageFs::from_files([
@@ -1009,10 +1028,9 @@ mod tests {
 
     #[test]
     fn relative_extension_and_exports_rules_resolve_via_oxc_resolver() {
-        let pkg = serde_json::json!({"name": "kit"});
-        let pkg_str = pkg.to_string();
+        let pkg = r#"{"name":"kit"}"#;
         let files = [
-            ("/lib/package.json", pkg_str.as_str()),
+            ("/lib/package.json", pkg),
             ("/lib/a.d.ts", ""),
             ("/lib/sub/x.d.ts", ""),
             ("/lib/sub/dir/index.d.ts", ""),
@@ -1038,26 +1056,25 @@ mod tests {
         );
         assert_eq!(resolve_in_virtual(&files, "/lib", "/lib/a.d.ts", None), None);
         assert_eq!(resolve_in_virtual(&files, "/lib", "lit", None), None);
-        assert_eq!(resolve_in_virtual(&files, "/lib/src", "lit", Some(&pkg)), None);
-        assert_eq!(resolve_in_virtual(&files, "/lib/src", "kit-other", Some(&pkg)), None);
+        assert_eq!(resolve_in_virtual(&files, "/lib/src", "lit", Some(pkg)), None);
+        assert_eq!(resolve_in_virtual(&files, "/lib/src", "kit-other", Some(pkg)), None);
         assert_eq!(
-            resolve_in_virtual(&files, "/lib/src", "kit/a.js", Some(&pkg)),
+            resolve_in_virtual(&files, "/lib/src", "kit/a.js", Some(pkg)),
             Some(PathBuf::from("/lib/a.d.ts"))
         );
     }
 
     #[test]
     fn the_bare_name_resolves_through_the_first_exports_condition_it_accepts() {
-        let package_json = serde_json::json!({
+        let package_json = r#"{
             "name": "kit",
             "types": "old.d.ts",
             "exports": {".": {"import": {"types": "./t.d.ts", "default": "./i.js"}, "default": "./d.js"}}
-        });
-        let pkg_str = package_json.to_string();
+        }"#;
         let files =
-            [("/lib/package.json", pkg_str.as_str()), ("/lib/t.d.ts", ""), ("/lib/old.d.ts", "")];
+            [("/lib/package.json", package_json), ("/lib/t.d.ts", ""), ("/lib/old.d.ts", "")];
         assert_eq!(
-            resolve_in_virtual(&files, "/lib/src", "kit", Some(&package_json)),
+            resolve_in_virtual(&files, "/lib/src", "kit", Some(package_json)),
             Some(PathBuf::from("/lib/t.d.ts"))
         );
     }
@@ -1070,46 +1087,46 @@ mod tests {
         #[case] specifier: &str,
         #[case] expected: &str,
     ) {
-        let package_json = serde_json::json!({
+        let package_json = r#"{
             "name": "@s/kit",
             "exports": {
                 "./*": "./any/*.d.ts",
                 "./ui/*.js": {"types": "./ui/*.d.ts"},
                 "./x": "./x.d.ts"
             }
-        });
-        let pkg_str = package_json.to_string();
+        }"#;
         let files = [
-            ("/lib/package.json", pkg_str.as_str()),
+            ("/lib/package.json", package_json),
             ("/lib/ui/a.d.ts", ""),
             ("/lib/x.d.ts", ""),
             ("/lib/any/y.d.ts", ""),
         ];
         assert_eq!(
-            resolve_in_virtual(&files, "/lib/src", specifier, Some(&package_json)),
+            resolve_in_virtual(&files, "/lib/src", specifier, Some(package_json)),
             Some(PathBuf::from(expected))
         );
     }
 
     #[test]
     fn exports_conditions_resolve_by_key_order_not_by_condition_order() {
-        let exports = serde_json::json!({
+        let exports = serde_json::from_str(
+            r#"{
             "./a": {"import": "./a.mjs", "browser": "./a.js"},
             "./b": {"browser": "./b.js", "import": "./b.mjs"}
-        });
+        }"#,
+        )
+        .unwrap();
         assert_eq!(reverse_export(&exports, "./a.mjs", BROWSER), Some("./a".to_owned()));
         assert_eq!(reverse_export(&exports, "./a.js", BROWSER), None);
         assert_eq!(reverse_export(&exports, "./b.js", BROWSER), Some("./b".to_owned()));
         assert_eq!(reverse_export(&exports, "./b.mjs", BROWSER), None);
-        let package_json = serde_json::json!({
+        let package_json = r#"{
             "name": "kit",
             "exports": {".": {"default": "./d.d.ts", "types": "./t.d.ts"}}
-        });
-        let pkg_str = package_json.to_string();
-        let files =
-            [("/lib/package.json", pkg_str.as_str()), ("/lib/d.d.ts", ""), ("/lib/t.d.ts", "")];
+        }"#;
+        let files = [("/lib/package.json", package_json), ("/lib/d.d.ts", ""), ("/lib/t.d.ts", "")];
         assert_eq!(
-            resolve_in_virtual(&files, "/lib/src", "kit", Some(&package_json)),
+            resolve_in_virtual(&files, "/lib/src", "kit", Some(package_json)),
             Some(PathBuf::from("/lib/d.d.ts"))
         );
     }
@@ -1132,12 +1149,7 @@ mod tests {
         source: &str,
     ) -> LoadedDeclarations<'a> {
         let root = Path::new("/lib");
-        let scope = DeclarationSources {
-            library: None,
-            pins: None,
-            #[cfg(feature = "packages")]
-            cache: None,
-        };
+        let scope = DeclarationSources::default();
         let fs = VirtualPackageFs::from_files([
             ("/lib/entry.d.ts", reexport),
             ("/lib/types.d.ts", source),
@@ -1183,7 +1195,7 @@ mod tests {
         assert_eq!(second.lookup(entry, "Mode").map(|(_, ty)| ty.kind), expected);
     }
 
-    #[cfg(feature = "packages")]
+    #[cfg(feature = "build")]
     #[test]
     fn virtual_package_fs_resolves_multi_file_reexports_boundary_and_uncached_packages() {
         let missing_integrity = integrity(b"missing 1.0.0");
@@ -1217,7 +1229,11 @@ mod tests {
             (cached_pkg_json.as_str(), r#"{"name":"cached","types":"./types.d.ts"}"#),
             (cached_pkg_dts.as_str(), "export type CachedType = 'ok';\n"),
         ]);
-        let scope = DeclarationSources { library: None, pins: Some(&pins), cache: Some(&cache) };
+        let scope = DeclarationSources {
+            pins: Some(&pins),
+            cache: Some(&cache),
+            ..DeclarationSources::default()
+        };
         let allocator = Allocator::default();
         let (decls, diagnostics) = declarations_with_fs(
             &allocator,
@@ -1282,10 +1298,8 @@ mod tests {
         ]);
         let pkg_json = fs.package_json(Path::new("/pkg")).unwrap();
         let scope = DeclarationSources {
-            library: Some(Library { root: Path::new("/pkg"), package_json: &pkg_json }),
-            pins: None,
-            #[cfg(feature = "packages")]
-            cache: None,
+            library: Some(Library { root: Path::new("/pkg"), package_json: &pkg_json.manifest }),
+            ..DeclarationSources::default()
         };
         let manifest: crate::manifest::cem::Manifest = serde_json::from_value(serde_json::json!({
             "modules": [

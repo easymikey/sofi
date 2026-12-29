@@ -1,0 +1,17 @@
+error: duplicate `#[props]`
+  --> tests/ui/props_marker.rs:10:5
+   |
+10 |     #[props]
+   |     ^^^^^^^^
+
+error: expected bare `#[props]`
+  --> tests/ui/props_marker.rs:11:5
+   |
+11 |     #[props(typo)]
+   |     ^^^^^^^^^^^^^^
+
+error: expected bare `#[props]`
+  --> tests/ui/props_marker.rs:12:5
+   |
+12 |     #[props = true]
+   |     ^^^^^^^^^^^^^^^

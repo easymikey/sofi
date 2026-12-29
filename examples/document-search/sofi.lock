@@ -1,0 +1,4 @@
+version = 1
+
+[pins]
+"htmx.org" = { version = "2.0.11", integrity = "sha512-Thx/WtpeOQqSrqBCw/A1cwGJGg4UrVa3+sW0GmrM3p4gJgO89ecH4qtbnyzDDWFvBTqjnIMCgELTNt636dtamA==" }

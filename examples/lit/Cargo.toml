@@ -8,10 +8,10 @@ publish = false
 [workspace]
 
 [dependencies]
+sofi = { path = "../../crates/sofi" }
 axum = "0.8"
 maud = { version = "0.27", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
-tower-http = { version = "0.6", features = ["fs"] }
 
 [build-dependencies]
-sofi = { path = "../../crates/sofi", default-features = false, features = ["maud"] }
+sofi = { path = "../../crates/sofi", default-features = false, features = ["maud", "axum"] }

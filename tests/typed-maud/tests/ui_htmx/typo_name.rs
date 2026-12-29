@@ -1,3 +1,3 @@
 fn main() {
-    let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-targt="#x";);
+    let _ = kitgen::maud_html!(htmx; sofi_typed_maud_tests::ui; ui-button hx-targt="#x";);
 }

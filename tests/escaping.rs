@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
-    use sofi::html::Elements;
-    use sofi_compile_tests::for_html::{
+    use sofi::maud::Elements;
+    use sofi_compile_tests::for_maud::{
         button::{SlButton, Slottable},
         escaping::{XA, XALoose, XAMode},
     };

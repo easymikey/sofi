@@ -10,19 +10,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{
-    element::TagName,
-    reconcile::{FeatureConflict, ForeignFileConflict},
-};
+use crate::validated::NonEmptyVec;
 
-/// A foreign error kept as the source of an [`Error`] without naming its type.
+/// Boxes a foreign error cause without exposing its concrete type.
 pub type Source = Box<dyn error::Error + Send + Sync>;
 
-/// Everything that can stop a `sofi gen` run.
+/// Represents a fatal failure that stops a `sofi build` run.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::Error;
+/// assert_eq!(Error::OutDir.diagnostic_code(), "SOFI0507");
+/// ```
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The manifest or the `sofi.toml` could not be read.
+    /// The manifest or the `sofi.lock` could not be read.
     #[error("cannot read {}", path.display())]
     Read {
         /// The path of the file.
@@ -30,23 +34,14 @@ pub enum Error {
         /// Why reading failed.
         source: io::Error,
     },
-    /// The `sofi.toml` the generator reads its pins from is not valid TOML
+    /// The `sofi.lock` the generator reads its pins from is not valid TOML
     /// or has a pin that does not parse.
     #[error("cannot read the pins of {}", path.display())]
     Pins {
-        /// The `sofi.toml` path.
+        /// The `sofi.lock` path.
         path: PathBuf,
         /// What is wrong with it: a TOML error.
         source: Source,
-    },
-    /// The config is in a `sofi.toml` and in the `[package.metadata.sofi]` of
-    /// a `Cargo.toml`.
-    #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
-    BothConfigs {
-        /// The `sofi.toml` path.
-        sofi_toml: PathBuf,
-        /// The `Cargo.toml` path.
-        cargo_toml: PathBuf,
     },
     /// The output file could not be written.
     #[error("cannot write {}", path.display())]
@@ -98,34 +93,6 @@ pub enum Error {
         #[source]
         problem: PlacementProblem,
     },
-    /// Renaming produced a tag that is not a valid custom element name.
-    #[error(
-        "renaming <{tag}> with {from:?} = {to:?} gives {renamed:?}, which is not a custom element name"
-    )]
-    RenamedTag {
-        /// The tag before `rename`.
-        tag: TagName,
-        /// The `from` pattern of the rule that renamed it, as given.
-        from: String,
-        /// The `to` pattern of the rule, as given.
-        to: String,
-        /// The invalid result.
-        renamed: String,
-    },
-    /// Renaming gave two kept elements one tag.
-    #[error("<{first}> and <{second}> both become <{renamed}> by the rename {from:?} = {to:?}")]
-    RenameCollision {
-        /// The element earlier in the manifest, as the manifest names it.
-        first: TagName,
-        /// The element later in the manifest, as the manifest names it.
-        second: TagName,
-        /// The tag both become.
-        renamed: TagName,
-        /// The `from` pattern of the rule that renamed one of them, as given.
-        from: String,
-        /// The `to` pattern of that rule, as given.
-        to: String,
-    },
     /// The manifest declares no custom element at all.
     #[error("nothing to generate, {:?} declares no custom element", manifest.display().to_string())]
     NoElements {
@@ -144,41 +111,44 @@ pub enum Error {
         /// The tag the first glob that matches no tag is closest to.
         hint: Option<String>,
     },
-    /// A check of sofi's own output failed: a bug of sofi, not of the input.
-    #[error("sofi generated invalid code for {}; please report it", manifest.display())]
-    Internal {
-        /// The manifest as given.
-        manifest: PathBuf,
-        /// Which check failed.
-        #[source]
-        source: Source,
-    },
 }
 
 impl Error {
-    /// Stable diagnostic code of the underlying generation failure.
+    /// Returns the stable diagnostic code of the underlying generation failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::codegen::Error;
+    /// assert_eq!(Error::OutDir.diagnostic_code(), "SOFI0507");
+    /// ```
     #[must_use]
     pub fn diagnostic_code(&self) -> &'static str {
         match self {
             Self::Read { .. } => "SOFI0500",
             Self::Pins { .. } => "SOFI0501",
-            Self::BothConfigs { .. } => "SOFI0502",
-            Self::Write { source, .. } => write_error_code(source),
+            Self::Write { .. } => "SOFI0503",
             Self::Symlink { .. } => "SOFI0504",
             Self::Stdout(_) => "SOFI0505",
             Self::Json { .. } => "SOFI0506",
             Self::In { error, .. } => error.diagnostic_code(),
             Self::OutDir => "SOFI0507",
             Self::Placement { problem, .. } => problem.diagnostic_code(),
-            Self::RenamedTag { .. } => "SOFI0508",
-            Self::RenameCollision { .. } => "SOFI0509",
             Self::NoElements { .. } => "SOFI0510",
             Self::NothingSelected { .. } => "SOFI0511",
-            Self::Internal { .. } => "SOFI0512",
         }
     }
 
-    /// Primary path named by this diagnostic, preserving the manifest context.
+    /// Returns the primary path named by this diagnostic, if any.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use sofi_types::codegen::Error;
+    /// let err = Error::NoElements { manifest: "cem.json".into() };
+    /// assert_eq!(err.diagnostic_path(), Some(Path::new("cem.json")));
+    /// ```
     #[must_use]
     pub fn diagnostic_path(&self) -> Option<&Path> {
         match self {
@@ -187,29 +157,23 @@ impl Error {
             | Self::Write { path, .. }
             | Self::Json { path, .. }
             | Self::Placement { path, .. } => Some(path),
-            Self::BothConfigs { sofi_toml, .. } => Some(sofi_toml),
             Self::Symlink { link } => Some(link),
             Self::In { manifest, .. }
             | Self::NoElements { manifest }
-            | Self::NothingSelected { manifest, .. }
-            | Self::Internal { manifest, .. } => Some(manifest),
-            Self::Stdout(_)
-            | Self::OutDir
-            | Self::RenamedTag { .. }
-            | Self::RenameCollision { .. } => None,
+            | Self::NothingSelected { manifest, .. } => Some(manifest),
+            Self::Stdout(_) | Self::OutDir => None,
         }
     }
 }
 
-// Feature table merges carry the typed conflict through io::Error::other.
-fn write_error_code(source: &io::Error) -> &'static str {
-    match source.get_ref() {
-        Some(error) if error.is::<FeatureConflict>() => FeatureConflict::DIAGNOSTIC_CODE,
-        _ => "SOFI0503",
-    }
-}
-
-/// What is wrong with a path of a plan.
+/// Describes why a module placement path cannot sit under the output root.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::PlacementProblem;
+/// assert_eq!(PlacementProblem::Empty.diagnostic_code(), "SOFI0516");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PlacementProblem {
@@ -229,14 +193,17 @@ pub enum PlacementProblem {
     /// in it.
     #[error("the path overlaps {}", .0.display())]
     Overlaps(PathBuf),
-    /// A file the placement writes exists without the generated header, so
-    /// sofi did not write it and will not overwrite it.
-    #[error("{} exists and was not written by sofi; move it or pick another path", .0.display())]
-    NotGenerated(PathBuf),
 }
 
 impl PlacementProblem {
-    /// Stable diagnostic code for this placement failure.
+    /// Returns the stable diagnostic code for this placement failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::codegen::PlacementProblem;
+    /// assert_eq!(PlacementProblem::Parent.diagnostic_code(), "SOFI0515");
+    /// ```
     #[must_use]
     pub const fn diagnostic_code(&self) -> &'static str {
         match self {
@@ -245,17 +212,19 @@ impl PlacementProblem {
             Self::Parent => "SOFI0515",
             Self::Empty => "SOFI0516",
             Self::Overlaps(_) => "SOFI0517",
-            Self::NotGenerated(_) => ForeignFileConflict::DIAGNOSTIC_CODE,
         }
     }
 }
 
-/// One or more [`Error`]s, never none: what a run that can fail in several
-/// independent ways returns, so the user fixes them together.
+/// Accumulates one or more fatal [`Error`]s from a generation run.
 ///
-/// `Display` writes one line per error with its causes joined by `: `, an
-/// identical line once. `Debug` shows the same text, so
-/// `fn main() -> Result<(), Errors>` prints readably.
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::{Error, Errors};
+/// let errors = Errors::from(Error::OutDir);
+/// assert_eq!(errors.iter().count(), 1);
+/// ```
 #[must_use]
 #[derive(thiserror::Error)]
 #[error("{}", format_errors(.first, .rest))]
@@ -320,6 +289,13 @@ impl From<Error> for Errors {
     }
 }
 
+impl From<NonEmptyVec<Error>> for Errors {
+    fn from(errors: NonEmptyVec<Error>) -> Self {
+        let (first, rest) = errors.into_parts();
+        Self { first, rest }
+    }
+}
+
 impl IntoIterator for Errors {
     type Item = Error;
     type IntoIter = Chain<Once<Error>, IntoIter<Error>>;
@@ -329,7 +305,6 @@ impl IntoIterator for Errors {
     }
 }
 
-/// `error` and its sources, joined by `: `.
 fn format_chain(error: &Error) -> String {
     let first: &(dyn error::Error + 'static) = error;
     successors(Some(first), |cause| (*cause).source())
@@ -338,7 +313,6 @@ fn format_chain(error: &Error) -> String {
         .join(": ")
 }
 
-/// `lines` deduplicated in first-seen order.
 fn distinct_lines(lines: impl Iterator<Item = String>) -> Vec<String> {
     let seen = lines.enumerate().fold(BTreeMap::new(), |mut seen, (seq, line)| {
         seen.entry(line).or_insert(seq);
@@ -350,9 +324,6 @@ fn distinct_lines(lines: impl Iterator<Item = String>) -> Vec<String> {
     ordered.into_iter().map(|(_, line)| line).collect()
 }
 
-/// `first` and `rest` as one line for a single error, else as a count and an
-/// indented line per error; each line holds the error with its sources, and an
-/// identical line comes once.
 fn format_errors(first: &Error, rest: &[Error]) -> String {
     let lines = distinct_lines(once(first).chain(rest).map(format_chain));
     let [line] = lines.as_slice() else {
@@ -377,27 +348,12 @@ mod tests {
     use serde::de::Error as _;
 
     use crate::{
-        element::TagName,
         error::{Error, Errors, PlacementProblem},
-        reconcile::FeatureConflict,
+        validated::NonEmptyVec,
     };
 
     fn io() -> std::io::Error {
         std::io::Error::other("x")
-    }
-
-    #[test]
-    fn feature_conflict_survives_write_context_without_classifying_by_message() {
-        let conflict = FeatureConflict {
-            feature: "ui-card".to_owned(),
-            existing: Vec::new(),
-            incoming: vec!["ui-icon".to_owned()],
-        };
-        let write = |source| Error::Write { path: "Cargo.toml".into(), source };
-        let ordinary = write(std::io::Error::other(conflict.to_string()));
-        let feature = write(std::io::Error::other(conflict));
-        assert_eq!(ordinary.diagnostic_code(), "SOFI0503");
-        assert_eq!(feature.diagnostic_code(), "SOFI0519");
     }
 
     fn placement(problem: PlacementProblem) -> Error {
@@ -407,12 +363,8 @@ mod tests {
     #[rstest]
     #[case::read(Error::Read { path: "a.json".into(), source: io() }, "cannot read a.json")]
     #[case::pins(
-        Error::Pins { path: "sofi.toml".into(), source: "x".into() },
-        "cannot read the pins of sofi.toml"
-    )]
-    #[case::both_configs(
-        Error::BothConfigs { sofi_toml: "sofi.toml".into(), cargo_toml: "Cargo.toml".into() },
-        "the config is in both sofi.toml and Cargo.toml"
+        Error::Pins { path: "sofi.lock".into(), source: "x".into() },
+        "cannot read the pins of sofi.lock"
     )]
     #[case::write(Error::Write { path: "out.rs".into(), source: io() }, "cannot write out.rs")]
     #[case::symlink(
@@ -428,22 +380,8 @@ mod tests {
         Error::In { manifest: "a.json".into(), error: Box::new(Error::OutDir) },
         "cannot generate from a.json"
     )]
-    #[case::internal(
-        Error::Internal { manifest: "a.json".into(), source: "x".into() },
-        "sofi generated invalid code for a.json; please report it"
-    )]
     #[case::out_dir(Error::OutDir, "OUT_DIR is not set, run from a build script")]
     #[case::placement(placement(PlacementProblem::Empty), "cannot place \"a/b\"")]
-    #[case::rename_collision(
-        Error::RenameCollision {
-            first: "sl-button".parse().unwrap(),
-            second: "x-button".parse().unwrap(),
-            renamed: "x-button".parse().unwrap(),
-            from: "sl-*".to_owned(),
-            to: "x-*".to_owned(),
-        },
-        "<sl-button> and <x-button> both become <x-button> by the rename \"sl-*\" = \"x-*\""
-    )]
     #[case::no_elements(
         Error::NoElements { manifest: "a.json".into() },
         "nothing to generate, \"a.json\" declares no custom element"
@@ -456,28 +394,8 @@ mod tests {
         Error::NothingSelected { manifest: "a.json".into(), hint: Some("x-a".into()) },
         "nothing to generate, no element of \"a.json\" is left after only and except, did you mean \"x-a\"?"
     )]
-    fn an_error_says_what_stopped_the_run(#[case] error: Error, #[case] text: &str) {
+    fn formats_generation_error_messages(#[case] error: Error, #[case] text: &str) {
         assert_eq!(error.to_string(), text);
-    }
-
-    fn renamed(tag: TagName) -> Error {
-        Error::RenamedTag {
-            tag,
-            from: "x-*".to_owned(),
-            to: "y-*".to_owned(),
-            renamed: "y".to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_renamed_tag_says_which_rule_gave_it() {
-        let text = "x-a".parse::<TagName>().map(|tag| renamed(tag).to_string()).ok();
-        assert_eq!(
-            text.as_deref(),
-            Some(
-                "renaming <x-a> with \"x-*\" = \"y-*\" gives \"y\", which is not a custom element name"
-            )
-        );
     }
 
     #[rstest]
@@ -489,14 +407,7 @@ mod tests {
     #[case::parent(PlacementProblem::Parent, "the path has a `..` component")]
     #[case::empty(PlacementProblem::Empty, "the path is empty")]
     #[case::overlaps(PlacementProblem::Overlaps("a".into()), "the path overlaps a")]
-    #[case::not_generated(
-        PlacementProblem::NotGenerated("a.rs".into()),
-        "a.rs exists and was not written by sofi; move it or pick another path"
-    )]
-    fn a_placement_problem_says_what_is_wrong_with_the_path(
-        #[case] problem: PlacementProblem,
-        #[case] text: &str,
-    ) {
+    fn formats_placement_problem_messages(#[case] problem: PlacementProblem, #[case] text: &str) {
         assert_eq!(problem.to_string(), text);
     }
 
@@ -521,12 +432,22 @@ mod tests {
         Errors::from(Error::OutDir).combine(Errors::from(Error::OutDir)),
         "OUT_DIR is not set, run from a build script"
     )]
-    fn errors_show_a_line_each_with_the_reason(#[case] errors: Errors, #[case] text: &str) {
+    fn formats_error_chains_and_deduplicates(#[case] errors: Errors, #[case] text: &str) {
         assert_eq!((errors.to_string(), format!("{errors:?}")), (text.to_owned(), text.to_owned()));
     }
 
     #[test]
-    fn distinct_preserves_first_seen_order() {
+    fn preserves_error_order_in_iterator() {
+        let paths = ["b", "a", "b"].map(std::path::Path::new);
+        let errors =
+            NonEmptyVec::try_from_iter(paths.map(|link| Error::Symlink { link: link.into() }))
+                .unwrap();
+
+        assert!(Errors::from(errors).iter().map(Error::diagnostic_path).eq(paths.map(Some)));
+    }
+
+    #[test]
+    fn deduplicates_displayed_lines_by_first_appearance() {
         let link = |name: &str| Errors::from(Error::Symlink { link: name.into() });
         let errors = link("b")
             .combine(link("a"))
@@ -545,7 +466,7 @@ mod tests {
     #[case::all_equal(1)]
     #[case::many_repeats(1_000)]
     #[case::all_distinct(2_000)]
-    fn deduplicates_two_thousand_errors_preserving_order(#[case] unique: usize) {
+    fn deduplicates_large_error_batches(#[case] unique: usize) {
         let link = |idx: usize| Error::Symlink { link: format!("link-{:04}", idx % unique).into() };
         let first = link(0);
         let rest = (1..2_000).map(link).collect();

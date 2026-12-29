@@ -1,26 +1,30 @@
 //! Module specifier resolution from `package.json`.
 
-use serde_json::Value;
 use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
-use sofi_types::exports::{BROWSER, reverse_export};
+use sofi_types::{
+    exports::{BROWSER, ExportNode, reverse_export},
+    package_json::PackageJson,
+};
 
 /// `elements` with each module path turned into an import specifier: the
 /// package `name`, the `customElements` directory and the module path, mapped
 /// through `exports` when an entry matches; unchanged without a `name`.
-pub(crate) fn with_specifiers(elements: Vec<Element>, package_json: &Value) -> Vec<Element> {
-    let Some(name) = package_json.get("name").and_then(Value::as_str) else {
+pub(crate) fn with_specifiers(elements: Vec<Element>, package_json: &PackageJson) -> Vec<Element> {
+    let Some(name) = &package_json.name else {
         return elements;
     };
     let dir = package_json
-        .get("customElements")
-        .and_then(Value::as_str)
+        .custom_elements
+        .as_deref()
         .and_then(|path| path.trim_start_matches("./").rsplit_once('/'))
         .map(|(dir, _)| dir);
     elements
         .into_iter()
-        .map(|element| match specifier(&element.module, name, dir, package_json) {
-            Some(module) => Element { module, ..element },
-            None => element,
+        .map(|element| {
+            match specifier(&element.module, name.as_str(), dir, package_json.exports.as_ref()) {
+                Some(module) => Element { module, ..element },
+                None => element,
+            }
         })
         .collect()
 }
@@ -31,7 +35,7 @@ fn specifier(
     module: &Module,
     name: &str,
     dir: Option<&str>,
-    package_json: &Value,
+    exports: Option<&ExportNode>,
 ) -> Option<Module> {
     let Module::Path(module) = module else {
         return None;
@@ -39,9 +43,7 @@ fn specifier(
     let module = module.as_str().trim_start_matches("./");
     let path = prefixed_path(module, dir);
     let path = javascript_path(&path);
-    let export = package_json
-        .get("exports")
-        .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER));
+    let export = exports.and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER));
     let specifier = match export.as_deref() {
         Some(".") => ModuleSpecifier::root(name),
         Some(subpath) => ModuleSpecifier::new(name, subpath.strip_prefix("./")?),
@@ -81,6 +83,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
     use sofi_codegen::ir::{Element, Module, ModulePath};
+    use sofi_types::package_json::PackageJson;
 
     use crate::model::specifier::with_specifiers;
 
@@ -129,13 +132,12 @@ mod tests {
         #[case] exports: Option<serde_json::Value>,
         #[case] expected: &str,
     ) {
-        let mut package_json = json!({
-            "name": "@acme/ui",
-            "customElements": "./dist/custom-elements.json"
-        });
-        if let Some(exports) = exports {
-            package_json["exports"] = exports;
-        }
+        let package_json = PackageJson {
+            name: Some("@acme/ui".parse().unwrap()),
+            custom_elements: Some("./dist/custom-elements.json".into()),
+            exports: exports.map(|value| serde_json::from_value(value).unwrap()),
+            ..PackageJson::default()
+        };
         let mapped = with_specifiers(vec![element_with_path(module_path)], &package_json);
         assert_eq!(mapped[0].module.as_str(), expected);
     }

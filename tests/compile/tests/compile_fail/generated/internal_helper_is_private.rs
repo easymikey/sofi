@@ -1,5 +1,5 @@
 // `__sofi_*` helpers cannot be used outside the generated file.
-use sofi_compile_tests::for_html::scripts_dialog;
+use sofi_compile_tests::for_maud::scripts_dialog;
 
 mod user {
     struct Nothing;

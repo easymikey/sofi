@@ -5,14 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(feature = "pretty")]
-use sofi_codegen::engine::Link;
-use sofi_types::{
-    codegen::{Error, Errors, Input},
-    reconcile::FeatureTable,
-};
+use sofi_types::codegen::{Error, Errors, Input};
 
-use crate::plan::placement::{Codegen, HeaderFormat, PlacementMetadata, Warnings, WritePlan};
+use crate::plan::placement::{Codegen, Warnings, WritePlan};
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -22,10 +17,7 @@ pub(in crate::plan) fn run_in(
     out: Result<PathBuf, Error>,
     stdout: &mut impl Write,
 ) -> Result<(), Errors> {
-    #[cfg(feature = "pretty")]
-    let placements = plan.generate_placements(HeaderFormat::Included, |dir| Link::Include(dir));
-    #[cfg(not(feature = "pretty"))]
-    let placements = plan.generate_placements(HeaderFormat::Included);
+    let placements = plan.generate_placements();
     let manifests = placements.manifests.clone();
     let root = out.as_ref().ok().cloned();
     let write_plan = match placements.plan_writes(out) {
@@ -99,7 +91,7 @@ fn rerun_lines(
 fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
     if let Input::Absent { path } = input {
         return Some(
-            sofi_fs::absent_watch_path(path, out)
+            crate::files::watch::absent_watch_path(path, out)
                 .map_err(|source| Error::Write { path: out.into(), source }),
         );
     }
@@ -107,72 +99,13 @@ fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
     Some(Ok(path.clone()))
 }
 
-/// What a build script says of each placement: diagnostics and missing features.
 fn notes(write_plan: &WritePlan) -> Vec<String> {
-    #[cfg(feature = "packages")]
-    let manifest = (!write_plan.output.features.is_empty())
-        .then(|| crate::build_host::env_path("CARGO_MANIFEST_DIR"))
-        .flatten()
-        .and_then(|root| crate::files::read::text(&root.join("Cargo.toml")).ok());
-    #[cfg(feature = "packages")]
-    let satisfied = satisfied_features(&write_plan.output.features, manifest.as_deref());
-    #[cfg(not(feature = "packages"))]
-    let satisfied = BTreeSet::new();
     write_plan
-        .placements
+        .output
+        .diagnostics
         .iter()
-        .flat_map(|placement| placement_notes(write_plan, placement, &satisfied))
+        .map(|(manifest, diagnostic)| format!("{}: {diagnostic}", manifest.display()))
         .collect()
-}
-
-#[cfg(feature = "packages")]
-fn satisfied_features<'a>(
-    required: &'a std::collections::BTreeMap<String, Vec<String>>,
-    manifest: Option<&str>,
-) -> BTreeSet<&'a str> {
-    // A malformed or unavailable manifest must not hide a hint or fail generation.
-    let doc = manifest.and_then(|text| text.parse::<toml_edit::DocumentMut>().ok());
-    let Some(features) =
-        doc.as_ref().and_then(|doc| doc.get("features")).and_then(toml_edit::Item::as_table_like)
-    else {
-        return BTreeSet::new();
-    };
-    required
-        .iter()
-        .filter_map(|(name, dependencies)| {
-            let array = features.get(name)?.as_array()?;
-            let listed =
-                array.iter().map(toml_edit::Value::as_str).collect::<Option<BTreeSet<_>>>()?;
-            dependencies.iter().all(|dep| listed.contains(dep.as_str())).then_some(name.as_str())
-        })
-        .collect()
-}
-
-fn placement_notes(
-    write_plan: &WritePlan,
-    placement: &PlacementMetadata,
-    satisfied: &BTreeSet<&str>,
-) -> Vec<String> {
-    let warnings = placement
-        .diagnostics()
-        .map(|diagnostic| format!("{}: {diagnostic}", placement.manifest().display()));
-    let features = placement
-        .feature_table()
-        .and_then(|table| feature_hint(&write_plan.dir_of(placement), table, satisfied));
-    warnings.chain(features).collect()
-}
-
-fn feature_hint(dir: &Path, table: &FeatureTable, satisfied: &BTreeSet<&str>) -> Option<String> {
-    let missing = FeatureTable::from_map(
-        table
-            .as_map()
-            .iter()
-            .filter(|(name, _)| !satisfied.contains(name.as_str()))
-            .map(|(name, deps)| (name.clone(), deps.clone()))
-            .collect(),
-    );
-    (!missing.is_empty())
-        .then(|| format!("add to Cargo.toml for the features of {}:\n{missing}", dir.display()))
 }
 
 /// `cargo::warning=` for every one of `notes`.
@@ -217,18 +150,12 @@ mod tests {
         path::{Path, PathBuf},
     };
 
-    use sofi_types::{
-        codegen::{Error, Input},
-        reconcile::FeatureTable,
-    };
-
-    #[cfg(feature = "packages")]
-    use crate::plan::build_script::{feature_hint, satisfied_features, warnings};
+    use crate::maud;
     use crate::plan::{
         build_script::{FailingWriter, print_all, rerun_lines, run_in, warning_lines},
-        elements::html,
         placement::{Codegen, Warnings},
     };
+    use sofi_types::codegen::{Error, Input};
 
     #[test]
     fn a_failed_print_is_a_stdout_error() {
@@ -294,7 +221,7 @@ mod tests {
 
     #[test]
     fn without_out_dir_nothing_is_printed() {
-        let plan = Codegen::file("a.rs", html::Elements::new("a.json"));
+        let plan = Codegen::file("a.rs", maud::Elements::new("a.json"));
         let result = run_in(&plan, Err(Error::OutDir), &mut FailingWriter)
             .map_err(|errors| errors.to_string());
         assert!(
@@ -308,8 +235,8 @@ mod tests {
     #[test]
     fn quiet_propagates_associatively_with_an_empty_identity() {
         let empty = Codegen::from([]);
-        let plain = Codegen::file("a.rs", html::Elements::new("a.json"));
-        let quiet = Codegen::file("b.rs", html::Elements::new("b.json")).quiet();
+        let plain = Codegen::file("a.rs", maud::Elements::new("a.json"));
+        let quiet = Codegen::file("b.rs", maud::Elements::new("b.json")).quiet();
         let combine = |a: &Codegen, b: &Codegen| Codegen::from([a.clone(), b.clone()]);
         assert_eq!(combine(&plain, &empty).warnings, Warnings::Emit);
         assert_eq!(combine(&empty, &plain).warnings, Warnings::Emit);
@@ -324,16 +251,25 @@ mod tests {
     #[test]
     fn quiet_keeps_unwatchable_path_warnings_and_errors() {
         let out = tempfile::tempdir().unwrap();
-        let plan = Codegen::file("a.rs", html::Elements::new("bad\npath.json")).quiet();
+        let plan = Codegen::file("a.rs", maud::Elements::new("bad\npath.json")).quiet();
         let mut lines = Vec::new();
-        assert!(run_in(&plan, Ok(out.path().to_owned()), &mut lines).is_err());
+        let errors: Vec<_> =
+            run_in(&plan, Ok(out.path().to_owned()), &mut lines).unwrap_err().into_iter().collect();
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [Error::Read { path, source }]
+                    if path == Path::new("bad\npath.json")
+                        && source.kind() == std::io::ErrorKind::NotFound
+            ),
+            "{errors:?}"
+        );
         assert_eq!(
             lines,
             b"cargo::warning=not watched, the path has a line break: \"bad\\npath.json\"\n"
         );
     }
 
-    #[cfg(feature = "pretty")]
     fn run(plan: &Codegen) -> String {
         let out = tempfile::tempdir().unwrap();
         let mut lines = Vec::new();
@@ -341,12 +277,10 @@ mod tests {
         String::from_utf8(lines).unwrap()
     }
 
-    #[cfg(feature = "pretty")]
     #[test]
-    fn quiet_keeps_watches_but_skips_diagnostics_and_hints() {
-        let plan = Codegen::features("ui", html::Elements::new("../../tests/fixtures/button.json"));
+    fn quiet_keeps_watches_but_skips_diagnostics() {
+        let plan = Codegen::file("ui.rs", maud::Elements::new("../../tests/fixtures/button.json"));
         let verbose = run(&plan);
-        assert!(verbose.contains("cargo::warning=add to Cargo.toml"));
         assert!(verbose.contains("HTMLFormElement"));
         let quiet = run(&plan.quiet());
         assert!(quiet.contains("cargo::rerun-if-changed=../../tests/fixtures/button.json"));
@@ -357,51 +291,6 @@ mod tests {
                 .lines()
                 .filter(|line| line.starts_with("cargo::rerun-if-changed="))
                 .collect::<Vec<_>>()
-        );
-    }
-
-    #[cfg(feature = "packages")]
-    fn feature_lines(text: Option<&str>) -> String {
-        let table = FeatureTable::from_map(std::collections::BTreeMap::from([
-            ("x-a".to_owned(), vec!["x-b".to_owned(), "x-c".to_owned()]),
-            ("x-b".to_owned(), vec![]),
-            ("x-c".to_owned(), vec![]),
-        ]));
-        let satisfied = satisfied_features(table.as_map(), text);
-        feature_hint(Path::new("ui"), &table, &satisfied)
-            .map(|hint| warnings(&hint))
-            .unwrap_or_default()
-    }
-
-    #[cfg(feature = "packages")]
-    #[test]
-    fn feature_hints_require_all_dependencies_but_allow_extra_entries() {
-        assert_eq!(
-            feature_lines(Some("[features]\nx-a=['x-c','extra','x-b']\nx-b=[]\nx-c=[]")),
-            ""
-        );
-        assert_eq!(
-            feature_lines(Some("[features]\nx-a=['x-b']\nx-b=[]")),
-            "cargo::warning=add to Cargo.toml for the features of ui:\n\
-             cargo::warning=[features]\n\
-             cargo::warning=\"x-a\" = [\"x-b\", \"x-c\"]\n\
-             cargo::warning=\"x-c\" = []\n"
-        );
-        let full = feature_lines(None);
-        assert!(full.contains("cargo::warning=\"x-b\" = []"));
-        assert_eq!(feature_lines(Some("[features]\nx-b=['bad'")), full);
-        assert_eq!(feature_lines(Some("[features]\nx-b=false")), full);
-    }
-
-    #[test]
-    fn features_print_the_table_to_add() {
-        let features = FeatureTable::from_map(std::collections::BTreeMap::from([(
-            "sl-button".to_owned(),
-            vec!["sl-icon".to_owned()],
-        )]));
-        assert_eq!(
-            warning_lines(&[features.to_string()]),
-            "cargo::warning=[features]\ncargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
         );
     }
 }

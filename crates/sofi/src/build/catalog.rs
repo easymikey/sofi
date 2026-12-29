@@ -2,11 +2,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sofi_core::codegen::Backend;
 use sofi_types::element::TagName;
 
 use crate::{
     build::{
+        bundle::PackageRegistry,
         error::BuildError,
         project::{Library, Project},
     },
@@ -18,7 +18,6 @@ use crate::{
 #[derive(Serialize, Deserialize)]
 pub(in crate::build) struct Component {
     tag: TagName,
-    original: TagName,
     builder: Option<String>,
     variant: String,
     module: EntrySpecifier,
@@ -34,28 +33,24 @@ impl Component {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct EntrySpecifier(String);
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-pub(in crate::build) struct Selected {
-    tag: TagName,
-    module: EntrySpecifier,
-}
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(in crate::build) struct Selected(TagName, EntrySpecifier);
 
 impl Selected {
-    pub(in crate::build) fn module(&self) -> &str {
-        &self.module.0
+    #[cfg(test)]
+    fn tag(&self) -> &TagName {
+        &self.0
     }
-}
 
-// Keep the persisted state readable by older builds: [tag, module].
-impl Serialize for Selected {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        (&self.tag, &self.module).serialize(serializer)
+    pub(in crate::build) fn module(&self) -> &str {
+        &self.1.0
     }
 }
 
 pub(in crate::build) struct Bindings {
     pub components: Vec<Component>,
     pub modules: BTreeMap<String, String>,
+    pub schemas: Vec<String>,
 }
 
 pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
@@ -72,12 +67,12 @@ pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> B
         frontier = frontier
             .into_iter()
             .flat_map(|tag| dependencies(&by_tag, tag))
-            .filter(|dep| tags.record(*dep))
+            .filter(|dep| crate::record(&mut tags, *dep))
             .collect();
     }
     rows.iter()
         .filter(|row| tags.contains(&row.tag))
-        .map(|row| Selected { tag: row.tag.clone(), module: row.module.clone() })
+        .map(|row| Selected(row.tag.clone(), row.module.clone()))
         .collect()
 }
 
@@ -95,81 +90,61 @@ pub(in crate::build) fn unknown_warning(
     rows: &[Component],
     mentions: &UsedMentions,
 ) -> Option<String> {
-    let known: BTreeSet<_> =
-        rows.iter().flat_map(|row| [row.tag.as_str(), row.original.as_str()]).collect();
+    let known: BTreeSet<_> = rows.iter().map(|row| row.tag.as_str()).collect();
     let unknown = mentions
         .markup_tags()
         .iter()
-        .filter(|tag| !known.contains(tag.as_str()))
+        .filter(|tag| !known.contains(tag.as_str()) && !is_local_component_tag(tag))
         .map(|tag| format!("<{tag}>"))
         .collect::<Vec<_>>();
     (!unknown.is_empty()).then(|| format!("no components selected; unknown custom tags: {}. Check the tag spelling and the libraries configured in Sofi.", unknown.join(", ")))
 }
 
-fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
-    row.builder.as_ref().is_some_and(|builder| {
-        mentions.matches(row.tag.as_str(), builder, &row.variant)
-            || mentions.tags().contains(row.original.as_str())
-    })
+fn is_local_component_tag(tag: &str) -> bool {
+    tag.strip_prefix("kit-").is_some_and(|rest| !rest.is_empty())
+        || has_compound_local_marker(tag, "-kit-")
+        || has_compound_local_marker(tag, "-ui-")
 }
 
-type Generator =
-    fn(&Library, &Project, Option<&Cache>) -> Result<(Vec<Component>, String), BuildError>;
-
-fn generator(backend: Backend) -> Result<Generator, BuildError> {
-    let generate: Option<Generator> = match backend {
-        Backend::Html => Some(library::<sofi_codegen::Html>),
-        #[cfg(feature = "maud")]
-        Backend::Maud => Some(library::<sofi_codegen::TypedMaud>),
-        #[cfg(not(feature = "maud"))]
-        Backend::Maud => None,
-        #[cfg(feature = "askama")]
-        Backend::Askama => Some(library::<sofi_codegen::Askama>),
-        #[cfg(not(feature = "askama"))]
-        Backend::Askama => None,
-        #[cfg(feature = "leptos")]
-        Backend::Leptos => Some(library::<sofi_codegen::Leptos>),
-        #[cfg(not(feature = "leptos"))]
-        Backend::Leptos => None,
-        #[cfg(feature = "dioxus")]
-        Backend::Dioxus => Some(library::<sofi_codegen::Dioxus>),
-        #[cfg(not(feature = "dioxus"))]
-        Backend::Dioxus => None,
+fn has_compound_local_marker(tag: &str, marker: &str) -> bool {
+    let Some((prefix, component)) = tag.split_once(marker) else {
+        return false;
     };
-    generate.ok_or_else(|| missing_backend_feature(backend.name()))
+    !prefix.is_empty()
+        && !prefix.starts_with('-')
+        && !prefix.ends_with('-')
+        && !prefix.contains("--")
+        && !component.is_empty()
+        && !component.starts_with('-')
 }
 
-fn missing_backend_feature(name: &str) -> BuildError {
-    BuildError::InvalidInput(format!(
-        "backend '{name}' requires the '{name}' Cargo feature; enable it on sofi in [build-dependencies]"
-    ))
-}
-
-// A previous build may have had generators that are unavailable in this one.
-pub(in crate::build) fn validate_backends(project: &Project) -> Result<(), BuildError> {
-    std::iter::once(project.backend)
-        .chain(project.libs.iter().map(|lib| lib.settings.backend))
-        .try_for_each(|backend| generator(backend).map(|_| ()))
+fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
+    row.builder
+        .as_ref()
+        .is_some_and(|builder| mentions.matches(row.tag.as_str(), builder, &row.variant))
 }
 
 pub(in crate::build) fn generate(
     project: &Project,
     cache: Option<&Cache>,
+    registry: &PackageRegistry,
 ) -> Result<Bindings, BuildError> {
     let mut modules = BTreeMap::new();
-    let rows = project
+    let (rows, schemas) = project
         .libs
         .iter()
-        .map(|lib| {
-            let generate = generator(lib.settings.backend)?;
-            let (rows, code) = generate(lib, project, cache)?;
+        .filter_map(|lib| {
+            library(lib, project, cache, registry).transpose().map(|result| (lib, result))
+        })
+        .map(|(lib, result)| {
+            let (rows, code) = result?;
             let package = lib.name.as_str().trim_start_matches('@');
             let name = sofi_core::config::rust_name(&format!("lib_{package}"));
-            add_module(&mut modules, name, code)?;
-            Ok::<_, BuildError>(rows)
+            add_module(&mut modules, name.clone(), code)?;
+            Ok::<_, BuildError>((rows, name))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Bindings { modules, components: rows.into_iter().flatten().collect() })
+        .collect::<Result<(Vec<_>, Vec<_>), _>>()?;
+    Ok(Bindings { modules, schemas, components: rows.into_iter().flatten().collect() })
 }
 
 fn add_module(
@@ -188,21 +163,23 @@ fn add_module(
     }
 }
 
-fn library<B: sofi_codegen::Backend + Default>(
+fn library(
     lib: &Library,
     project: &Project,
     cache: Option<&Cache>,
-) -> Result<(Vec<Component>, String), BuildError> {
-    let elements =
-        crate::build::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
-            .pins(project.pins.clone())
-            .cache(cache.cloned());
+    registry: &PackageRegistry,
+) -> Result<Option<(Vec<Component>, String)>, BuildError> {
+    let elements = crate::build::configured_elements(Elements::new(&lib.manifest), &lib.settings)
+        .package_registry(registry)
+        .pins(project.pins.clone())
+        .cache(cache.cloned());
     elements
         .bundle_source(
-            #[cfg(feature = "maud")]
             project.data_attributes.as_ref(),
+            lib.policy,
+            crate::plan::elements::Target { version: project.maud, scope: lib.name.as_str() },
         )
-        .map(|generated| catalog(generated, lib.bundle.as_deref()))
+        .map(|generated| generated.map(|source| catalog(source, lib.bundle.as_deref())))
         .map_err(|source| BuildError::Codegen {
             manifest: lib.manifest.clone(),
             source: Box::new(source),
@@ -221,7 +198,6 @@ fn catalog(generated: BundleSource, bundle: Option<&str>) -> (Vec<Component>, St
                 names.map(|(builder, variant)| (Some(builder), variant)).unwrap_or_default();
             Component {
                 tag: element.tag,
-                original: element.manifest_tag,
                 builder,
                 variant,
                 module: EntrySpecifier(
@@ -250,7 +226,6 @@ mod selection_tests {
     fn duplicate_tags_contribute_all_modules_and_dependencies() {
         let row = |tag: &str, module: &str, dependency: &str| Component {
             tag: tag.parse().unwrap(),
-            original: tag.parse().unwrap(),
             builder: (module == "one").then(|| "Panel".to_owned()),
             variant: String::new(),
             module: EntrySpecifier(module.to_owned()),

@@ -1,11 +1,15 @@
 //! Verify a tarball before staging its regular files in the package cache.
 
+use core::num::{NonZeroU64, NonZeroUsize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::{
-    io::{self, ErrorKind, Read},
+    fs::File,
+    io::{self, ErrorKind, Read, Seek as _, Write as _},
     path::{Component, Path, PathBuf},
 };
 
-use sha2::{Digest as _, Sha256, Sha384, Sha512};
+use graviola::hashing::{Hash as _, HashContext, Sha256, Sha384, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
     fetch::{self, RegistryError},
@@ -13,31 +17,47 @@ use sofi_core::{
     integrity::{Algorithm, Integrity},
 };
 
-use crate::shell::{download_error, filesystem::chmod};
+use crate::shell::download_error;
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
-const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_UNPACKED_BYTES: NonZeroU64 = NonZeroU64::MIN.saturating_add(2 * 1024 * 1024 * 1024 - 1);
 
 /// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
-const MAX_ENTRIES: usize = 100_000;
+const MAX_ENTRIES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(100_000 - 1);
 
 /// Derive the cache key and verify the download from the same pin. A complete
 /// cache hit needs neither the registry lookup nor the download.
-pub(in crate::shell) fn store(
+pub(in crate::shell) fn store<R: Read>(
     cache: &Cache,
     package: &fetch::Package,
-    download: impl FnOnce() -> Result<Vec<u8>, fetch::Error>,
+    download: impl FnOnce() -> Result<R, fetch::Error>,
 ) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
     let integrity = &package.integrity;
     let dir = cache.package(integrity);
     if dir.exists() {
         return Ok((dir, fetch::FetchStatus::Cached));
     }
-    let bytes = download()?;
-    matches_integrity(&bytes, integrity)
-        .then_some(())
-        .ok_or_else(|| download_error(package, RegistryError::Mismatch))?;
-    dir.store(|destination| unpack(&bytes, destination, MAX_UNPACKED_BYTES, MAX_ENTRIES))
+    let mut body = download()?;
+    let mut archive = match integrity.algorithm() {
+        Algorithm::Sha256 => verify(&mut body, integrity, Sha256::new()),
+        Algorithm::Sha384 => verify(&mut body, integrity, Sha384::new()),
+        Algorithm::Sha512 => verify(&mut body, integrity, Sha512::new()),
+    }
+    .map_err(|error| match error {
+        VerifyError::Download(source) => download_error(
+            package,
+            RegistryError::NoAnswer {
+                name: package.id.name.clone(),
+                registry: package.registry.url.clone(),
+                cause: Cause(source.to_string()),
+            },
+        ),
+        VerifyError::Mismatch => download_error(package, RegistryError::Mismatch),
+        VerifyError::Store(source) => {
+            fetch::Error::Store { path: dir.path().to_owned(), cause: Cause(source.to_string()) }
+        }
+    })?;
+    dir.store(|destination| unpack(&mut archive, destination, MAX_UNPACKED_BYTES, MAX_ENTRIES))
         .map_err(|error| unpack_error(package, dir.path(), &error))?;
     Ok((dir, fetch::FetchStatus::Downloaded))
 }
@@ -46,9 +66,10 @@ pub(in crate::shell) fn store(
 /// a stream that is not gzip or tar, or ends early, is the archive's fault,
 /// anything else the cache's.
 fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fetch::Error {
-    let (kind, cause) = (error.kind(), Cause::from(error));
+    let (kind, cause) = (error.kind(), Cause(error.to_string()));
     let unreadable =
-        matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
+        matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof)
+            || (kind == ErrorKind::Other && error.raw_os_error().is_none());
     if unreadable {
         download_error(package, RegistryError::Archive { name: package.id.name.clone(), cause })
     } else {
@@ -56,29 +77,62 @@ fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fet
     }
 }
 
-/// Whether `bytes` has the digest of `integrity`, hashed with its algorithm.
-fn matches_integrity(bytes: &[u8], integrity: &Integrity) -> bool {
-    let matches = |digest: &[u8]| digest == integrity.digest();
-    match integrity.algorithm() {
-        Algorithm::Sha256 => matches(&Sha256::digest(bytes)),
-        Algorithm::Sha384 => matches(&Sha384::digest(bytes)),
-        Algorithm::Sha512 => matches(&Sha512::digest(bytes)),
+#[derive(Debug, thiserror::Error)]
+enum VerifyError {
+    #[error("cannot read the tarball")]
+    Download(#[source] io::Error),
+    #[error("cannot stage the tarball")]
+    Store(#[source] io::Error),
+    #[error("tarball integrity mismatch")]
+    Mismatch,
+}
+
+// Do not decompress unverified content or hold entire tarballs in memory.
+fn verify(
+    body: &mut dyn Read,
+    integrity: &Integrity,
+    mut hash: impl HashContext,
+) -> Result<File, VerifyError> {
+    let mut file = tempfile::tempfile().map_err(VerifyError::Store)?;
+    let mut buffer = [0; 16 * 1024];
+    while let Some(len) = NonZeroUsize::new(body.read(&mut buffer).map_err(VerifyError::Download)?)
+    {
+        let chunk = buffer
+            .get(..len.get())
+            .ok_or_else(|| VerifyError::Download(ErrorKind::InvalidData.into()))?;
+        hash.update(chunk);
+        file.write_all(chunk).map_err(VerifyError::Store)?;
     }
+    if !hash.finish().ct_equal(integrity.digest()) {
+        return Err(VerifyError::Mismatch);
+    }
+    file.rewind().map_err(VerifyError::Store)?;
+    Ok(file)
 }
 
 /// Extracts regular files below `destination`, stripping their leading `package/`.
 /// Limits the decompressed byte count and the number of entries independently.
-fn unpack(bytes: &[u8], destination: &Path, max_bytes: u64, max_entries: usize) -> io::Result<()> {
+fn unpack(
+    bytes: &mut dyn Read,
+    destination: &Path,
+    max_bytes: NonZeroU64,
+    max_entries: NonZeroUsize,
+) -> io::Result<()> {
     std::fs::create_dir_all(destination)?;
-    tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes))
-        .entries()?
-        .enumerate()
-        .try_for_each(|(index, entry)| {
-            extract(
-                (index < max_entries).then_some(entry).ok_or(ErrorKind::InvalidData)??,
-                destination,
-            )
-        })
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes.get()));
+    archive.entries()?.enumerate().try_for_each(|(index, entry)| {
+        extract(
+            (index < max_entries.get()).then_some(entry).ok_or(ErrorKind::InvalidData)??,
+            destination,
+        )
+    })?;
+    // tar accepts EOF between entries. Only the decoder can tell whether
+    // reaching the byte limit there hid another entry.
+    let limited = archive.into_inner();
+    if limited.limit() == 0 && limited.into_inner().read(&mut [0])? != 0 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 /// Writes `entry` under `destination` when it is a regular file with a safe path, as
@@ -88,48 +142,43 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, destination: &Path) -> io::Resu
     let path: PathBuf = entry.path()?.components().skip(1).collect();
     let safe = !path.as_os_str().is_empty()
         && path.components().all(|part| matches!(part, Component::Normal(_)));
-    let target = destination.join(&path);
-    if safe && entry.header().entry_type().is_file() {
-        let mode = match entry.header().mode()? & 0o111 {
-            0 => 0o644,
-            _ => 0o755,
-        };
-        target
-            .parent()
-            .map(std::fs::create_dir_all)
-            .unwrap_or(Ok(()))
-            .and_then(|()| entry.unpack(&target).map(drop))
-            .and_then(|()| chmod(&target, mode))
-    } else {
-        Ok(())
+    if !safe || !entry.header().entry_type().is_file() {
+        return Ok(());
     }
+    let target = destination.join(path);
+    std::fs::create_dir_all(target.parent().ok_or(ErrorKind::InvalidInput)?)?;
+    #[cfg(unix)]
+    let mode = if entry.header().mode()? & 0o111 == 0 { 0o644 } else { 0o755 };
+    entry.unpack(&target)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    mod transfer;
+
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
     use std::{
         io::{self, ErrorKind},
+        num::{NonZeroU64, NonZeroUsize},
         path::Path,
     };
 
     use data_encoding::BASE64;
+    use graviola::hashing::{Hash as _, Sha512};
     use rstest::rstest;
-    use sha2::{Digest as _, Sha512};
     use sofi::Cache;
-    use sofi_core::{
-        exchange::{InCache, PackumentMap},
-        fetch::{self, RegistryError},
-    };
+    use sofi_core::fetch::{self, RegistryError};
 
     use crate::shell::{
         TINY_INTEGRITY,
         archive::{MAX_ENTRIES, MAX_UNPACKED_BYTES, store, unpack, unpack_error},
         chain,
         http::HttpPool,
-        registry::{self, in_cache},
-        tiny,
+        registry, tiny,
     };
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.
@@ -146,17 +195,20 @@ mod tests {
         let package = fetch::Package { integrity: sri.parse().unwrap(), ..tiny("") };
         let expected = cache.package(&package.integrity);
         // A different but still unpackable archive must never reach staging.
-        let mismatch = store(&cache, &package, || Ok([TINY, b"extra"].concat()));
+        let mismatch = store(&cache, &package, || Ok(io::Cursor::new([TINY, b"extra"].concat())));
         assert!(matches!(
             mismatch,
             Err(fetch::Error::Download { source: RegistryError::Mismatch, .. })
         ));
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 
-        let (tiny, status) = store(&cache, &package, || Ok(TINY.to_vec())).unwrap();
+        let (tiny, status) = store(&cache, &package, || Ok(TINY)).unwrap();
         assert_eq!(status, fetch::FetchStatus::Downloaded);
         assert_eq!(tiny.path(), expected.path());
-        let (_, hit) = store(&cache, &package, || panic!("cache hit downloaded again")).unwrap();
+        let (_, hit) = store(&cache, &package, || -> Result<&[u8], _> {
+            panic!("cache hit downloaded again")
+        })
+        .unwrap();
         assert_eq!(hit, fetch::FetchStatus::Cached);
         let dir = tiny.path();
         assert_eq!(
@@ -213,6 +265,7 @@ mod tests {
 
     /// `header` with the permission bits `mode`.
     // `mut` because tar's setters take `&mut self`.
+    #[cfg(unix)]
     fn with_mode(mut header: tar::Header, mode: u32) -> tar::Header {
         header.set_mode(mode);
         header.set_cksum();
@@ -231,7 +284,6 @@ mod tests {
 
     #[test]
     fn no_tarball_entry_lands_outside_the_package() {
-        // given a tarball that climbs out with `..` and through a symlink
         let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
@@ -244,27 +296,74 @@ mod tests {
         ])
         .unwrap();
 
-        // when it is unpacked
-        unpack(&bytes, &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
+        unpack(&mut bytes.as_slice(), &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
 
-        // then only the plain file lands, and only inside the package
         assert!(!tmp.path().join("x.js").exists());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
         assert!(!std::fs::symlink_metadata(into.join("link")).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(into.join("ok.js")).unwrap(), "fine");
     }
 
+    #[rstest]
+    #[case::before_second_file(1024)]
+    #[case::before_end_marker(2048)]
+    fn tar_byte_limit_between_entries_does_not_publish_a_partial_package(#[case] limit: u64) {
+        let tmp = tempfile::tempdir().unwrap();
+        let package = tiny("");
+        let dir = Cache::new(tmp.path()).package(&package.integrity);
+        let bytes = tarball(&[
+            ("package/package.json", None, b"{}"),
+            ("package/index.js", None, b"export {}"),
+        ])
+        .unwrap();
+
+        // The manifest occupies a 512-byte header and one padded block.
+        let result = dir.store(|into| {
+            unpack(&mut bytes.as_slice(), into, NonZeroU64::new(limit).unwrap(), MAX_ENTRIES)
+        });
+
+        assert!(!dir.exists());
+        assert!(matches!(
+            unpack_error(&package, dir.path(), &result.unwrap_err()),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
+    }
+
+    #[test]
+    fn tar_byte_limit_accepts_real_eof_on_the_last_record_boundary() {
+        use std::io::Write as _;
+
+        // tar accepts EOF without end markers. Exercise the decoder probe,
+        // not an early stop at the first zero header.
+        let header = raw_header(tar::Header::new_gnu(), ("package/index.js", None, b"")).unwrap();
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(header.as_bytes()).unwrap();
+        let bytes = gzip.finish().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+
+        unpack(&mut bytes.as_slice(), tmp.path(), NonZeroU64::new(512).unwrap(), MAX_ENTRIES)
+            .unwrap();
+
+        assert_eq!(std::fs::read(tmp.path().join("index.js")).unwrap(), b"");
+    }
+
     #[test]
     fn a_tarball_that_unpacks_past_the_limit_fails() {
-        // given a small gzip of a file larger than the limit
         let tmp = tempfile::tempdir().unwrap();
         let bytes = tarball(&[("package/big.js", None, &[b'x'; 4096])]).unwrap();
 
-        // when it is unpacked with a limit below that size
-        let result = unpack(&bytes, &tmp.path().join("big@1.0.0"), 1024, MAX_ENTRIES);
+        let error = unpack(
+            &mut bytes.as_slice(),
+            &tmp.path().join("big@1.0.0"),
+            NonZeroU64::new(1024).unwrap(),
+            MAX_ENTRIES,
+        )
+        .unwrap_err();
 
-        // then it fails
-        assert!(result.is_err());
+        assert!(matches!(
+            unpack_error(&tiny(""), tmp.path(), &error),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
     }
 
     #[test]
@@ -278,8 +377,13 @@ mod tests {
         ])
         .unwrap();
 
-        let error =
-            unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap_err();
+        let error = unpack(
+            &mut bytes.as_slice(),
+            &tmp.path().join("many@1.0.0"),
+            MAX_UNPACKED_BYTES,
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap_err();
 
         assert!(matches!(
             unpack_error(&package, tmp.path(), &error),
@@ -288,11 +392,18 @@ mod tests {
     }
 
     #[test]
-    fn a_tarball_at_the_cap_unpacks() {
+    fn tar_byte_limit_accepts_the_complete_archive_at_both_caps() {
         let tmp = tempfile::tempdir().unwrap();
         let bytes = tarball(&[("package/a.js", None, b"a"), ("package/b.js", None, b"b")]).unwrap();
 
-        unpack(&bytes, &tmp.path().join("two@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap();
+        // Two headers, two padded payloads and two zero blocks.
+        unpack(
+            &mut bytes.as_slice(),
+            &tmp.path().join("two@1.0.0"),
+            NonZeroU64::new(6 * 512).unwrap(),
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap();
 
         assert!(tmp.path().join("two@1.0.0/b.js").is_file());
     }
@@ -320,7 +431,7 @@ mod tests {
             .unwrap();
         let into = tmp.path().join("modes@1.0.0");
 
-        unpack(&bytes, &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
+        unpack(&mut bytes.as_slice(), &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
 
         let mode = std::fs::metadata(into.join("a.js")).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, kept);
@@ -357,7 +468,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
         let bytes = tarball(&[("package/index.js", None, b"export {}")]).unwrap();
-        let sri = format!("sha512-{}", BASE64.encode(&Sha512::digest(&bytes)));
+        let sri = format!("sha512-{}", BASE64.encode(Sha512::hash(&bytes).as_ref()));
         let integrity = sri.parse().unwrap();
         let registry = sofi_test_common::serve_registry(move |base, path, _| match path {
             "/tiny" => (
@@ -372,9 +483,8 @@ mod tests {
             _ => ("404 Not Found", Vec::new()),
         })
         .unwrap();
-        let package = fetch::Package { integrity, ..tiny(&format!("registry={registry}")) };
-        let result =
-            registry::fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
+        let package = fetch::Package { integrity, ..tiny(&format!("registry = \"{registry}\"")) };
+        let result = registry::fetch(&HttpPool::new(), &cache, &package, None);
         assert!(
             matches!(
                 result,
@@ -382,23 +492,21 @@ mod tests {
             ),
             "{result:?}"
         );
-        assert_eq!(in_cache(Some(&cache), &package.integrity), InCache::Absent);
+        assert!(!cache.package(&package.integrity).exists());
         let dir = cache.package(&package.integrity);
         assert_eq!(std::fs::read_dir(dir.path().parent().unwrap()).unwrap().count(), 0);
     }
 
     #[test]
     fn bytes_that_are_not_gzip_are_an_unreadable_archive() {
-        // given a cache and bytes that are no gzip
         let tmp = tempfile::tempdir().unwrap();
         let package = tiny("");
         let dir = Cache::new(tmp.path()).package(&package.integrity);
 
-        // when they are unpacked into it
-        let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED_BYTES, MAX_ENTRIES);
+        let unpacks =
+            |into: &Path| unpack(&mut &b"not a tarball"[..], into, MAX_UNPACKED_BYTES, MAX_ENTRIES);
         let error = dir.store(unpacks).unwrap_err();
 
-        // then the failure is the archive's, not the cache's
         assert!(matches!(
             unpack_error(&package, dir.path(), &error),
             fetch::Error::Download { source: RegistryError::Archive { .. }, .. }

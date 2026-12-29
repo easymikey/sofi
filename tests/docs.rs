@@ -5,23 +5,31 @@ mod tests {
 
     #[test]
     fn documents_sections_and_deprecations() {
-        let code =
-            crate::support::code(&sofi::html::Elements::new("fixtures/docs.json").meta(true));
+        let code = crate::support::code(&sofi::maud::Elements::new("fixtures/docs.json"));
+        let file = syn::parse_file(&code).unwrap();
+        let docs = element_docs(&file, "XOld");
         let missing: Vec<&str> = [
             "/// Short.\n///\n/// Long.\n///\n/// # Slots\n///\n/// - `icon`: An icon.\n",
             "/// # Events\n///\n/// - `x-go`: Goes.\n",
             "/// # CSS custom properties\n///\n/// - `--x-gap`: Gap.\n",
             "/// # CSS parts\n///\n/// - `base`: Base.\n",
-            "/// # Methods\n///\n/// - `focus`: Focuses.\n#[deprecated(note = \"Use x-new.\")]\n",
-            "#[deprecated]\n    pub fn size(self, size: impl OptStr) -> Self",
-            "#[deprecated(note = \"Use x-old.\")]\n    Base,",
+            "/// # Methods\n///\n/// - `focus`: Focuses.",
         ]
         .into_iter()
-        .filter(|expected| !code.contains(expected))
+        .filter(|expected| !docs.contains(expected))
         .collect();
-        assert_eq!(missing, Vec::<&str>::new(), "missing in\n{code}");
+        assert_eq!(missing, Vec::<&str>::new(), "missing in\n{docs}");
         assert!(!code.contains("secret"));
-        assert!(!code.contains("#[deprecated]\n    pub fn mode"));
+        let deprecated = [
+            quote::quote!(#[deprecated(note = "Use x-new.")]),
+            quote::quote!(#[deprecated] pub fn size(self, size: impl OptStr) -> Self),
+            quote::quote!(
+                #[deprecated(note = "Use x-old.")]
+                Base,
+            ),
+        ];
+        assert!(deprecated.iter().all(|tokens| code.contains(&tokens.to_string())));
+        assert!(!code.contains(&quote::quote!(#[deprecated] pub fn mode).to_string()));
     }
 
     /// The generated element's doc lines, as rustdoc reads them.
@@ -36,19 +44,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
         fixture::write(&path, manifest.to_string()).unwrap();
-        let code = sofi::Elements::<sofi::Html>::new(path).generate().unwrap().to_string();
-        let file = syn::parse_file(&code).unwrap();
+        let code = sofi::maud::Elements::new(path).generate().unwrap().to_string();
+        element_docs(&syn::parse_file(&code).unwrap(), "XDoc")
+    }
+
+    fn element_docs(file: &syn::File, name: &str) -> String {
         let element = file
             .items
             .iter()
             .filter_map(|item| syn::parse2::<syn::ItemStruct>(quote::quote!(#item)).ok())
-            .find(|item| item.ident == "XDoc")
+            .find(|item| item.ident == name)
             .unwrap();
         element.attrs.iter().filter_map(doc_line).collect::<Vec<_>>().join("\n")
     }
 
     /// `/// text` for the `#[doc = "text"]` attribute.
     fn doc_line(attribute: &syn::Attribute) -> Option<String> {
+        attribute.path().is_ident("doc").then_some(())?;
         let value = &attribute.meta.require_name_value().ok()?.value;
         let text: syn::LitStr = syn::parse2(quote::quote!(#value)).ok()?;
         Some(format!("///{}", text.value()))
@@ -77,34 +89,16 @@ mod tests {
         insta::assert_snapshot!(name, emitted(description));
     }
 
-    #[cfg(all(feature = "maud", feature = "leptos", feature = "dioxus"))]
-    #[test]
-    fn no_backend_writes_a_rust_fence_from_manifest_text() {
-        let fences = [
-            crate::support::fixture_code::<sofi::Html>("hostile-names"),
-            crate::support::fixture_code::<sofi::maud::Maud>("hostile-names"),
-            crate::support::fixture_code::<sofi::leptos::Leptos>("hostile-names"),
-            crate::support::fixture_code::<sofi::dioxus::Dioxus>("hostile-names"),
-        ]
-        .map(|code| rust_fences(&code));
-        assert_eq!(fences, [0; 4]);
-    }
-
-    /// The doc lines of `code` that open a `rust` fence.
-    #[cfg(all(feature = "maud", feature = "leptos", feature = "dioxus"))]
-    fn rust_fences(code: &str) -> usize {
-        code.lines().filter(|line| line.trim_start().starts_with("/// ```rust")).count()
-    }
-
     #[rstest]
     #[case::descriptions("hostile-docs")]
     #[case::names("hostile-names")]
     fn manifest_text_runs_no_doctest(#[case] fixture: &str) {
-        let code = crate::support::fixture_code::<sofi::Html>(fixture);
+        let code = crate::support::fixture_code(fixture);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("lib.rs");
         fixture::write(&file, code).unwrap();
-        let output = fixture::doctests("hostile", &file).unwrap();
+        let output =
+            crate::support::with_maud(fixture::doctests("hostile", &file)).output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(output.status.success(), "{text}\n{}", String::from_utf8(output.stderr).unwrap());
         assert!(text.contains("running 0 tests"), "{text}");

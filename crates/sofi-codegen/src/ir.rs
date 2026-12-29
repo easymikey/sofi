@@ -1,14 +1,7 @@
-//! Prepared elements shared by the renderers.
+//! Prepared element, module, style, and event records shared by all renderers.
 //!
-//! Build one [`Element`] per selected tag. Supply inherited members in their
-//! final order, keeping the first occurrence of each name, and resolve imports
-//! and type references before rendering. This module neither reads a manifest
-//! nor interprets a package's exports. An unresolved [`Module::Path`] can still
-//! be rendered when package metadata is unavailable.
-//!
-//! Use [`TagName`] and [`MarkupName`] for names written directly to markup.
-//! Use [`CssCustomProperty::new`] for untrusted CSS names. The records hold
-//! prepared inputs: renderers do not revalidate the caller's choices.
+//! Callers resolve inheritance, type references, and validated [`TagName`], [`MarkupName`],
+//! and [`CssCustomProperty`] inputs before rendering.
 
 mod markup;
 mod property;
@@ -22,30 +15,22 @@ pub use value::{
     ValueKind, ValueType,
 };
 
-/// Describes one custom element after selection, inheritance and renaming.
-///
-/// Rust names derive from [`Self::manifest_tag`]. Renaming changes only the
-/// tag used on the page and the references in [`Self::dependency_tags`].
+/// Describes one custom element after selection and inheritance.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::element::InvalidTagName;
-/// # fn main() -> Result<(), InvalidTagName> {
-/// use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
-/// let module = Module::Specifier(ModuleSpecifier::new("kit", "panel.js"));
-/// let mut panel = Element::new("x-panel".parse()?, module);
-/// panel.tag = "app-panel".parse()?;
-/// assert_eq!(panel.manifest_tag.as_str(), "x-panel");
+/// # use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
+/// # fn main() -> Result<(), sofi_types::element::InvalidTagName> {
+/// let panel = Element::new("x-panel".parse()?, Module::Specifier(ModuleSpecifier::new("kit", "panel.js")));
+/// assert_eq!(panel.tag.as_str(), "x-panel");
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Element {
-    /// The tag as written on the page.
+    /// The manifest tag used for rendering and Rust naming.
     pub tag: TagName,
-    /// The original tag, before any rename.
-    pub manifest_tag: TagName,
     /// The short description.
     pub summary: Option<String>,
     /// The full description.
@@ -73,7 +58,7 @@ pub struct Element {
 }
 
 impl Element {
-    /// Creates an unrenamed element without members or slots.
+    /// Creates an element without members or slots.
     ///
     /// # Examples
     ///
@@ -83,14 +68,13 @@ impl Element {
     /// use sofi_codegen::ir::{Element, Module, ModulePath, Slot};
     /// let module = Module::Path(ModulePath::new("./card.js"));
     /// let card = Element { slots: vec![Slot::Default], ..Element::new("x-card".parse()?, module) };
-    /// assert_eq!(card.tag, card.manifest_tag);
+    /// assert_eq!(card.tag.as_str(), "x-card");
     /// # Ok(())
     /// # }
     /// ```
     #[must_use]
     pub fn new(tag: TagName, module: Module) -> Self {
         Self {
-            manifest_tag: tag.clone(),
             tag,
             summary: None,
             description: None,
@@ -236,6 +220,19 @@ impl ModuleSpecifier {
     #[must_use]
     pub fn root(package: &str) -> Self {
         Self(package.to_owned())
+    }
+
+    /// Borrows the import specifier as a string slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_codegen::ir::ModuleSpecifier;
+    /// assert_eq!(ModuleSpecifier::root("@acme/ui").as_str(), "@acme/ui");
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

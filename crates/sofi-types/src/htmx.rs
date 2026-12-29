@@ -1,11 +1,13 @@
-//! Validated htmx swap specifications shared by the template macro and application code.
+//! Validated htmx specifications shared by the template macro and application code.
+mod interval;
+pub mod values;
+
 use alloc::borrow::Cow;
+#[cfg(not(any(feature = "model", test)))]
+use alloc::string::String;
 use core::{fmt, str::FromStr};
 
-/// Represents an `hx-swap` style with optional modifiers, or modifiers alone.
-///
-/// Checks style and modifier names and requires nonempty modifier values.
-/// Modifier payloads such as selectors and durations are not interpreted.
+/// Holds a validated `hx-swap` style with optional modifiers, or modifiers alone.
 ///
 /// # Examples
 ///
@@ -41,15 +43,33 @@ pub enum InvalidHxSwap {
     UnknownModifier,
     /// A known modifier lacks a colon or a nonempty value.
     MissingModifierValue,
+    /// A `swap` or `settle` value is not a decimal htmx interval.
+    InvalidInterval,
+    /// A boolean modifier is neither `true` nor `false`.
+    InvalidBoolean,
+    /// A `scroll` or `show` target is empty or the direction is invalid.
+    InvalidScroll,
 }
 
 impl fmt::Display for InvalidHxSwap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(
-            "use one of innerHTML, outerHTML, textContent, beforebegin, afterbegin, \
-             beforeend, afterend, delete, none with optional modifiers (swap:, settle:, \
-             show:, scroll:, transition:, ignoreTitle:, focus-scroll:)",
-        )
+        const USAGE: &str = "use one of innerHTML, outerHTML, textContent, beforebegin, afterbegin, \
+            beforeend, afterend, delete, none with optional modifiers (swap:, settle:, \
+            show:, scroll:, transition:, ignoreTitle:, focus-scroll:)";
+        const INTERVAL: &str = "use a nonnegative decimal for swap: or settle: \
+            (e.g. 100, 50ms, 0.5s or 1m)";
+        const BOOLEAN: &str = "use true or false for transition:, ignoreTitle: or focus-scroll:";
+        const SCROLL: &str = "use top or bottom for scroll: or show:, optionally with a target \
+            (e.g. show:#card:top), or use show:none";
+        const MISSING: &str = "supply a value immediately after the modifier colon (e.g. swap:1s)";
+        f.write_str(match self {
+            Self::InvalidInterval => INTERVAL,
+            Self::InvalidBoolean => BOOLEAN,
+            Self::InvalidScroll => SCROLL,
+            Self::MissingModifierValue => MISSING,
+            Self::UnexpectedStyle => "put a single swap style before any modifiers",
+            Self::Empty | Self::UnknownStyle | Self::UnknownModifier => USAGE,
+        })
     }
 }
 impl core::error::Error for InvalidHxSwap {}
@@ -102,13 +122,26 @@ impl HxSwap {
             Err(error) => Err(error),
         }
     }
-}
 
-impl fmt::Display for HxSwap {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+    /// Returns the validated `hx-swap` specification.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::htmx::{HxSwap, InvalidHxSwap};
+    /// # fn main() -> Result<(), InvalidHxSwap> {
+    /// let swap = HxSwap::from_static("innerHTML swap:1s")?;
+    /// assert_eq!(swap.as_str(), "innerHTML swap:1s");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
+
+impl_str_newtype!(@display HxSwap);
 impl FromStr for HxSwap {
     type Err = InvalidHxSwap;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -132,24 +165,39 @@ impl TryFrom<String> for HxSwap {
 
 const fn validate(value: &str) -> Result<(), InvalidHxSwap> {
     let mut input = value.as_bytes();
-    let mut first = true;
+    let mut role = WordRole::StyleOrModifier;
     while let Some((name, rest)) = next_name(input) {
-        let next = match name {
-            b"swap" | b"settle" | b"show" | b"scroll" | b"transition" | b"ignoreTitle"
-            | b"focus-scroll" => skip_modifier_value(rest),
-            _ if matches!(rest, [b':', ..]) => Err(InvalidHxSwap::UnknownModifier),
-            _ if first && is_style(name) => Ok(rest),
-            _ if first => Err(InvalidHxSwap::UnknownStyle),
-            _ if is_style(name) => Err(InvalidHxSwap::UnexpectedStyle),
-            _ => Err(InvalidHxSwap::UnknownModifier),
-        };
-        input = match next {
+        input = match validate_word(name, rest, role) {
             Ok(tail) => tail,
             Err(error) => return Err(error),
         };
-        first = false;
+        role = WordRole::Modifier;
     }
-    if first { Err(InvalidHxSwap::Empty) } else { Ok(()) }
+    match role {
+        WordRole::StyleOrModifier => Err(InvalidHxSwap::Empty),
+        WordRole::Modifier => Ok(()),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WordRole {
+    StyleOrModifier,
+    Modifier,
+}
+
+#[derive(Clone, Copy)]
+enum TokenStop {
+    WhitespaceOnly,
+    ColonOrWhitespace,
+}
+
+impl TokenStop {
+    const fn matches(self, byte: u8) -> bool {
+        match self {
+            Self::WhitespaceOnly => false,
+            Self::ColonOrWhitespace => byte == b':',
+        }
+    }
 }
 
 const fn is_style(name: &[u8]) -> bool {
@@ -167,36 +215,79 @@ const fn is_style(name: &[u8]) -> bool {
     )
 }
 
-const fn skip_modifier_value(input: &[u8]) -> Result<&[u8], InvalidHxSwap> {
-    let [b':', value @ ..] = input else { return Err(InvalidHxSwap::MissingModifierValue) };
-    let mut tail = value;
-    while let [_, rest @ ..] = tail
-        && strip_whitespace(tail).is_none()
-    {
-        tail = rest;
+const fn non_modifier_outcome<'a>(
+    name: &[u8],
+    rest: &'a [u8],
+    role: WordRole,
+) -> Result<&'a [u8], InvalidHxSwap> {
+    if matches!(rest, [b':', ..]) {
+        return Err(InvalidHxSwap::UnknownModifier);
     }
-    if tail.len() == value.len() {
-        return Err(InvalidHxSwap::MissingModifierValue);
+    match (role, is_style(name)) {
+        (WordRole::StyleOrModifier, true) => Ok(rest),
+        (WordRole::StyleOrModifier, false) => Err(InvalidHxSwap::UnknownStyle),
+        (WordRole::Modifier, true) => Err(InvalidHxSwap::UnexpectedStyle),
+        (WordRole::Modifier, false) => Err(InvalidHxSwap::UnknownModifier),
     }
-    Ok(tail)
+}
+
+const fn validate_word<'a>(
+    name: &[u8],
+    rest: &'a [u8],
+    role: WordRole,
+) -> Result<&'a [u8], InvalidHxSwap> {
+    let (payload, tail): (&[u8], _) = match rest {
+        [b':', value @ ..] => split_token(value, TokenStop::WhitespaceOnly),
+        _ => (&[], rest),
+    };
+    let (valid, error) = match name {
+        b"swap" | b"settle" => (interval::valid(payload), InvalidHxSwap::InvalidInterval),
+        b"transition" | b"ignoreTitle" | b"focus-scroll" => {
+            (matches!(payload, b"true" | b"false"), InvalidHxSwap::InvalidBoolean)
+        }
+        b"show" if matches!(payload, b"none") => return Ok(tail),
+        b"scroll" | b"show" => (valid_scroll(payload), InvalidHxSwap::InvalidScroll),
+        _ => return non_modifier_outcome(name, rest, role),
+    };
+    if payload.is_empty() {
+        Err(InvalidHxSwap::MissingModifierValue)
+    } else if valid {
+        Ok(tail)
+    } else {
+        Err(error)
+    }
+}
+
+const fn valid_scroll(value: &[u8]) -> bool {
+    // Only the final colon separates the direction; selectors can contain pseudo-classes.
+    match value {
+        b"top" | b"bottom" => true,
+        [target @ .., b':', b't', b'o', b'p']
+        | [target @ .., b':', b'b', b'o', b't', b't', b'o', b'm'] => !target.is_empty(),
+        _ => false,
+    }
 }
 
 const fn next_name(mut input: &[u8]) -> Option<(&[u8], &[u8])> {
     while let Some(rest) = strip_whitespace(input) {
         input = rest;
     }
-    if input.is_empty() {
-        return None;
-    }
+    if input.is_empty() { None } else { Some(split_token(input, TokenStop::ColonOrWhitespace)) }
+}
+
+const fn split_token(input: &[u8], stop: TokenStop) -> (&[u8], &[u8]) {
     let mut tail = input;
     while let [byte, rest @ ..] = tail
-        && *byte != b':'
+        && !stop.matches(*byte)
         && strip_whitespace(tail).is_none()
     {
         tail = rest;
     }
-    let Some(len) = input.len().checked_sub(tail.len()) else { return None };
-    input.split_at_checked(len)
+    let Some(len) = input.len().checked_sub(tail.len()) else { return (&[], tail) };
+    match input.split_at_checked(len) {
+        Some(parts) => parts,
+        None => (&[], tail),
+    }
 }
 
 // Match the UTF-8 encodings of Unicode White_Space because str::split_whitespace is not const.
@@ -220,6 +311,12 @@ mod tests {
 
     #[rstest]
     #[case::text_content("textContent")]
+    #[case::booleans("transition:true ignoreTitle:false focus-scroll:true")]
+    #[case::intervals("swap:0 settle:1.5m")]
+    #[case::fraction("swap:.5s settle:0.25ms")]
+    #[case::directions("show:top scroll:bottom")]
+    #[case::no_show("outerHTML show:none")]
+    #[case::targets("scroll:window:top show::is(#card,.item):first-child:bottom")]
     #[case::opaque_selector("show:#card:top swap:1s")]
     #[case::whitespace("\touterHTML\u{a0}show:#項目:top\u{2003}settle:5ms\n")]
     fn preserves_swap_specifications(#[case] value: &'static str) {
@@ -235,6 +332,18 @@ mod tests {
     #[case::missing_colon("textContent swap", InvalidHxSwap::MissingModifierValue)]
     #[case::empty_modifier("swap:", InvalidHxSwap::MissingModifierValue)]
     #[case::separated_value("textContent show: top", InvalidHxSwap::MissingModifierValue)]
+    #[case::nonnumeric("outerHTML swap:banana", InvalidHxSwap::InvalidInterval)]
+    #[case::unknown_unit("settle:1min", InvalidHxSwap::InvalidInterval)]
+    #[case::missing_number("swap:ms", InvalidHxSwap::InvalidInterval)]
+    #[case::negative("swap:-1s", InvalidHxSwap::InvalidInterval)]
+    #[case::malformed_decimal("settle:1.2.3s", InvalidHxSwap::InvalidInterval)]
+    #[case::transition("transition:yes", InvalidHxSwap::InvalidBoolean)]
+    #[case::title("ignoreTitle:1", InvalidHxSwap::InvalidBoolean)]
+    #[case::focus("focus-scroll:False", InvalidHxSwap::InvalidBoolean)]
+    #[case::empty_target("show::top", InvalidHxSwap::InvalidScroll)]
+    #[case::missing_direction("scroll:#card:", InvalidHxSwap::InvalidScroll)]
+    #[case::unknown_direction("show:window:left", InvalidHxSwap::InvalidScroll)]
+    #[case::scroll_none("scroll:none", InvalidHxSwap::InvalidScroll)]
     #[case::multiple_styles("none outerHTML", InvalidHxSwap::UnexpectedStyle)]
     #[case::misplaced_style("swap:1s\u{2003}textContent", InvalidHxSwap::UnexpectedStyle)]
     #[case::style_as_modifier("none:1s", InvalidHxSwap::UnknownModifier)]

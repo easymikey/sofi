@@ -2,7 +2,7 @@
 mod tests {
     use std::{fs, path::Path};
 
-    use toml_edit::DocumentMut;
+    use toml::Value;
 
     fn read_repo_file(relative: &str) -> String {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -30,9 +30,9 @@ mod tests {
 
     #[test]
     fn binstall_metadata_matches_release_workflow() {
-        let cli_manifest: DocumentMut =
-            read_repo_file("crates/sofi-cli/Cargo.toml").parse().unwrap();
-        let root_manifest: DocumentMut = read_repo_file("Cargo.toml").parse().unwrap();
+        let cli_manifest: Value =
+            toml::from_str(&read_repo_file("crates/sofi-cli/Cargo.toml")).unwrap();
+        let root_manifest: Value = toml::from_str(&read_repo_file("Cargo.toml")).unwrap();
         let release_workflow = read_repo_file(".github/workflows/release.yml");
 
         let repo = root_manifest["workspace"]["package"]["repository"].as_str().unwrap();

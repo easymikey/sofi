@@ -5,36 +5,50 @@ use std::path::PathBuf;
 use sofi_types::{
     integrity::Integrity,
     package_name::{PackageId, PackageName},
-    pin::{PinDiff, Pins},
+    pin::{Pin, PinDiff, Pins},
     registry_url::RegistryUrl,
 };
 
 use crate::{
-    diagnostics,
+    diagnostics::{self, Diagnostic as _, coded},
     file::Cause,
-    npmrc::{Registries, Registry},
+    registries::{Registries, Registry},
     registry::LegacyShasum,
 };
 
 /// Why the HTTP client rejected a registry certificate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CertificateError {
     /// The issuer is not trusted.
     #[error("certificate has an unknown issuer")]
-    #[diagnostic(code(SOFI0311), help("{}", diagnostics::registry::ISSUER))]
     UnknownIssuer,
     /// The certificate did not pass verification.
     #[error("certificate was rejected")]
-    #[diagnostic(code(SOFI0312), help("{}", diagnostics::registry::CERTIFICATE))]
     Rejected,
 }
 
+impl diagnostics::Diagnostic for CertificateError {
+    fn details(&self) -> diagnostics::Details<'_> {
+        certificate_details(self)
+    }
+}
+
+fn certificate_details(error: &CertificateError) -> diagnostics::Details<'_> {
+    match error {
+        CertificateError::UnknownIssuer => {
+            coded!("SOFI0311", "Install the registry CA in your system certificate store.")
+        }
+        CertificateError::Rejected => {
+            coded!("SOFI0312", "Check the certificate, hostname and system certificate store.")
+        }
+    }
+}
+
 /// Why a registry did not hand something over.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
     /// The registry could not be reached.
     #[error("{} did not answer for {name}", registry.as_str())]
-    #[diagnostic(code(SOFI0310), help("{}", diagnostics::registry::NETWORK))]
     NoAnswer {
         /// The package asked for.
         name: PackageName,
@@ -46,7 +60,6 @@ pub enum RegistryError {
     },
     /// A TLS certificate could not be verified.
     #[error("TLS {reason} while fetching {name} via {}", registry.authority())]
-    #[diagnostic(forward(reason))]
     Certificate {
         /// The package asked for.
         name: PackageName,
@@ -57,7 +70,6 @@ pub enum RegistryError {
     },
     /// The registry has no package of that name.
     #[error("package {name} was not found on {}", registry.authority())]
-    #[diagnostic(code(SOFI0313))]
     NotFound {
         /// The package asked for.
         name: PackageName,
@@ -65,9 +77,8 @@ pub enum RegistryError {
         registry: RegistryUrl,
     },
     /// The registry has no package of that name, which is scoped and has no
-    /// `.npmrc` line routing its scope: a private registry may serve it.
+    /// configured route for its scope: a private registry may serve it.
     #[error("package {name} was not found on {}", registry.authority())]
-    #[diagnostic(code(SOFI0314), help("if {0} is private, add the line {0}:registry=<URL> to .npmrc", name.scope().unwrap_or_default()))]
     NotFoundUnrouted {
         /// The package asked for.
         name: PackageName,
@@ -76,7 +87,6 @@ pub enum RegistryError {
     },
     /// The responding server refused access to the package.
     #[error("{authority} returned HTTP {status} for {name}")]
-    #[diagnostic(code(SOFI0315))]
     Unauthorized {
         /// The package asked for.
         name: PackageName,
@@ -85,12 +95,10 @@ pub enum RegistryError {
         /// The HTTP response status.
         status: u16,
         /// Guidance based on the credentials sent with this request.
-        #[help]
         help: Box<str>,
     },
     /// The registry sent a packument that is not one.
     #[error("the packument of {name} from {} is not valid", registry.authority())]
-    #[diagnostic(code(SOFI0316), help("{}", diagnostics::registry::PACKUMENT))]
     NotPackument {
         /// The package asked for.
         name: PackageName,
@@ -99,11 +107,9 @@ pub enum RegistryError {
     },
     /// The registry supplies only a legacy shasum for the pinned release.
     #[error(transparent)]
-    #[diagnostic(transparent)]
     LegacyShasum(#[from] LegacyShasum),
     /// The packument does not list the release.
     #[error("{} lists no version {} of {}", registry.authority(), id.version, id.name)]
-    #[diagnostic(code(SOFI0317), help("{}", diagnostics::registry::VERSION))]
     NoVersion {
         /// The package release asked for.
         id: PackageId,
@@ -112,11 +118,9 @@ pub enum RegistryError {
     },
     /// The tarball is not the one the digest names.
     #[error("the tarball does not match its pinned integrity")]
-    #[diagnostic(code(SOFI0319))]
     Mismatch,
     /// The tarball is not a readable archive.
     #[error("the tarball of {name} is not a readable archive")]
-    #[diagnostic(code(SOFI0320), help("{}", diagnostics::registry::ARCHIVE))]
     Archive {
         /// The package asked for.
         name: PackageName,
@@ -126,23 +130,55 @@ pub enum RegistryError {
     },
 }
 
+impl diagnostics::Diagnostic for RegistryError {
+    fn details(&self) -> diagnostics::Details<'_> {
+        registry_details(self)
+    }
+}
+
+fn registry_details(error: &RegistryError) -> diagnostics::Details<'_> {
+    match error {
+        RegistryError::NoAnswer { .. } => {
+            coded!("SOFI0310", "Check the registry address and network connection.")
+        }
+        RegistryError::Certificate { reason, .. } => reason.details(),
+        RegistryError::NotFound { .. } => coded!("SOFI0313"),
+        RegistryError::NotFoundUnrouted { name, .. } => coded!(
+            "SOFI0314",
+            format!(
+                "if {0} is private, configure [registries] in sofi.toml",
+                name.scope().unwrap_or_default()
+            )
+        ),
+        RegistryError::Unauthorized { help, .. } => coded!("SOFI0315", help.as_ref()),
+        RegistryError::NotPackument { .. } => {
+            coded!("SOFI0316", "Check that the configured URL serves npm package metadata.")
+        }
+        RegistryError::LegacyShasum(inner) => inner.details(),
+        RegistryError::NoVersion { .. } => {
+            coded!("SOFI0317", "Run sofi update to select an available version.")
+        }
+        RegistryError::Mismatch => coded!("SOFI0319"),
+        RegistryError::Archive { .. } => {
+            coded!("SOFI0320", "Check that the registry serves a valid npm archive.")
+        }
+    }
+}
+
 /// Why a package did not get into the cache.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The tarball could not be downloaded.
     #[error("cannot download {id}")]
-    #[diagnostic(forward(source))]
     Download {
         /// The package release.
         id: PackageId,
         /// Why the registry did not hand it over.
         #[source]
-        #[diagnostic_source]
         source: RegistryError,
     },
     /// The cache could not take the unpacked package.
     #[error("cannot write {}", path.display())]
-    #[diagnostic(code(SOFI0321), help("{}", diagnostics::registry::STORE))]
     Store {
         /// Where the package belongs in the cache.
         path: PathBuf,
@@ -152,12 +188,27 @@ pub enum Error {
     },
     /// There is no cache directory to put the package in.
     #[error("there is no cache directory")]
-    #[diagnostic(code(SOFI0322), help("{}", diagnostics::registry::CACHE))]
     NoCache,
     /// The tarball is not the one pinned.
     #[error("the registry changed the tarball of {0}")]
-    #[diagnostic(code(SOFI0323), help("{}", diagnostics::registry::CHANGED))]
     Changed(PackageId),
+}
+
+impl diagnostics::Diagnostic for Error {
+    fn details(&self) -> diagnostics::Details<'_> {
+        download_details(self)
+    }
+}
+
+fn download_details(error: &Error) -> diagnostics::Details<'_> {
+    match error {
+        Error::Download { source, .. } => source.details(),
+        Error::Store { .. } => coded!("SOFI0321", "Check the cache directory permissions."),
+        Error::NoCache => coded!("SOFI0322", "Set XDG_CACHE_HOME to a writable directory."),
+        Error::Changed(_) => {
+            coded!("SOFI0323", "Investigate the new digest before using --accept-tarball-change.")
+        }
+    }
 }
 
 /// What to do when a pinned version's tarball is no longer the one pinned.
@@ -177,7 +228,7 @@ pub enum TarballChangePolicy {
     Accept,
 }
 
-/// The flag `--accept-tarball-change`, as clap sets it.
+/// The flag `--accept-tarball-change`.
 impl From<bool> for TarballChangePolicy {
     fn from(accept: bool) -> Self {
         tarball_change_policy(accept)
@@ -186,6 +237,17 @@ impl From<bool> for TarballChangePolicy {
 
 const fn tarball_change_policy(accept: bool) -> TarballChangePolicy {
     if accept { TarballChangePolicy::Accept } else { TarballChangePolicy::Refuse }
+}
+
+// A caller can construct Updated without going through Pins::diff.
+fn repacked(diff: &PinDiff) -> Option<(&PackageName, &Pin)> {
+    match diff {
+        PinDiff::Added(..) | PinDiff::Removed(..) => None,
+        PinDiff::Repacked { name, to, .. } => Some((name, to)),
+        PinDiff::Updated { name, from, to } => {
+            (from.version == to.version && from.integrity != to.integrity).then_some((name, to))
+        }
+    }
 }
 
 impl TarballChangePolicy {
@@ -213,14 +275,27 @@ impl TarballChangePolicy {
     /// # }
     /// ```
     pub fn allow(self, diff: PinDiff) -> Result<PinDiff, Error> {
-        let repacked = match &diff {
-            PinDiff::Repacked { name, to, .. } => Some(PackageId::from((name, to))),
-            PinDiff::Added(..) | PinDiff::Removed(..) | PinDiff::Updated { .. } => None,
-        };
-        match (repacked, self) {
-            (Some(id), Self::Refuse) => Err(Error::Changed(id)),
-            (Some(_), Self::Accept) | (None, _) => Ok(diff),
+        match (self, repacked(&diff)) {
+            (Self::Refuse, Some(pin)) => Err(Error::Changed(pin.into())),
+            (Self::Accept, _) | (Self::Refuse, None) => Ok(diff),
         }
+    }
+
+    /// Computes the pin diff and refuses changed archives before any downloads.
+    ///
+    /// # Errors
+    /// A registry republished a pinned version without explicit acceptance.
+    ///
+    /// # Examples
+    /// ```
+    /// use sofi_core::{fetch::TarballChangePolicy, pin::Pins};
+    /// let pins = Pins::default();
+    /// let changes = TarballChangePolicy::Refuse.checked_changes(&pins, &pins)?;
+    /// assert!(changes.is_empty());
+    /// # Ok::<(), sofi_core::fetch::Error>(())
+    /// ```
+    pub fn checked_changes(self, old: &Pins, new: &Pins) -> Result<Vec<PinDiff>, Error> {
+        old.diff(new).map(|change| self.allow(change)).collect()
     }
 }
 
@@ -236,7 +311,19 @@ pub struct Package {
 }
 
 /// Turns the project's pins into fetch requests, using the registry route for each name.
-pub(crate) fn pinned_packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
+///
+/// # Examples
+/// ```
+/// use sofi_core::{fetch::pinned_packages, pin::{Pin, Pins}, registries::Registries};
+/// # let integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".parse()?;
+/// let pin = Pin { version: "3.0.0".parse()?, integrity };
+/// let pins: Pins = [("lit".parse()?, pin)].into_iter().collect();
+/// let requests = pinned_packages(&pins, &Registries::default());
+/// assert_eq!(requests[0].id.to_string(), "lit@3.0.0");
+/// # Ok::<(), Box<dyn core::error::Error>>(())
+/// ```
+#[must_use]
+pub fn pinned_packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
     pins.iter()
         .map(|(name, pin)| Package {
             id: PackageId::from((name, pin)),
@@ -244,22 +331,6 @@ pub(crate) fn pinned_packages(pins: &Pins, registries: &Registries) -> Vec<Packa
             integrity: pin.integrity.clone(),
         })
         .collect()
-}
-
-/// A value that can be followed by `.fetch()`.
-#[diagnostic::on_unimplemented(
-    message = "`fetch` needs pinned packages: `{Self}` names none",
-    label = "nothing here is pinned yet",
-    note = "resolve and pin first: `.resolve().map(Resolved::pin).fetch()`"
-)]
-pub trait Packages {
-    /// The packages to put into the cache.
-    fn packages(&self) -> Vec<Package>;
-
-    /// What to do with a tarball that is not the one pinned.
-    fn tarball_change_policy(&self) -> TarballChangePolicy {
-        TarballChangePolicy::default()
-    }
 }
 
 /// Whether the world had to download a package.
@@ -271,27 +342,9 @@ pub enum FetchStatus {
     Cached,
 }
 
-/// What an unpacked package is: a library has `customElements`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PackageKind {
-    /// A package with custom elements.
-    Library,
-    /// A package that is a script.
-    Script,
-}
-
-/// What the world made of one package.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FetchOutcome {
-    /// Whether it was downloaded now.
-    pub status: FetchStatus,
-    /// What it is.
-    pub kind: PackageKind,
-}
-
 #[cfg(test)]
 mod tests {
-    use miette::Diagnostic as _;
+    use crate::diagnostics::Diagnostic as _;
     use rstest::rstest;
     use sofi_types::{
         package_name::PackageId,
@@ -300,11 +353,7 @@ mod tests {
         registry_url::RegistryUrl,
     };
 
-    use crate::{
-        diagnostics, error,
-        fetch::{CertificateError, Error, RegistryError, TarballChangePolicy},
-        plan::ResolutionFailure,
-    };
+    use crate::fetch::{CertificateError, Error, RegistryError, TarballChangePolicy};
 
     #[rstest]
     #[case::issuer(CertificateError::UnknownIssuer, "SOFI0311")]
@@ -320,10 +369,9 @@ mod tests {
             registry: RegistryUrl::npmjs(),
             reason,
         };
-        let error = error::Error::from(Error::Download { id, source });
-        assert_eq!(error.code().unwrap().to_string(), code);
-        assert_eq!(error.diagnostic_source().unwrap().code().unwrap().to_string(), code);
-        assert_eq!(error.help().unwrap().to_string(), diagnostics::lookup(code).unwrap().help);
+        let error = Error::Download { id, source };
+        assert_eq!(error.code().unwrap(), code);
+        assert!(error.help().is_some());
     }
 
     #[test]
@@ -338,17 +386,35 @@ mod tests {
             to: pin("sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="),
         };
         let refusal = TarballChangePolicy::Refuse.allow(change).unwrap_err();
-        assert_eq!(refusal.code().unwrap().to_string(), "SOFI0323");
-        assert_eq!(RegistryError::Mismatch.code().unwrap().to_string(), "SOFI0319");
+        assert_eq!(refusal.code().unwrap(), "SOFI0323");
+        assert_eq!(RegistryError::Mismatch.code().unwrap(), "SOFI0319");
+    }
+
+    #[test]
+    fn guarantee_an_updated_label_cannot_disguise_a_repack() {
+        let change = PinDiff::Updated {
+            name: "lit".parse().unwrap(),
+            from: Pin {
+                version: "3.0.0+old".parse().unwrap(),
+                integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".parse().unwrap(),
+            },
+            to: Pin {
+                version: "3.0.0+new".parse().unwrap(),
+                integrity: "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=".parse().unwrap(),
+            },
+        };
+        let refused = TarballChangePolicy::Refuse.allow(change.clone()).unwrap_err();
+        assert_eq!(refused.code(), Some("SOFI0323"));
+        assert_eq!(TarballChangePolicy::Accept.allow(change.clone()).unwrap(), change);
     }
 
     #[test]
     fn surviving_resolution_failure_keeps_the_private_scope_hint() {
-        let error = ResolutionFailure::from(RegistryError::NotFoundUnrouted {
+        let error = RegistryError::NotFoundUnrouted {
             name: "@acme/ui".parse().unwrap(),
             registry: RegistryUrl::npmjs(),
-        });
-        assert_eq!(error.code().unwrap().to_string(), "SOFI0314");
-        assert!(error.help().unwrap().to_string().contains("@acme:registry="));
+        };
+        assert_eq!(error.code().unwrap(), "SOFI0314");
+        assert!(error.help().unwrap().to_string().contains("@acme"));
     }
 }

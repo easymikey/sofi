@@ -14,7 +14,7 @@ mod tests {
             ),
         )
         .unwrap();
-        sofi::html::Elements::new(path).generate().unwrap()
+        sofi::maud::Elements::new(path).generate().unwrap()
     }
 
     fn whats(old: &GeneratedModule, new: &GeneratedModule) -> Vec<String> {
@@ -30,17 +30,17 @@ mod tests {
             }]
         }]}]});
         fixture::write(&path, manifest.to_string()).unwrap();
-        sofi::html::Elements::new(path).generate().unwrap()
+        sofi::maud::Elements::new(path).generate().unwrap()
     }
 
     #[test]
-    fn function_to_array_changes_both_property_signatures() {
-        let changes = whats(&with_property("() => void"), &with_property("Array<() => void>"));
+    fn a_type_change_affects_the_property_and_its_setter() {
+        let changes = whats(&with_property("number"), &with_property("boolean"));
         assert_eq!(
             changes,
             [
-                "property `callbacks` getter type `js_sys::Function` → `wasm_bindgen::JsValue`",
-                "property `callbacks` setter type `js_sys::Function` → `wasm_bindgen::JsValue`",
+                "property `callbacks` type `f64` → `bool`",
+                "property `callbacks` setter type `f64` → `bool`",
             ]
         );
     }
@@ -76,8 +76,48 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("custom-elements.json");
             fixture::write(&path, json).unwrap();
-            sofi::html::Elements::new(path).generate().unwrap()
+            sofi::maud::Elements::new(path).generate().unwrap()
         };
         assert_eq!(whats(&build(old_json), &build(new_json)), expected);
+    }
+
+    fn build_with_dts(detail_ty: &str, dts: &str) -> GeneratedModule {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({"modules":[{"path":"x.js","declarations":[{
+            "name":"X", "customElement":true, "tagName":"x-a", "events":[{
+                "name":"go", "type":{"text":detail_ty}
+            }]
+        }]}]});
+        let path = dir.path().join("custom-elements.json");
+        fixture::write(&path, manifest.to_string()).unwrap();
+        fixture::write(dir.path().join("x.d.ts"), dts).unwrap();
+        sofi::maud::Elements::new(path).generate().unwrap()
+    }
+
+    #[test]
+    fn event_detail_alias_resolution_drives_diff() {
+        let num_alias = build_with_dts("CustomEvent<Go>", "export type Go = number;");
+        let str_alias = build_with_dts("CustomEvent<Go>", "export type Go = string;");
+        let num_inline = build_with_dts("CustomEvent<number>", "");
+        let obj_num = build_with_dts("CustomEvent<Go>", "export type Go = { count: number };");
+        let obj_str = build_with_dts("CustomEvent<Go>", "export type Go = { count: string };");
+
+        assert_eq!(
+            sofi::diff::diff(&num_alias, &str_alias),
+            [sofi::diff::Change {
+                magnitude: sofi::diff::Magnitude::Major,
+                tag: "x-a".parse().unwrap(),
+                message: "event `go` detail type `f64` → `String`".to_owned(),
+            }]
+        );
+        assert_eq!(
+            sofi::diff::diff(&obj_num, &obj_str),
+            [sofi::diff::Change {
+                magnitude: sofi::diff::Magnitude::Major,
+                tag: "x-a".parse().unwrap(),
+                message: "event `go` detail type `Go` → `Go`".to_owned(),
+            }]
+        );
+        assert_eq!(sofi::diff::diff(&num_alias, &num_inline), Vec::new());
     }
 }

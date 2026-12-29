@@ -1,28 +1,13 @@
+fn public_struct_name(item: &syn::Item) -> Option<String> {
+    let syn::Item::Struct(item) = item else { return None };
+    matches!(item.vis, syn::Visibility::Public(_)).then(|| item.ident.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use quote::ToTokens;
     use rstest::rstest;
-    use sofi::{Diagnostic, Member, Unsupported, html::Elements};
-
-    /// The names of the public structs and enums in `code`, in order.
-    fn public_types(code: &str) -> Vec<String> {
-        syn::parse_file(code).unwrap().items.iter().filter_map(type_name).collect()
-    }
-
-    fn type_name(item: &syn::Item) -> Option<String> {
-        syn::parse2::<syn::ItemStruct>(item.to_token_stream())
-            .ok()
-            .filter(|parsed| matches!(parsed.vis, syn::Visibility::Public(_)))
-            .map(|parsed| parsed.ident.to_string())
-            .or_else(|| enum_name(item))
-    }
-
-    fn enum_name(item: &syn::Item) -> Option<String> {
-        syn::parse2::<syn::ItemEnum>(item.to_token_stream())
-            .ok()
-            .filter(|parsed| matches!(parsed.vis, syn::Visibility::Public(_)))
-            .map(|parsed| parsed.ident.to_string())
-    }
+    use sofi::{Diagnostic, Member, maud::Elements};
 
     /// The names of the `pub fn`s in the inherent `impl` blocks of `ty` in `code`.
     fn methods(code: &str, ty: &str) -> Vec<String> {
@@ -60,7 +45,7 @@ mod tests {
             mystery(),
         ]
     )]
-    #[case::unresolved_lists_no_property_html_ignores(
+    #[case::maud_reports_unresolved_attributes_but_not_property_only_types(
         "fixtures/unresolved.json",
         vec![mystery()]
     )]
@@ -72,16 +57,14 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "leptos")]
     #[rstest]
     #[case::unknown_default("x-default", vec![])]
-    #[case::unsupported_union("x-mixed", vec![(Member::Attribute, "input"), (Member::Property, "current")])]
+    #[case::unsupported_union("x-mixed", vec![(Member::Attribute, "input")])]
     fn generic_default_diagnostics(#[case] tag: &str, #[case] warnings: Vec<(Member, &str)>) {
-        let generated =
-            sofi::leptos::Elements::new("fixtures/generic-default/custom-elements.json")
-                .only([tag.parse().unwrap()])
-                .generate()
-                .unwrap();
+        let generated = Elements::new("fixtures/generic-default/custom-elements.json")
+            .only([tag.parse().unwrap()])
+            .generate()
+            .unwrap();
         let expected = warnings.into_iter().map(|(member, name)| Diagnostic::Unresolved {
             tag: tag.parse().unwrap(),
             member,
@@ -103,45 +86,14 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "leptos")]
-    fn settable() -> Diagnostic {
-        Diagnostic::Unresolved {
-            tag: "x-a".parse().unwrap(),
-            member: Member::Property,
-            name: "settable".to_owned(),
-            ty: "Settable".to_owned(),
-        }
-    }
-
-    #[cfg(feature = "leptos")]
-    #[test]
-    fn unresolved_lists_the_writable_property_a_client_backend_reads() {
-        let generated = sofi::leptos::Elements::new("fixtures/unresolved.json").generate().unwrap();
-        assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&mystery(), &settable()]);
-    }
-
-    #[cfg(feature = "leptos")]
     #[test]
     fn one_manifest_in_several_placements_warns_once() {
         let manifest = "fixtures/unresolved.json";
         let plan = sofi::Codegen::from([
-            sofi::Codegen::file("a.rs", sofi::leptos::Elements::new(manifest)),
-            sofi::Codegen::file("b.rs", sofi::leptos::Elements::new(manifest)),
+            sofi::Codegen::file("a.rs", Elements::new(manifest)),
+            sofi::Codegen::file("b.rs", Elements::new(manifest)),
         ]);
-        assert_eq!(
-            plan.output().unwrap().diagnostics,
-            [(manifest.into(), mystery()), (manifest.into(), settable())]
-        );
-    }
-
-    #[test]
-    fn messages_name_the_backend_as_they_did_before_the_trait() {
-        let maud = Diagnostic::Unsupported {
-            backend: "maud",
-            tag: "x-0b2".parse().unwrap(),
-            what: Unsupported::Tag,
-        };
-        assert_eq!(maud.to_string(), "<x-0b2> is not a valid Maud tag, no component markup");
+        assert_eq!(plan.output().unwrap().diagnostics, [(manifest.into(), mystery())]);
     }
 
     #[test]
@@ -155,8 +107,16 @@ mod tests {
                 &Diagnostic::InvalidTag { tag: "font-face".to_owned(), module: "x.js".to_owned() },
             ]
         );
+        assert_eq!(diagnostics[0].diagnostic_code(), "SOFI0603");
+        assert_eq!(
+            diagnostics[0].to_string(),
+            r#"tag "Plain" in "x.js" is not a custom element name, skipping it"#
+        );
         // The public output is Rust source; the skipped tag has no type.
-        assert_eq!(public_types(&generated.to_string()), ["Html", "FontFaceChart", "Tag"]);
+        let file = syn::parse_file(&generated.to_string()).unwrap();
+        let structs: Vec<_> =
+            file.items.iter().filter_map(crate::diagnostics::public_struct_name).collect();
+        assert_eq!(structs, ["FontFaceChart"]);
     }
 
     #[test]
@@ -194,6 +154,11 @@ mod tests {
                     name: "s\" onmouseover=\"alert(1)".to_owned(),
                 },
             ]
+        );
+        assert_eq!(diagnostics[0].diagnostic_code(), "SOFI0604");
+        assert_eq!(
+            diagnostics[0].to_string(),
+            r#"<x-a> name "a onfocus=alert(1) b" is not a markup name, skipping it"#
         );
         // The public output is Rust source; the bad names have no setter.
         assert_eq!(methods(&generated.to_string(), "XA"), ["new", "ok", "fine", "fine_markup"]);

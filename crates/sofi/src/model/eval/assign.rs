@@ -125,16 +125,22 @@ fn check_object_field_assignable<'a>(
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let Some((target_ty, target_opt)) = object::lookup(target, key, state) else {
+    let Some(target_field) = object::lookup(target, key, state) else {
         return Extends::Unknown;
     };
-    let Some((src_ty, src_opt)) = object::lookup(src, key, state) else {
-        return bool_extends(target_opt);
+    let Some(src_field) = object::lookup(src, key, state) else {
+        return bool_extends(target_field.presence == Presence::Optional);
     };
-    if src_opt && !target_opt {
+    if src_field.presence == Presence::Optional && target_field.presence == Presence::Required {
         return Extends::Never;
     }
-    eval_assignable(&src_ty, &target_ty, state)
+    eval_assignable(&src_field.value, &target_field.value, state)
+}
+
+#[derive(Clone, Copy)]
+enum MapValueTarget<'t, 'a> {
+    Unconstrained,
+    Typed(&'t EvalType<'a>),
 }
 
 fn assignable_to_map<'a>(
@@ -143,17 +149,21 @@ fn assignable_to_map<'a>(
     target_val: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let any_value = matches!(target_val, EvalType::Any | EvalType::Unknown);
+    let value_target = if matches!(target_val, EvalType::Any | EvalType::Unknown) {
+        MapValueTarget::Unconstrained
+    } else {
+        MapValueTarget::Typed(target_val)
+    };
     if let EvalType::Object(obj) = lhs {
-        return assignable_obj_to_map(obj, (target_key, target_val), any_value, state);
+        return assignable_obj_to_map(obj, target_key, value_target, state);
     }
     Extends::Never
 }
 
 fn assignable_obj_to_map<'a>(
     obj: &EvalObject<'a>,
-    (target_key, target_val): (&EvalType<'a>, &EvalType<'a>),
-    any_value: bool,
+    target_key: &EvalType<'a>,
+    target_val: MapValueTarget<'_, 'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
     let keys = object::keys(obj);
@@ -163,34 +173,41 @@ fn assignable_obj_to_map<'a>(
     if key_checks == Extends::Never {
         return Extends::Never;
     }
-    let sig_checks = obj.layers.iter().filter_map(|layer| {
-        index_sig_assignable_to_map(layer, (target_key, target_val), any_value, state)
-    });
+    let sig_checks = obj
+        .layers
+        .iter()
+        .filter_map(|layer| index_sig_assignable_to_map(layer, target_key, target_val, state));
     let verdict = combine_conjunction(core::iter::once(key_checks).chain(sig_checks));
-    if any_value || verdict == Extends::Never {
+    let MapValueTarget::Typed(target_ty) = target_val else {
+        return verdict;
+    };
+    if verdict == Extends::Never {
         return verdict;
     }
     combine_conjunction(
         core::iter::once(verdict)
-            .chain(keys.iter().map(|k| check_map_value(obj, k, target_val, state))),
+            .chain(keys.iter().map(|k| check_map_value(obj, k, target_ty, state))),
     )
 }
 
 fn index_sig_assignable_to_map<'a>(
     layer: &ObjectLayer<'a>,
-    (target_key, target_val): (&EvalType<'a>, &EvalType<'a>),
-    any_value: bool,
+    target_key: &EvalType<'a>,
+    target_val: MapValueTarget<'_, 'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<Extends> {
     let ObjectLayer::IndexSig { key, value } = layer else {
         return None;
     };
     let key_ok = eval_assignable(key, target_key, state);
-    if any_value || key_ok == Extends::Never {
+    let MapValueTarget::Typed(target_ty) = target_val else {
+        return Some(key_ok);
+    };
+    if key_ok == Extends::Never {
         return Some(key_ok);
     }
     let val_ty = value.eval(state);
-    Some(combine_conjunction([key_ok, eval_assignable(&val_ty, target_val, state)]))
+    Some(combine_conjunction([key_ok, eval_assignable(&val_ty, target_ty, state)]))
 }
 
 fn check_map_value<'a>(
@@ -200,7 +217,7 @@ fn check_map_value<'a>(
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
     object::lookup(obj, k, state)
-        .map(|(v, _)| eval_assignable(&v, target_val, state))
+        .map(|found| eval_assignable(&found.value, target_val, state))
         .unwrap_or(Extends::Unknown)
 }
 

@@ -1,25 +1,37 @@
 use std::{collections::BTreeMap, env, error::Error, fs, path::PathBuf};
 
-use kitgen::{Codegen, Elements, maud::TypedMaud};
+use kitgen::{Codegen, Elements};
 use proc_macro2::{LexError, TokenStream};
 use quote::quote;
 
 const MANIFEST: &str = "../fixtures/shoelace-2.20.1.json";
 fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "used-bundle")]
-    kitgen::build::sync_used_bundle()?;
+    {
+        use kitgen::build::{OutputMode, sync_bundle};
+        use std::path::Path;
+
+        let out = PathBuf::from(env::var("OUT_DIR")?);
+        let mut cargo = std::io::stdout();
+        sync_bundle(Path::new("."), &out.join("multi"), OutputMode::Plain, Some(&mut cargo))?;
+        sync_bundle(Path::new("starter"), &out, OutputMode::Plain, Some(&mut cargo))?;
+    }
     Codegen::from([
+        Codegen::file("elements.rs", Elements::new("../fixtures/button.json")),
+        Codegen::file("collision.rs", Elements::new("../fixtures/colliding-tags.json")),
         Codegen::file(
-            "collision.rs",
-            Elements::<TypedMaud>::new("../fixtures/colliding-tags.json"),
+            "sized.rs",
+            Elements::new("../fixtures/colliding-traits.json")
+                .types("../fixtures/colliding-traits")
+                .strip_prefix("ui-"),
         ),
-        Codegen::file("reserved.rs", Elements::<TypedMaud>::new("../fixtures/reserved.json")),
-        Codegen::file("style_slot.rs", Elements::<TypedMaud>::new("style-slot.json")),
-        Codegen::file("library.rs", Elements::<TypedMaud>::new(MANIFEST)),
-        Codegen::file(
-            "ui.rs",
-            Elements::<TypedMaud>::new("../fixtures/button.json").rename(["sl-*=ui-*".parse()?]),
-        ),
+        Codegen::file("reserved.rs", Elements::new("../fixtures/reserved.json")),
+        Codegen::file("runtime_names.rs", Elements::new("runtime-names.json").strip_prefix("ui-")),
+        Codegen::file("style_slot.rs", Elements::new("style-slot.json")),
+        Codegen::file("library.rs", Elements::new(MANIFEST)),
+        #[cfg(not(feature = "used-bundle"))]
+        Codegen::file("ui.rs", Elements::new("starter/kit/custom-elements.json")),
+        Codegen::file("button.rs", Elements::new("button.json")),
     ])
     .quiet()
     .run()?;
@@ -36,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect::<Result<_, Box<dyn Error>>>()?;
     assert!(!builders_by_tag.is_empty());
-    // In this unrenamed fixture the declaration name is the public builder name.
+    // In this fixture the declaration name is the public builder name.
     let cases = builders_by_tag
         .into_iter()
         .map(|(tag, builder_name)| {

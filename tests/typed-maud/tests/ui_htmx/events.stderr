@@ -1,0 +1,35 @@
+error: invalid hx-target value `##out`; expected a selector, e.g. `#panel` or `closest form`
+ --> tests/ui_htmx/events.rs:2:47
+  |
+2 |     let _ = kitgen::html! { htmx; a hx-target="##out" {} };
+  |                                               ^^^^^^^
+
+error: invalid hx-indicator value `.`; expected a selector, e.g. `#panel` or `closest form`
+ --> tests/ui_htmx/events.rs:3:53
+  |
+3 |     let _ = kitgen::html! { htmx; span hx-indicator="." {} };
+  |                                                     ^^^
+
+error: invalid hx-include value `find #`; expected a selector, e.g. `#panel` or `closest form`
+ --> tests/ui_htmx/events.rs:4:52
+  |
+4 |     let _ = kitgen::html! { htmx; input hx-include="find #"; };
+  |                                                    ^^^^^^^^
+
+error: invalid sse-connect value; expected an event stream URL
+ --> tests/ui_htmx/events.rs:5:51
+  |
+5 |     let _ = kitgen::html! { htmx; div sse-connect="" {} };
+  |                                                   ^^
+
+error: invalid sse-swap value; expected a comma-separated list of event names
+ --> tests/ui_htmx/events.rs:6:48
+  |
+6 |     let _ = kitgen::html! { htmx; div sse-swap="new,,done" {} };
+  |                                                ^^^^^^^^^^^
+
+error: unknown event `item-addde` on `ui-button`; did you mean `item-added`?
+  --> tests/ui_htmx/events.rs:10:43
+   |
+10 |         @__sofi_htmx ui-button hx-trigger="click, item-addde delay:1s";
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -19,7 +19,7 @@ pub enum AttributeReflection {
     ReflectedAttribute,
 }
 
-/// Describes how a client binding represents a JavaScript property.
+/// Describes the type of a JavaScript property.
 ///
 /// # Examples
 ///
@@ -33,7 +33,7 @@ pub enum JsPropertyType {
     Modelled(ValueType),
     /// A value that exists only in the JavaScript host.
     JsOnly {
-        /// The client representation and original type text.
+        /// The JavaScript value category and original type text.
         host: HostValue,
         /// Which empty values the field permits.
         nullish: Nullish,
@@ -75,7 +75,7 @@ pub struct Property {
     pub name: String,
     /// The original TypeScript type, empty when absent.
     pub text: String,
-    /// The representation chosen for the client binding.
+    /// The resolved type of the property.
     pub ty: JsPropertyType,
     /// Whether this field already has an attribute setter.
     pub(crate) exposure: AttributeReflection,
@@ -89,14 +89,9 @@ impl Property {
     /// # Examples
     ///
     /// ```
-    /// use sofi_codegen::ir::{
-    ///     Access, AttributeReflection, JsPropertyType, Nullish, Property, ValueKind, ValueType,
-    /// };
-    /// let meta = (AttributeReflection::PropertyOnly, Access::ReadWrite);
+    /// # use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Nullish, Property, ValueKind, ValueType};
     /// let ty = ValueType { kind: ValueKind::Number, nullish: Nullish::Null };
-    /// let field = Property::new(
-    ///     "value".into(), "number | null".into(), meta, JsPropertyType::Modelled(ty),
-    /// );
+    /// let field = Property::new("value".into(), "number | null".into(), (AttributeReflection::PropertyOnly, Access::ReadWrite), JsPropertyType::Modelled(ty));
     /// assert!(field.is_optional());
     /// ```
     #[must_use]
@@ -131,15 +126,13 @@ impl Property {
         }
     }
 
-    /// Returns write access through the generated property interface.
-    /// Reflected fields use their attribute setters instead.
+    /// Returns write access through the generated property interface (`ReadOnly` for reflected attributes).
     ///
     /// # Examples
     ///
     /// ```
-    /// use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Property};
-    /// let meta = (AttributeReflection::ReflectedAttribute, Access::ReadWrite);
-    /// let field = Property::new("value".into(), String::new(), meta, JsPropertyType::Untyped);
+    /// # use sofi_codegen::ir::{Access, AttributeReflection, JsPropertyType, Property};
+    /// let field = Property::new("value".into(), String::new(), (AttributeReflection::ReflectedAttribute, Access::ReadWrite), JsPropertyType::Untyped);
     /// assert_eq!(field.effective_access(), Access::ReadOnly);
     /// ```
     #[must_use]

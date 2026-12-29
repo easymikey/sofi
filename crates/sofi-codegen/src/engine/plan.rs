@@ -4,11 +4,9 @@ use proc_macro2::Ident;
 use sofi_types::codegen::Diagnostic;
 
 use crate::{
-    backend::{Erased, Interop, Scripts, Setters},
     engine::{
         PreparedModule,
-        content::{self, ElementContent, SlotTypes},
-        css::{self, StyleTypes},
+        content::{self, SlotTypes},
         element,
         ident::TypeNames,
     },
@@ -17,46 +15,27 @@ use crate::{
 
 /// The prefix of the reservation order shared by `--used` and emission.
 pub(in crate::engine) struct BuilderNames {
-    pub(in crate::engine) property: Option<Ident>,
-    pub(in crate::engine) event: Option<Ident>,
-    pub(in crate::engine) tag: Option<Ident>,
-    pub(in crate::engine) style_types: StyleTypes,
     pub(in crate::engine) structs: Vec<Ident>,
     pub(in crate::engine) diagnostics: Vec<Diagnostic>,
 }
 
-fn reserve_builders(
-    elements: &[Element],
-    backend: &dyn Erased,
-    (imports, strip_prefix, meta): (bool, Option<&str>, bool),
-) -> (BuilderNames, TypeNames) {
+fn reserve_builders(elements: &[Element], strip_prefix: Option<&str>) -> (BuilderNames, TypeNames) {
     let mut taken = TypeNames::default();
-    let meta = meta || backend.setters() == Setters::Omitted;
-    let property = (meta && elements.iter().any(|el| !el.properties.is_empty()))
-        .then(|| taken.fresh("Property"));
-    let event =
-        (meta && elements.iter().any(|el| !el.events.is_empty())).then(|| taken.fresh("Event"));
-    let tag = (imports && backend.scripts() == Scripts::Included).then(|| taken.fresh("Tag"));
-    let style_types = css::style_types(elements, &mut taken, meta);
-    let (structs, diagnostics) = element::struct_names(elements, backend, &mut taken, strip_prefix);
-    (BuilderNames { property, event, tag, style_types, structs, diagnostics }, taken)
+    let (structs, diagnostics) = element::struct_names(elements, &mut taken, strip_prefix);
+    (BuilderNames { structs, diagnostics }, taken)
 }
 
 #[cfg(feature = "tooling")]
 pub(in crate::engine) fn builder_names(
     elements: &[Element],
-    backend: &dyn Erased,
-    settings: (bool, Option<&str>, bool),
+    settings: Option<&str>,
 ) -> Vec<String> {
-    let (builders, _) = reserve_builders(elements, backend, settings);
+    let (builders, _) = reserve_builders(elements, settings);
     builders.structs.into_iter().map(|id| id.to_string()).collect()
 }
 
 pub(in crate::engine) struct ModuleNames {
     pub(in crate::engine) builders: BuilderNames,
-    pub(in crate::engine) refs: Vec<Option<Ident>>,
-    pub(in crate::engine) content: ElementContent,
-    pub(in crate::engine) html: Option<Ident>,
     pub(in crate::engine) slotted: Option<SlotTypes>,
     pub(in crate::engine) setters: Option<SetterNames>,
     pub(in crate::engine) event_enums: Vec<Option<Ident>>,
@@ -64,33 +43,22 @@ pub(in crate::engine) struct ModuleNames {
 
 impl ModuleNames {
     /// Returns the plan and the same namespace for types discovered during emission.
-    pub(in crate::engine) fn plan(
-        input: &PreparedModule<'_>,
-        backend: &dyn Erased,
-    ) -> (Self, TypeNames) {
+    pub(in crate::engine) fn plan(input: &PreparedModule<'_>) -> (Self, TypeNames) {
         let elements = input.elements;
-        let settings = (input.imports.is_some(), input.strip_prefix, input.meta);
-        let (builders, mut taken) = reserve_builders(elements, backend, settings);
-        let client = backend.interop() == Interop::ClientReaders;
-        let refs = builders
-            .structs
-            .iter()
-            .map(|name| client.then(|| taken.fresh(&format!("{name}Ref"))))
-            .collect();
-        let (content, html) = content::resolve(backend.content(), elements, &mut taken);
-        let slotted = content::slot_types(elements, &mut taken, backend.setters());
-        let setters =
-            (backend.setters() == Setters::Included && !elements.is_empty()).then(|| SetterNames {
-                buf: taken.fresh("ElementBuf"),
-                opt_str: taken.fresh("OptStr"),
-                opt_num: elements.iter().any(has_number_attr).then(|| taken.fresh("OptNum")),
-            });
+        let settings = input.strip_prefix;
+        let (builders, mut taken) = reserve_builders(elements, settings);
+        let slotted = content::slot_types(elements, &mut taken);
+        let setters = (!elements.is_empty()).then(|| SetterNames {
+            buf: taken.fresh("ElementBuf"),
+            opt_str: taken.fresh("OptStr"),
+            opt_num: elements.iter().any(has_number_attr).then(|| taken.fresh("OptNum")),
+        });
         let event_enums = elements
             .iter()
             .zip(&builders.structs)
             .map(|(el, name)| (!el.events.is_empty()).then(|| taken.fresh(&format!("{name}Event"))))
             .collect();
-        (Self { builders, refs, content, html, slotted, setters, event_enums }, taken)
+        (Self { builders, slotted, setters, event_enums }, taken)
     }
 }
 

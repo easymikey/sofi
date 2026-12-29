@@ -3,17 +3,19 @@
 use std::collections::BTreeSet;
 
 use oxc_ast::ast::TSType;
+use sofi_codegen::ir::Presence;
 
 use crate::model::eval::{
     EvalScope, EvalState,
-    assign::{Extends, eval_assignable},
+    assign::{Extends, bool_extends, eval_assignable},
     expression::eval_ts_type,
     ir::{
-        ComputedField, EvalObject, EvalType, LazyValue, PropKey, flatten_eval_union, make_union,
-        object_with_index_sig, union_items,
+        ComputedField, EvalObject, EvalType, LazyValue, NumKey, PropKey, flatten_eval_union,
+        make_union, object_with_index_sig, union_items,
     },
     object,
     references::stamp_alias_name,
+    tick_state,
 };
 
 /// Standard DOM `ReferrerPolicy` literal union when not shadowed by the package.
@@ -34,6 +36,18 @@ fn referrer_policy<'a>() -> EvalType<'a> {
     stamp_alias_name(make_union(members), "ReferrerPolicy", &[])
 }
 
+#[derive(Clone, Copy)]
+enum FilterMode {
+    Extract,
+    Exclude,
+}
+
+#[derive(Clone, Copy)]
+enum FirstCharCase {
+    Upper,
+    Lower,
+}
+
 pub(in crate::model::eval) fn eval_builtin_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     name: &str,
@@ -43,14 +57,22 @@ pub(in crate::model::eval) fn eval_builtin_type<'ar, 'a>(
     match (name, raw_args) {
         ("ReferrerPolicy", []) => referrer_policy(),
         ("NoInfer" | "Readonly", [arg]) => eval_ts_type(scope, arg, state),
-        ("Partial" | "Required", [arg]) => {
-            eval_partial_or_required(eval_ts_type(scope, arg, state), name == "Partial", state)
+        ("Partial", [arg]) => {
+            eval_partial_or_required(eval_ts_type(scope, arg, state), Presence::Optional, state)
+        }
+        ("Required", [arg]) => {
+            eval_partial_or_required(eval_ts_type(scope, arg, state), Presence::Required, state)
         }
         ("NonNullable", [arg]) => eval_non_nullable(eval_ts_type(scope, arg, state)),
-        ("Exclude" | "Extract", [a, b]) => {
+        ("Exclude", [a, b]) => {
             let lhs = eval_ts_type(scope, a, state);
             let rhs = eval_ts_type(scope, b, state);
-            eval_filter(lhs, &rhs, name == "Extract", state)
+            eval_filter(lhs, &rhs, FilterMode::Exclude, state)
+        }
+        ("Extract", [a, b]) => {
+            let lhs = eval_ts_type(scope, a, state);
+            let rhs = eval_ts_type(scope, b, state);
+            eval_filter(lhs, &rhs, FilterMode::Extract, state)
         }
         ("Pick", [a, b]) => {
             eval_pick(eval_ts_type(scope, a, state), eval_ts_type(scope, b, state), state)
@@ -71,13 +93,13 @@ pub(in crate::model::eval) fn eval_builtin_type<'ar, 'a>(
 
 fn eval_partial_or_required<'a>(
     target: EvalType<'a>,
-    make_optional: bool,
+    presence: Presence,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     if let EvalType::Union(u) = target {
-        make_union(u.items.into_iter().map(|i| eval_partial_or_required(i, make_optional, state)))
+        make_union(u.items.into_iter().map(|i| eval_partial_or_required(i, presence, state)))
     } else if let EvalType::Object(obj) = target {
-        partial_or_required_object(&obj, make_optional, state)
+        partial_or_required_object(&obj, presence, state)
     } else {
         target
     }
@@ -85,7 +107,7 @@ fn eval_partial_or_required<'a>(
 
 fn partial_or_required_object<'a>(
     obj: &EvalObject<'a>,
-    make_optional: bool,
+    presence: Presence,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     if object::has_index_signature(obj) {
@@ -93,7 +115,7 @@ fn partial_or_required_object<'a>(
     }
     let fields = object::properties(obj, state)
         .into_iter()
-        .map(|(k, _, value)| ComputedField { key: k, optional: make_optional, value })
+        .map(|prop| ComputedField { key: prop.key, presence, value: prop.value })
         .collect();
     EvalType::Object(fields)
 }
@@ -104,16 +126,46 @@ fn eval_non_nullable(target: EvalType<'_>) -> EvalType<'_> {
     make_union(arms)
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FilterLiteral<'s> {
+    String(&'s str),
+    Number(NumKey),
+    Boolean(bool),
+}
+
+fn filter_literal<'s>(ty: &'s EvalType<'_>) -> Option<FilterLiteral<'s>> {
+    if let EvalType::StringLit { value, .. } = ty {
+        Some(FilterLiteral::String(value))
+    } else if let EvalType::NumberLit { key, .. } = ty {
+        Some(FilterLiteral::Number(*key))
+    } else if let EvalType::BooleanLit(value) = ty {
+        Some(FilterLiteral::Boolean(*value))
+    } else {
+        None
+    }
+}
+
 fn eval_filter<'a>(
     lhs: EvalType<'a>,
     rhs: &EvalType<'a>,
-    extract: bool,
+    mode: FilterMode,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    make_union(union_items(lhs).filter_map(|arm| match eval_assignable(&arm, rhs, state) {
-        Extends::Always => extract.then_some(arm),
-        Extends::Never => (!extract).then_some(arm),
-        Extends::Unknown => Some(EvalType::Unresolved),
+    // Only an all-literal target reduces assignability to set membership.
+    let literals = if let (EvalType::Union(_), EvalType::Union(right)) = (&lhs, rhs) {
+        right.items.iter().map(filter_literal).collect::<Option<BTreeSet<_>>>()
+    } else {
+        None
+    };
+    let mut check = |arm: &EvalType<'a>| match (&literals, filter_literal(arm)) {
+        (Some(set), Some(key)) if tick_state(state) => bool_extends(set.contains(&key)),
+        (Some(_), Some(_)) => Extends::Unknown,
+        _ => eval_assignable(arm, rhs, state),
+    };
+    make_union(union_items(lhs).filter_map(|arm| match (mode, check(&arm)) {
+        (FilterMode::Extract, Extends::Always) | (FilterMode::Exclude, Extends::Never) => Some(arm),
+        (FilterMode::Extract, Extends::Never) | (FilterMode::Exclude, Extends::Always) => None,
+        (FilterMode::Extract | FilterMode::Exclude, Extends::Unknown) => Some(EvalType::Unresolved),
     }))
 }
 
@@ -149,8 +201,8 @@ fn pick_one_field<'a>(
     key: PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<ComputedField<'a>> {
-    let (found, optional) = object::lookup(obj, &key, state)?;
-    Some(ComputedField { key, optional, value: found })
+    let found = object::lookup(obj, &key, state)?;
+    Some(ComputedField { key, presence: found.presence, value: found.value })
 }
 
 fn eval_omit<'a>(
@@ -161,7 +213,7 @@ fn eval_omit<'a>(
     let omitted: BTreeSet<String> = flatten_eval_union(key_val)
         .iter()
         .filter_map(|ty| PropKey::try_from(ty).ok())
-        .map(|k| k.name)
+        .map(PropKey::into_name)
         .collect();
     let arms = union_items(target).map(|arm| omit_arm(arm, &omitted, state));
     make_union(arms)
@@ -180,7 +232,7 @@ fn omit_arm<'a>(
     }
     let fields = object::keys(&obj)
         .into_iter()
-        .filter(|k| !omitted.contains(&k.name))
+        .filter(|k| !omitted.contains(k.name().as_ref()))
         .filter_map(|k| pick_one_field(&obj, k, state))
         .collect();
     EvalType::Object(fields)
@@ -208,18 +260,20 @@ fn apply_str_op(op: &str, s: &str) -> String {
     match op {
         "Uppercase" => s.to_uppercase(),
         "Lowercase" => s.to_lowercase(),
-        "Capitalize" => capitalize_first(s, true),
-        "Uncapitalize" => capitalize_first(s, false),
+        "Capitalize" => capitalize_first(s, FirstCharCase::Upper),
+        "Uncapitalize" => capitalize_first(s, FirstCharCase::Lower),
         _ => s.to_owned(),
     }
 }
 
-fn capitalize_first(s: &str, upper: bool) -> String {
+fn capitalize_first(s: &str, case: FirstCharCase) -> String {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
         return String::new();
     };
-    let mapped: String =
-        if upper { first.to_uppercase().collect() } else { first.to_lowercase().collect() };
+    let mapped: String = match case {
+        FirstCharCase::Upper => first.to_uppercase().collect(),
+        FirstCharCase::Lower => first.to_lowercase().collect(),
+    };
     format!("{mapped}{}", chars.as_str())
 }

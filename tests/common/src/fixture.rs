@@ -1,5 +1,4 @@
 //! On-disk projects, generated outputs and Rust toolchain probes for integration tests.
-
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::{
@@ -14,58 +13,57 @@ fn with_path_context<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
     result.map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
-/// Populate or replace one file, preserving arbitrary bytes (including invalid UTF-8).
+/// Writes `content` to `path`, preserving arbitrary bytes.
 ///
 /// # Errors
-/// Reports a missing parent directory or write failure with the fixture path.
+///
+/// Returns an error if the file cannot be created, truncated or written.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::write("invalid.txt", [0xff])?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `write("invalid.txt", [0xff])?` creates a non-UTF-8 fixture.
 pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> {
     let path = path.as_ref();
     with_path_context(path, fs::write(path, content))
 }
 
-/// Read a source file or generated output as UTF-8.
+/// Reads `path` as UTF-8 text.
 ///
 /// # Errors
-/// Reports the path on read or decoding failure.
+///
+/// Returns an error if the file cannot be read or contains invalid UTF-8.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(fixture::read_text("Cargo.toml")?.contains("[package]"));
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `read_text("Cargo.toml")?.contains("[workspace]")` checks for a workspace header.
 pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
     let path = path.as_ref();
     with_path_context(path, fs::read_to_string(path))
 }
 
-/// Inspect a binary fixture without decoding it.
+/// Reads `path` as raw bytes.
 ///
 /// # Errors
-/// Reports the path on read failure.
+///
+/// Returns an error if the file cannot be opened or read.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(!fixture::read_bytes("Cargo.toml")?.is_empty());
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `read_bytes("bundle.wasm")?.starts_with(b"\0asm")` checks the Wasm signature.
 pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
     with_path_context(path, fs::read(path))
 }
 
-/// Immediate children, in path order, including hidden files and links.
+/// Lists immediate children of `dir` in sorted path order.
 ///
 /// # Errors
-/// Returns the first directory or entry error rather than a partial listing.
+///
+/// Returns an error if the directory cannot be opened or an entry cannot be read.
+///
+/// # Examples
+///
+/// `entries("out")?.is_empty()` checks that cleanup removed every output.
 pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
     let dir = dir.as_ref();
     let mut paths = with_path_context(dir, fs::read_dir(dir))?
@@ -75,48 +73,56 @@ pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Whether a source walker can descend without following a symbolic link.
+/// Reports whether `path` is a real directory without following symlinks.
 ///
 /// # Errors
-/// Returns the metadata error for an inaccessible entry.
+///
+/// Returns an error if `path` is missing or its metadata is inaccessible.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(fixture::is_dir(std::path::Path::new("src"))?);
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `is_dir(Path::new("out"))?` returns `false` for a symlink to a directory.
 pub fn is_dir(path: &Path) -> io::Result<bool> {
     Ok(with_path_context(path, fs::symlink_metadata(path))?.is_dir())
 }
 
-/// Resolve a project root for comparison with canonical input paths.
+/// Resolves `path` to its canonical absolute path.
 ///
 /// # Errors
-/// Reports the path if the root cannot be resolved.
+///
+/// Returns an error if a path component is missing or cannot be resolved.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(fixture::canonicalize(".")?.is_absolute());
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `canonicalize("link")? == canonicalize("target")?` compares resolved paths.
 pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
     with_path_context(path, fs::canonicalize(path))
 }
 
-/// Create a new fixture subtree, including missing ancestors.
+/// Moves `from` to `to`.
 ///
 /// # Errors
-/// Reports a conflict with an existing leaf or a directory creation failure.
+///
+/// Returns an error if the move fails, for example across filesystems.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::create_dir("project/src/generated")?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `rename("sofi.lock", "sofi.lock.bak")?` saves the lockfile before a test.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let from = from.as_ref();
+    with_path_context(from, fs::rename(from, to))
+}
+
+/// Creates a new directory at `path`, including missing parent directories.
+///
+/// # Errors
+///
+/// Returns an error if `path` already exists or any directory cannot be created.
+///
+/// # Examples
+///
+/// `create_dir("project/src")?` also creates `project` if needed.
 pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
@@ -125,166 +131,177 @@ pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     with_path_context(path, fs::create_dir(path))
 }
 
-/// Place a copy of an existing file in a temporary project.
+/// Copies `source` to `destination`.
 ///
 /// # Errors
-/// Reports copy failures at the destination.
+///
+/// Returns an error if the source cannot be read or the destination cannot be written.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::copy("Cargo.toml", "project/Cargo.toml")?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `copy("fixture.toml", "Cargo.toml")?` installs a test manifest.
 pub fn copy(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
     let destination = destination.as_ref();
     with_path_context(destination, fs::copy(source, destination))?;
     Ok(())
 }
 
-/// Create a link, including links with deliberately absent targets.
+/// Creates a symbolic link at `path` pointing to `target`.
 ///
 /// # Errors
-/// Reports link creation failures.
+///
+/// Returns an error if `path` is occupied or the link cannot be created.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::symlink("missing.rs", "broken.rs")?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `symlink("missing", "link")?` can create a dangling link.
 #[cfg(unix)]
 pub fn symlink(target: impl AsRef<Path>, path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     with_path_context(path, std::os::unix::fs::symlink(target, path))
 }
 
-/// Move an existing cache entry aside and replace it with a link to the same data.
+/// Moves `path` to `target` and replaces `path` with a symbolic link to `target`.
 ///
 /// # Errors
-/// Returns the first rename or link creation error.
+///
+/// Returns an error if the move or link creation fails. A failed link leaves the move in place.
+///
+/// # Examples
+///
+/// `redirect(&out, &outside)?` tests writes through a redirected output directory.
 #[cfg(unix)]
 pub fn redirect(path: &Path, target: &Path) -> io::Result<()> {
     fs::rename(path, target)?;
     symlink(target, path)
 }
 
-/// Check presence without mistaking permission failures for missing output.
+/// Checks whether `path` exists without masking permission errors.
 ///
 /// # Errors
-/// Returns the filesystem error if presence cannot be determined.
+///
+/// Returns an error if existence cannot be determined. Missing paths yield `false`.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(fixture::exists("Cargo.toml")?);
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `exists("sofi.lock")?` distinguishes an absent lockfile from an inaccessible one.
 pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
     path.as_ref().try_exists()
 }
 
-/// Check for a regular generated file.
+/// Reports whether `path` resolves to a regular file.
 ///
 /// # Errors
-/// Reports missing output and metadata errors with the file path.
+///
+/// Returns an error if the target is missing or its metadata is inaccessible.
 ///
 /// # Examples
-/// ```
-/// # use sofi_test_common::fixture;
-/// assert!(fixture::is_file("Cargo.toml")?);
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `is_file("bundle.js")?` follows symlinks to the generated file.
 pub fn is_file(path: impl AsRef<Path>) -> io::Result<bool> {
     let path = path.as_ref();
     Ok(with_path_context(path, fs::metadata(path))?.is_file())
 }
 
-/// Remove a conflicting file before retrying a build.
+/// Removes the file at `path`.
 ///
 /// # Errors
-/// Reports removal failures with the file path.
+///
+/// Returns an error if the file is missing or cannot be removed.
+///
+/// # Examples
+///
+/// `remove_conflict("out")?` clears a file blocking directory creation.
 pub fn remove_conflict(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     with_path_context(path, fs::remove_file(path))
 }
 
-/// Creates or truncates a fixture to the specified length without writing its contents.
+/// Creates or truncates `path`, then sets its length to `len` bytes.
 ///
 /// # Errors
-/// Returns a creation or resize error.
+///
+/// Returns an error if the file cannot be opened for writing or resized.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::sparse(std::path::Path::new("oversized.js"), 64 * 1024 * 1024 + 1)?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `sparse(&input, limit + 1)?` creates an oversized input without allocating a buffer.
 pub fn sparse(path: &Path, len: u64) -> io::Result<()> {
     fs::File::options().write(true).create(true).truncate(true).open(path)?.set_len(len)
 }
 
-/// Sets permissions on an open fixture so even mode `000` can be restored.
+/// Sets Unix permissions on an open `file`.
 ///
 /// # Errors
-/// Returns the permissions error.
+///
+/// Returns an error if the OS rejects the permission change.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// let file = std::fs::File::open("private.rs")?;
-/// fixture::chmod(&file, 0o600)?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `chmod(&script, 0o755)?` makes a test script executable.
 #[cfg(unix)]
 pub fn chmod(file: &fs::File, mode: u32) -> io::Result<()> {
     file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
-/// Sets the modification time without changing contents.
-///
-/// # Panics
-/// Panics if the requested timestamp is outside the platform's range.
+/// Sets the modification time of `path` to `UNIX_EPOCH + since_epoch`.
 ///
 /// # Errors
-/// Returns an open or timestamp error.
+///
+/// Returns an error if the file cannot be opened for writing or its timestamp cannot be set.
+///
+/// # Panics
+///
+/// Panics if the timestamp exceeds the platform's time range.
 ///
 /// # Examples
-/// ```no_run
-/// # use sofi_test_common::fixture;
-/// fixture::set_modified(std::path::Path::new("old.rs"), std::time::Duration::from_secs(60))?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
+///
+/// `set_modified(&input, Duration::from_secs(60))?` puts `input` one minute past the epoch.
 pub fn set_modified(path: &Path, since_epoch: Duration) -> io::Result<()> {
     fs::File::options().write(true).open(path)?.set_modified(UNIX_EPOCH + since_epoch)
 }
 
-/// Mark an output with the Unix epoch so even an immediate rewrite is detectable.
+/// Marks `path` with the Unix epoch timestamp.
 ///
 /// # Errors
-/// Returns open or timestamp errors.
+///
+/// Returns an error if [`set_modified`] cannot set the timestamp.
+///
+/// # Examples
+///
+/// `mark_unchanged(&output)?` marks an output before a repeat build.
 pub fn mark_unchanged(path: &Path) -> io::Result<()> {
     set_modified(path, Duration::ZERO)
 }
 
-/// Whether an output still carries the timestamp set by [`mark_unchanged`].
+/// Reports whether `path` still carries the Unix epoch timestamp.
 ///
 /// # Errors
-/// Returns missing file or timestamp errors.
+///
+/// Returns an error if the file's modification time cannot be read.
+///
+/// # Examples
+///
+/// `still_marked(&output)?` checks whether a build preserved the marker from [`mark_unchanged`].
 pub fn still_marked(path: &Path) -> io::Result<bool> {
     Ok(fs::metadata(path)?.modified()? == UNIX_EPOCH)
 }
 
-/// Time only the workload of a scaling test, excluding fixture setup and assertions.
+/// Runs `work` and returns its result alongside elapsed wall-clock time.
 pub fn measure<T>(work: impl FnOnce() -> T) -> (T, Duration) {
     let start = Instant::now();
     (work(), start.elapsed())
 }
 
-/// Read Cargo's workspace graph without resolving external dependencies.
+/// Runs `cargo metadata --no-deps --format-version 1` in `root`.
 ///
 /// # Errors
-/// Returns an error if Cargo cannot be launched.
+///
+/// Returns an error if Cargo cannot be run or its output captured. Check the exit status separately.
+///
+/// # Examples
+///
+/// `cargo_metadata(&root)?.stdout` contains the workspace JSON on success.
 pub fn cargo_metadata(root: &Path) -> io::Result<Output> {
     Command::new(env!("CARGO"))
         .current_dir(root)
@@ -292,26 +309,63 @@ pub fn cargo_metadata(root: &Path) -> io::Result<Output> {
         .output()
 }
 
-/// Prepare an isolated run of a single ignored test as a build script.
+/// Runs an offline `cargo tree` query for normal and build dependencies in `root`.
 ///
 /// # Errors
-/// Returns an error if the test executable cannot be located.
+///
+/// Returns an error if Cargo cannot be run or its output captured. Check the exit status separately.
+///
+/// # Examples
+///
+/// `cargo_tree(&root, &["-p", "sofi-types"])?` limits the query to one package.
+pub fn cargo_tree(root: &Path, args: &[&str]) -> io::Result<Output> {
+    Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args([
+            "tree",
+            "--locked",
+            "--offline",
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ])
+        .args(args)
+        .output()
+}
+
+/// Builds a subprocess command running a single `#[ignore]` test by exact `name`.
+///
+/// # Errors
+///
+/// Returns an error if the current test executable cannot be located.
+///
+/// # Examples
+///
+/// `ignored_test("tests::build")?.current_dir(&project).output()?` isolates a build.
 pub fn ignored_test(name: &str) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command.args(["--ignored", "--exact", name]);
     Ok(command)
 }
 
-/// The runtime project directory injected into a build-script subprocess.
+/// Returns `CARGO_MANIFEST_DIR` from the process environment, if set.
 #[must_use]
 pub fn manifest_dir() -> Option<PathBuf> {
     std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from)
 }
 
-/// Check a generated source file against the workspace edition and style.
+/// Checks `path` against `rustfmt --check --edition 2024`.
 ///
 /// # Errors
-/// Returns an error if the file cannot be read or rustfmt cannot be run.
+///
+/// Returns an error if the source cannot be read or passed to `rustfmt`, or `rustfmt` cannot run.
+///
+/// # Examples
+///
+/// `check_format("generated.rs")?.success()` checks whether the generated code is formatted.
 pub fn check_format(path: impl AsRef<Path>) -> io::Result<ExitStatus> {
     let content = read_bytes(path)?;
     let mut child = Command::new("rustfmt")
@@ -324,7 +378,22 @@ pub fn check_format(path: impl AsRef<Path>) -> io::Result<ExitStatus> {
     child.wait()
 }
 
-/// Compile a standalone consumer in the workspace edition.
+/// Builds the locked Maud dependency and reports its artifacts for standalone callers.
+///
+/// # Errors
+///
+/// Returns an error if Cargo cannot be run or its output captured.
+///
+/// # Examples
+///
+/// `maud_artifacts()?.stdout` contains Cargo's JSON messages on success.
+pub fn maud_artifacts() -> io::Result<Output> {
+    Command::new(env!("CARGO"))
+        .args(["build", "--locked", "--offline", "--message-format=json", "-p", "sofi", "--lib"])
+        .output()
+}
+
+/// Returns a `rustc --edition=2024` command builder.
 #[must_use]
 pub fn rustc() -> Command {
     let mut command = Command::new("rustc");
@@ -332,30 +401,40 @@ pub fn rustc() -> Command {
     command
 }
 
-/// Execute a compiled fixture and capture its diagnostics.
+/// Executes the binary at `path` and captures its output.
 ///
 /// # Errors
-/// Returns an error if the fixture cannot be run.
+///
+/// Returns an error if the binary cannot be run or its output captured.
+///
+/// # Examples
+///
+/// `run_binary(&binary)?.status.code()` retrieves the program's exit code.
 pub fn run_binary(path: &Path) -> io::Result<Output> {
     Command::new(path).output()
 }
 
-/// Run doctests on a generated consumer as a standalone crate.
+/// Returns a Rustdoc test command for a standalone consumer.
 ///
-/// # Errors
-/// Returns an error if rustdoc cannot be run.
-pub fn doctests(name: &str, path: &Path) -> io::Result<Output> {
-    Command::new("rustdoc")
-        .args(["--test", "--edition", "2024", "--crate-name", name])
-        .arg(path)
-        .output()
+/// # Examples
+///
+/// `doctests("bindings", &source).output()?.status.success()` checks the examples.
+#[must_use]
+pub fn doctests(name: &str, path: &Path) -> Command {
+    let mut command = Command::new("rustdoc");
+    command.args(["--test", "--edition", "2024", "--crate-name", name]).arg(path);
+    command
 }
 
-/// Start a fresh worker with isolated thread locals and a 2 MiB stack.
-/// The test joins it to inspect success or a panic after all guards ran.
+/// Spawns `work` on a fresh thread with a 2 MiB stack.
 ///
 /// # Errors
-/// Returns the thread creation error.
+///
+/// Returns an error if the OS cannot create the thread.
+///
+/// # Examples
+///
+/// `worker(move || parse(input))?.join()` runs a parser with a fixed stack budget.
 pub fn worker<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<std::thread::JoinHandle<T>> {

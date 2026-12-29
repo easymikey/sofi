@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "path": "starter-notice.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "StarterNotice",
+          "customElement": true,
+          "tagName": "starter-notice",
+          "events": [{ "name": "notice-dismiss" }]
+        }
+      ]
+    }
+  ]
+}

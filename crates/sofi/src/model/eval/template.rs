@@ -255,22 +255,19 @@ pub(in crate::model::eval) fn matches(text: &str, pattern: &TemplatePattern) -> 
     let Some(remaining) = text.strip_prefix(first) else {
         return false;
     };
-    pattern
-        .holes
+    let Some((last, holes)) = pattern.holes.split_last() else { return remaining.is_empty() };
+    let Some((suffix, separators)) = rest_quasis.split_last() else { return false };
+    let Some(inner) = remaining.strip_suffix(suffix) else { return false };
+    holes
         .iter()
-        .zip(rest_quasis)
-        .try_fold(remaining, |rest, (hole, separator)| match_hole(rest, *hole, separator))
-        .is_some_and(str::is_empty)
+        .zip(separators)
+        .try_fold(inner, |rest, (hole, separator)| match_hole(rest, *hole, separator))
+        .is_some_and(|tail| accepts(*last, tail))
 }
 
 fn match_hole<'s>(rest: &'s str, hole: HoleKind, separator: &str) -> Option<&'s str> {
-    let end = if separator.is_empty() { rest.len() } else { separator_start(rest, separator)? };
-    let chunk = rest.get(..end)?;
-    accepts(hole, chunk).then(|| rest.get(end + separator.len()..)).flatten()
-}
-
-fn separator_start(rest: &str, separator: &str) -> Option<usize> {
-    rest.find(separator)
+    let (chunk, tail) = if separator.is_empty() { (rest, "") } else { rest.split_once(separator)? };
+    accepts(hole, chunk).then_some(tail)
 }
 
 fn accepts(hole: HoleKind, chunk: &str) -> bool {

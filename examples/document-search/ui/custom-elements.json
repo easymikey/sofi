@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "file-badge.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "FileBadge",
+      "tagName": "file-badge",
+      "customElement": true,
+      "attributes": [{
+        "name": "format",
+        "description": "The file format displayed on the badge.",
+        "type": { "text": "'pdf' | 'csv' | 'txt'" }
+      }],
+      "slots": [{ "name": "" }]
+    }]
+  }]
+}
