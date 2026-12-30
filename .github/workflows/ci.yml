@@ -66,8 +66,6 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
-      - name: install rust-src for trybuild UI snapshots
-        run: rustup component add rust-src
       - run: just test-workspace
 
   compile-tests:
