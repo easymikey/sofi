@@ -157,7 +157,31 @@ With the function's visibility, the macro generates `fn notice() -> Notice<...>`
 - For `Option<T>`, `.prop(val)` takes `T` (`prop=(val)`) and `.prop_opt(opt)` takes `Option<T>` (`prop=[opt]`). A `bool` prop gets `.solid()` and `.solid_if(cond)` (`solid?[cond]` or `solid[cond]`). `children: Markup` gets `.children(impl maud::Render)`.
 - `class: Option<&str>` (or `Option<String>` on `#[derive(Props)]`) makes `.class("a")` append space-separated classes and generates `.class_if("a", cond)` and `.class_opt(opt)`. `id: Option<&str>` is an ordinary optional prop where `.id("x")` replaces the value. Without those fields, `.class()` and `.id()` fail to compile.
 
-For larger components, group fields into a `#[derive(Props)]` struct. `#[component]` recognizes a single `props: NameProps<'_>` parameter or a destructured `NameProps { ... }: NameProps<'_>` parameter automatically:
+For larger components, group fields into a `#[derive(Props)]` struct. Use a shared reference when the renderer only reads the fields. The builder assembles the props and lends them to the render function; the caller still supplies individual attributes.
+
+```rust
+use sofi::prelude::*;
+
+#[derive(Props)]
+struct ActionButtonProps<'a> {
+    label: &'a str,
+    disabled: bool,
+    children: Html,
+}
+
+#[component]
+fn action_button(props: &ActionButtonProps<'_>) -> Html {
+    html! {
+        button disabled[props.disabled] {
+            (props.label) (props.children)
+        }
+    }
+}
+
+let save = html! { action-button label="Save" { kbd { "Ctrl+S" } } };
+```
+
+Take props by value to move a field out of the struct. Both `props: NameProps<'_>` and a destructured `NameProps { ... }: NameProps<'_>` select the same builder:
 
 ```rust
 use std::borrow::Cow;
@@ -294,6 +318,11 @@ On Maud 0.27 and 0.28, `html!` returns `Html` and can consume non-`Clone`
 values. Use `html_lazy!` to return a repeatable fragment instead. Its inputs
 must remain available on every render. `display(value)` formats a `Display`
 value as escaped text.
+
+For repeated rows, return `impl ToHtml` from the row component and use
+`html_lazy!` inside it. Each row then writes into the enclosing output.
+An explicit `children: Html` field still collects its body into an owned
+buffer, even if the surrounding template is lazy.
 
 ```rust
 use sofi::prelude::*;

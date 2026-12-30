@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
+### Features
+
+- **maud:** Support `#[component]` grouped props by shared reference (`props: &ButtonProps<'_>`, including lazy `impl ToHtml` renderers), while preserving by-value, destructured, and single positional reference (`item: &ButtonProps<'_>`) forms.
+- **maud:** Support positional `attrs: &Attrs` forwarding (`attrs=(attrs)`) on `#[component]` functions without cloning the attribute collection.
+
+### Fixes
+
+- **maud:** Keep hygienic `children` setter dispatch closures compliant with strict Clippy lints, add diagnostic hints for empty boolean and value component attributes (`prop[]`, `prop?[]`, `prop=()`, `prop=[]`), and verify repeatable `impl ToHtml` / `html_lazy!` rendering on Maud 0.28.
+
 ## [0.8.0] - 2026-12-29
 
 ### Breaking
