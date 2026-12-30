@@ -92,7 +92,6 @@ release-check: doc deps
     cargo bin cargo-deny --config .config/deny.toml check advisories
 
 [private]
-release package level mode="preview":
-    {{ assert(package =~ '^[a-zA-Z0-9_-]+$', 'expected one package name') }}
+release level mode="preview":
     {{ assert(mode =~ '^(preview|execute)$', 'expected preview or execute') }}
-    cargo bin cargo-release {{ if mode == 'execute' { '--execute --no-push --no-publish' } else { 'version' } }} --package={{quote(package)}} -- {{quote(level)}}
+    cargo bin cargo-release {{ if mode == 'execute' { '--execute --no-push --no-publish' } else { 'version' } }} --workspace -- {{quote(level)}}

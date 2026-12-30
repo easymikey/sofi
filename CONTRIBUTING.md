@@ -91,12 +91,13 @@ For a user-visible change, add an entry under `## [Unreleased]` in [CHANGELOG.md
 - Group entries under `Breaking`, `Features`, or `Fixes` using `- **scope:** summary`.
 - Include migration steps in `Breaking` entries.
 
-## Preparing a crate release
+## Preparing a release
 
-Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. For a release spanning all packages, publish `sofi-types` first, then `sofi-codegen`, `sofi-core` and `sofi-macros` in any order. Publish `sofi` before `sofi-cli`. Before tagging each consumer, check that its dependency requirements exclude versions missing required features or APIs. In particular, the original `v0.5.0` packages do not provide the new feature split or `sofi::VERSION`. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
+All published workspace crates share `[workspace.package].version` in [Cargo.toml](Cargo.toml) (`shared-version = true`) and ship together under a single `v<version>` tag. Internal `[workspace.dependencies]` use exact `=` requirements (`=X.Y.Z`) so `cargo-release` upgrades them in lockstep. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
 
-1. Run `just release-check` on `main`. Preview one version change with `just release sofi-cli patch`, replacing the package and level as needed. This runs the version step of the pinned cargo-release without writing files.
-2. Move only that crate's notes out of `Unreleased` into a dated section named for its tag, `v<version>`. Commit the changelog separately.
-3. From a clean `main`, `just release sofi-cli patch execute` asks for confirmation before updating the selected version, workspace dependency requirements and lockfile. It creates a local commit and a version tag. It may read the registry index but never publishes or pushes.
+1. Run `just release-check` on `main`. Preview the workspace version bump with `just release patch`, replacing `patch` with `minor` or `major` as needed. This runs the version step of the pinned `cargo-release` without writing files.
+2. Move `Unreleased` notes into a dated section named `v<version>` in [CHANGELOG.md](CHANGELOG.md), and commit the changelog separately.
+3. From a clean `main`, `just release patch execute` asks for confirmation before updating `[workspace.package].version`, internal `[workspace.dependencies]`, and `Cargo.lock`. It creates one local commit and one `v<version>` tag, and never publishes or pushes.
+4. When publishing to crates.io, publish `sofi-types` first, then `sofi-codegen`, `sofi-core`, and `sofi-macros` in any order, then `sofi`, and `sofi-cli` last.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in sofi is dual-licensed under the [Apache License, Version 2.0](LICENSE-APACHE) and [MIT License](LICENSE-MIT), without additional terms or conditions.

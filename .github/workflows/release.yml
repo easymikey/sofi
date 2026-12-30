@@ -64,10 +64,20 @@ jobs:
         run: |
           pkgid="$(cargo pkgid -p sofi-cli)"
           cargo_version="${pkgid##*#}"
+          cargo_version="${cargo_version##*@}"
+          for crate in sofi-types sofi-macros sofi-codegen sofi-core sofi sofi-cli; do
+            crate_pkgid="$(cargo pkgid -p "${crate}")"
+            crate_version="${crate_pkgid##*#}"
+            crate_version="${crate_version##*@}"
+            if [[ "${crate_version}" != "${cargo_version}" ]]; then
+              echo "${crate} version (${crate_version}) does not match workspace version (${cargo_version})" >&2
+              exit 1
+            fi
+          done
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             tag_version="${GITHUB_REF_NAME#v}"
             if [[ "${tag_version}" != "${cargo_version}" ]]; then
-              echo "tag version (${tag_version}) does not match crates/sofi-cli/Cargo.toml (${cargo_version})" >&2
+              echo "tag version (${tag_version}) does not match workspace version (${cargo_version})" >&2
               exit 1
             fi
             version="${tag_version}"

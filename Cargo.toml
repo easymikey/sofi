@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*", "tests", "tests/common", "tests/compile", "tests/typed-maud"]
 
 [workspace.package]
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -40,12 +41,12 @@ rustls = { version = "0.23", default-features = false }
 rustls-graviola = "0.4.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
-sofi = { path = "crates/sofi", version = "0.8.0", default-features = false }
-sofi-codegen = { path = "crates/sofi-codegen", version = "0.3.0", default-features = false }
-sofi-core = { path = "crates/sofi-core", version = "0.8.0", default-features = false }
-sofi-macros = { path = "crates/sofi-macros", version = "0.8.0" }
+sofi = { path = "crates/sofi", version = "=0.8.0", default-features = false }
+sofi-codegen = { path = "crates/sofi-codegen", version = "=0.8.0", default-features = false }
+sofi-core = { path = "crates/sofi-core", version = "=0.8.0", default-features = false }
+sofi-macros = { path = "crates/sofi-macros", version = "=0.8.0" }
 sofi-test-common = { path = "tests/common" }
-sofi-types = { path = "crates/sofi-types", version = "0.8.0", default-features = false }
+sofi-types = { path = "crates/sofi-types", version = "=0.8.0", default-features = false }
 syn = { version = "3", default-features = false, features = ["parsing", "printing"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
@@ -201,9 +202,10 @@ unnecessary_wraps = "deny"
 unused_self = "deny"
 
 [workspace.metadata.release]
-shared-version = false
+shared-version = true
+consolidate-commits = true
 tag-name = "v{{version}}"
-pre-release-commit-message = "chore({{crate_name}}): release {{version}}"
+pre-release-commit-message = "chore: release v{{version}}"
 allow-branch = ["main"]
 push = false
 publish = false
