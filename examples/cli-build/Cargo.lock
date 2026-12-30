@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "maud",
  "sofi-codegen",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-codegen"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-macros"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.8.0"
+version = "0.8.1"
 
 [[package]]
 name = "syn"

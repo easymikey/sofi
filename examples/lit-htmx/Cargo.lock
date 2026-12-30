@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "data-encoding",
  "flate2",
@@ -1527,7 +1527,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-codegen"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde",
  "sofi-types",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-macros"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "data-encoding",
  "http",
