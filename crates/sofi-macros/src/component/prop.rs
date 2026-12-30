@@ -95,8 +95,8 @@ pub(in crate::component) fn is_markup(ty: &Type) -> bool {
     is_named_type(ty, "Markup") || is_named_type(ty, "Html")
 }
 
-fn is_str_ref(ty: &Type) -> bool {
-    matches!(ty, Type::Reference(reference) if reference.mutability.is_none() && is_named_type(&reference.elem, "str"))
+fn is_shared_ref(ty: &Type, name: &str) -> bool {
+    matches!(ty, Type::Reference(reference) if reference.mutability.is_none() && is_named_type(&reference.elem, name))
 }
 
 pub(in crate::component) enum Storage {
@@ -162,6 +162,7 @@ pub(in crate::component) enum Setter {
     Flag,
     Class(ClassBorrow),
     ForwardAttrs,
+    BorrowedAttrs,
     Value(ValueSpec),
 }
 
@@ -233,13 +234,17 @@ fn parameter_name(arg: &PatType) -> Result<Ident> {
     Ok(pat.ident.clone())
 }
 
-fn special_setter(name: &Ident, ty: &Type) -> Result<Option<Setter>> {
+fn special_setter(name: &Ident, ty: &Type, policy: LifetimePolicy) -> Result<Option<Setter>> {
     match name.to_string().trim_start_matches("r#") {
         "children" if is_markup(ty) => Ok(Some(Setter::Children)),
         "children" => Err(Error::new(ty.span(), "`children` must have type `Html` or `Markup`")),
         "attrs" if is_named_type(ty, "Attrs") => Ok(Some(Setter::ForwardAttrs)),
-        "attrs" => Err(Error::new(ty.span(), "`attrs` must have type `Attrs`")),
-        "class" if option_inner(ty).is_some_and(is_str_ref) => {
+        "attrs" if policy == LifetimePolicy::Keep => {
+            Err(Error::new(ty.span(), "`attrs` must have type `Attrs`"))
+        }
+        "attrs" if is_shared_ref(ty, "Attrs") => Ok(Some(Setter::BorrowedAttrs)),
+        "attrs" => Err(Error::new(ty.span(), "`attrs` must have type `Attrs` or `&Attrs`")),
+        "class" if option_inner(ty).is_some_and(|inner| is_shared_ref(inner, "str")) => {
             Ok(Some(Setter::Class(ClassBorrow::Borrowed)))
         }
         "class" if option_inner(ty).is_some_and(|inner| is_named_type(inner, "String")) => {
@@ -294,7 +299,7 @@ fn build_prop(params: &mut Parameters, index: usize, field: RawField<'_>) -> Res
         .iter()
         .filter(|attr| attr.path().is_ident("prop"))
         .try_fold(Options::default(), Options::parse)?;
-    let special = special_setter(&name, ty)?;
+    let special = special_setter(&name, ty, lifetime_policy)?;
     if special.is_some() && options.into == Conversion::Into {
         return Err(Error::new(
             ty.span(),
@@ -302,7 +307,10 @@ fn build_prop(params: &mut Parameters, index: usize, field: RawField<'_>) -> Res
         ));
     }
     let mut prop_type = std::borrow::Cow::Borrowed(ty);
-    if lifetime_policy == LifetimePolicy::Rewrite
+    if let (Some(Setter::BorrowedAttrs), Type::Reference(reference)) = (&special, ty) {
+        // The builder owns the collection until the render call.
+        prop_type = std::borrow::Cow::Borrowed(reference.elem.as_ref());
+    } else if lifetime_policy == LifetimePolicy::Rewrite
         && !matches!(special, Some(Setter::Class(ClassBorrow::Borrowed | ClassBorrow::Owned)))
     {
         params.visit_type_mut(prop_type.to_mut());
@@ -419,6 +427,7 @@ fn generated_helpers(prop: &Prop) -> Vec<String> {
         }
         Setter::Children
         | Setter::ForwardAttrs
+        | Setter::BorrowedAttrs
         | Setter::Value(ValueSpec { cardinality: Cardinality::Required, .. }) => Vec::new(),
     }
 }

@@ -234,7 +234,7 @@ pub use sofi_macros::checked_swap as __checked_swap;
 /// the surrounding template. [`html_lazy!`] supports both positional and grouped props.
 /// A `children: Html` prop takes ownership of its contents. Pass an owned `Html`
 /// or [`components::Slot`] as `children=(body)` to reuse its markup buffer.
-/// A single by-value `*Props` parameter or struct destructuring pattern such as
+/// A single `*Props` parameter (by value or shared reference) or a pattern such as
 /// `MyProps { title, .. }: MyProps<'_>` selects a [`Props`] builder automatically.
 /// Add `#[props]` on the parameter when the props struct name does not end in `Props`.
 /// A prop is required unless it is `Option<T>`, `bool`, `children` or has `#[prop(default)]`.

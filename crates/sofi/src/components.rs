@@ -141,8 +141,9 @@ impl IntoMarkup for Slot<'_> {
 
 /// Raw attributes collected by `data-*`, `aria-*`, `hx-*` and similar tags of a local component.
 ///
-/// Declare `attrs: Attrs` on a `#[component]` function and use `attrs=(attrs)` on
-/// the receiving native or generated custom element in Sofi's `html!`. The macro writes
+/// Declare `attrs: &Attrs` on a `#[component]` function to borrow the collected attributes,
+/// or use `attrs: Attrs` to take ownership. Use `attrs=(attrs)` on the receiving
+/// native or generated custom element in Sofi's `html!`. The macro writes
 /// attributes directly into the opening tag and combines `class` and `style` values, root first.
 ///
 /// # Examples
@@ -150,8 +151,11 @@ impl IntoMarkup for Slot<'_> {
 /// ```
 /// use sofi::prelude::*;
 ///
-/// let attrs = Attrs::new().with("hx-post", Some("/save".into()));
-/// let _ = html! { div { button.btn attrs=(attrs) { "Save" } } };
+/// #[component]
+/// fn save_button(attrs: &Attrs) -> Html {
+///     html! { button.btn attrs=(attrs) { "Save" } }
+/// }
+/// let _ = html! { save-button hx-post="/save"; };
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attrs {

@@ -457,13 +457,9 @@ fn render_parts(source: &Builder<'_>) -> RenderParts {
                 }
             };
             let args = props.iter().map(|prop| render_argument(source, prop));
-            RenderParts {
-                header,
-                constructor,
-                bound: TokenStream::new(),
-                output: function_output(&function.sig.output),
-                render: quote!(#fn_name(#(#args),*)),
-            }
+            let (output, render) =
+                function_output(&function.sig.output, props, quote!(#fn_name(#(#args),*)));
+            RenderParts { header, constructor, bound: TokenStream::new(), output, render }
         }
         Renderer::Props { ident, components } => {
             let constructor = quote! {
@@ -513,13 +509,21 @@ fn props_renderer(
     (renderer.clone(), renderer)
 }
 
-fn function_output(output: &ReturnType) -> TokenStream {
-    if matches!(output, ReturnType::Type(_, ty) if lazy_output(ty)) {
-        let render_trait = render_trait();
-        quote!(impl #render_trait + '__sofi_render)
-    } else {
-        markup_type()
+fn function_output(
+    output: &ReturnType,
+    props: &[Prop],
+    call: TokenStream,
+) -> (TokenStream, TokenStream) {
+    if !matches!(output, ReturnType::Type(_, ty) if lazy_output(ty)) {
+        return (markup_type(), call);
     }
+    let render_trait = render_trait();
+    if !props.iter().any(|prop| matches!(prop.setter, Setter::BorrowedAttrs)) {
+        return (quote!(impl #render_trait + '__sofi_render), call);
+    }
+    // Finish a lazy result before its borrowed attribute collection goes out of scope.
+    let render = if crate::MAUD_028 { quote!(to_html) } else { quote!(render) };
+    (markup_type(), quote!(#render_trait::#render(&#call)))
 }
 
 fn children_setter(vis: &Visibility, name: &Ident, rest: Option<&TokenStream>) -> TokenStream {
@@ -588,7 +592,7 @@ fn builder_setter(builder: &Builder<'_>, prop: &Prop) -> TokenStream {
     let setter = match &prop.setter {
         Setter::Children => children_setter(vis, name, rest.as_ref()),
         Setter::Flag => flag_setter(vis, prop, rest.as_ref()),
-        Setter::ForwardAttrs => return TokenStream::new(),
+        Setter::ForwardAttrs | Setter::BorrowedAttrs => return TokenStream::new(),
         Setter::Class(ClassBorrow::Borrowed | ClassBorrow::Owned) => {
             class_setters(vis, prop, rest.as_ref())
         }
@@ -607,8 +611,11 @@ fn attribute_forwarding(
     builder: &Builder<'_>,
     args: Option<&TokenStream>,
 ) -> (TokenStream, TokenStream) {
-    let Some(prop) =
-        builder.params.props.iter().find(|prop| matches!(prop.setter, Setter::ForwardAttrs))
+    let Some(prop) = builder
+        .params
+        .props
+        .iter()
+        .find(|prop| matches!(prop.setter, Setter::ForwardAttrs | Setter::BorrowedAttrs))
     else {
         return builder.unsupported_forwarding();
     };
@@ -645,6 +652,7 @@ fn render_argument(builder: &Builder<'_>, prop: &Prop) -> TokenStream {
         (Storage::Defaulted(state, _), Setter::Class(ClassBorrow::Owned)) => {
             quote!((!#state.is_empty()).then_some(#state))
         }
+        (Storage::Defaulted(state, _), Setter::BorrowedAttrs) => quote!(&#state),
         (
             Storage::Defaulted(state, _),
             Setter::Children | Setter::Flag | Setter::ForwardAttrs | Setter::Value(_),
@@ -809,20 +817,30 @@ fn component_mode(args: &TokenStream, render_fn: &mut ItemFn) -> Result<(Mode, O
     Ok((mode, parsed.crate_path))
 }
 
-// The macro cannot inspect derives. Infer grouped props for a single unannotated
-// parameter whose by-value type path has at most one lifetime and either uses struct
-// destructuring or ends in `Props`.
+fn props_target(ty: &Type) -> (&Type, Option<&TypeReference>) {
+    if let Type::Reference(reference) = ty {
+        (&reference.elem, Some(reference))
+    } else {
+        (ty, None)
+    }
+}
+
+// A borrowed `item: &ItemProps` can already be a positional prop. Only infer
+// grouping for references named `props` or destructured as a struct.
 fn infers_props(render_fn: &ItemFn) -> bool {
     let inputs = &render_fn.sig.inputs;
     let Some(FnArg::Typed(arg)) = inputs.first() else { return false };
-    let Type::Path(ty) = &*arg.ty else { return false };
+    let (ty, reference) = props_target(&arg.ty);
+    let Type::Path(ty) = ty else { return false };
+    let destructured = matches!(&*arg.pat, syn::Pat::Struct(_));
+    let named_props = matches!(&*arg.pat, syn::Pat::Ident(pat) if pat.ident == "props");
     inputs.len() == 1
         && arg.attrs.is_empty()
+        && (reference.is_none() || named_props || destructured)
         && ty.qself.is_none()
         && ty.path.segments.last().is_some_and(|segment| {
             props_lifetime(&segment.arguments).is_ok()
-                && (matches!(&*arg.pat, syn::Pat::Struct(_))
-                    || segment.ident.to_string().ends_with("Props"))
+                && (destructured || segment.ident.to_string().ends_with("Props"))
         })
 }
 
@@ -848,7 +866,13 @@ fn props_lifetime(arguments: &PathArguments) -> Result<PropsLifetime> {
     }
 }
 
-fn props_type_path(render_fn: &ItemFn) -> Result<(syn::Path, PropsLifetime)> {
+struct PropsInput {
+    path: syn::Path,
+    lifetime: PropsLifetime,
+    borrowed: bool,
+}
+
+fn props_input(render_fn: &ItemFn) -> Result<PropsInput> {
     if render_fn.sig.inputs.len() != 1 {
         return Err(Error::new(
             render_fn.sig.inputs.span(),
@@ -858,13 +882,14 @@ fn props_type_path(render_fn: &ItemFn) -> Result<(syn::Path, PropsLifetime)> {
     let Some(FnArg::Typed(typed)) = render_fn.sig.inputs.first() else {
         return Err(Error::new(render_fn.sig.span(), "#[component] functions cannot take `self`"));
     };
-    if matches!(&*typed.ty, Type::Reference(TypeReference { .. })) {
+    let (ty, reference) = props_target(&typed.ty);
+    if reference.is_some_and(|r| r.mutability.is_some()) {
         return Err(Error::new(
             typed.ty.span(),
-            "pass the `Props` struct by value, e.g. `props: MyProps<'_>`",
+            "pass `Props` by value or by shared reference, e.g. `props: &MyProps<'_>`",
         ));
     }
-    let Type::Path(type_path) = &*typed.ty else {
+    let Type::Path(type_path) = ty else {
         return Err(Error::new(typed.ty.span(), "expected a `#[derive(Props)]` struct path"));
     };
     if type_path.qself.is_some() {
@@ -873,19 +898,40 @@ fn props_type_path(render_fn: &ItemFn) -> Result<(syn::Path, PropsLifetime)> {
     let Some(last_seg) = type_path.path.segments.last() else {
         return Err(Error::new(typed.ty.span(), "expected a `Props` struct path"));
     };
-    let props_lifetime = props_lifetime(&last_seg.arguments)?;
-    let mut clean_props_path = type_path.path.clone();
-    if let Some(last) = clean_props_path.segments.last_mut() {
+    let lifetime = props_lifetime(&last_seg.arguments)?;
+    let mut path = type_path.path.clone();
+    if let Some(last) = path.segments.last_mut() {
         last.arguments = PathArguments::None;
     }
-    Ok((clean_props_path, props_lifetime))
+    Ok(PropsInput { path, lifetime, borrowed: reference.is_some() })
+}
+
+// Keep the assembled props in the fragment. The user's result may borrow
+// those props, so create and write it within the same call to the fragment.
+fn borrowed_lazy_renderer(
+    function: &Ident,
+    components: &TokenStream,
+    path: &syn::Path,
+    input: Option<&TokenStream>,
+) -> TokenStream {
+    let render = render_trait();
+    let write = if crate::MAUD_028 { quote!(append_html_to) } else { quote!(render_to) };
+    let bound = input.map(|_| quote!(+ '__sofi));
+    quote!({
+        fn __sofi_borrowed #input (__sofi_props: #path #input) -> impl #render #bound {
+            #components::render_fn(move |__sofi_output| {
+                #render::#write(&#function(&__sofi_props), __sofi_output);
+            })
+        }
+        __sofi_borrowed
+    })
 }
 
 fn expand_props_component(
     mut render_fn: ItemFn,
     crate_path: Option<&syn::Path>,
 ) -> Result<TokenStream> {
-    let (clean_props_path, props_lifetime) = props_type_path(&render_fn)?;
+    let PropsInput { path, lifetime, borrowed } = props_input(&render_fn)?;
     let vis = core::mem::replace(&mut render_fn.vis, Visibility::Inherited);
     let public_fn_name = render_fn.sig.ident.clone();
     let raw_name = public_fn_name.to_string();
@@ -899,15 +945,21 @@ fn expand_props_component(
     let docs: Vec<_> = render_fn.attrs.extract_if(.., |attr| attr.path().is_ident("doc")).collect();
 
     let components = components_path(crate_path);
-    let lifetime = (props_lifetime == PropsLifetime::Borrowed).then(|| quote!(<'a>));
-    let props = quote!(#clean_props_path #lifetime);
+    let lifetime = (lifetime == PropsLifetime::Borrowed).then(|| quote!(<'a>));
+    let props = quote!(#path #lifetime);
     let input = lifetime.as_ref().map(|_| quote!(<'__sofi>));
     let binder = input.as_ref().map(|scope| quote!(for #scope));
-    let renderer = if matches!(&render_fn.sig.output, ReturnType::Type(_, ty) if lazy_output(ty)) {
-        quote!(impl #binder #components::RenderProps<#clean_props_path #input> + ::core::clone::Clone)
+    let lazy = matches!(&render_fn.sig.output, ReturnType::Type(_, ty) if lazy_output(ty));
+    let renderer = if lazy {
+        quote!(impl #binder #components::RenderProps<#path #input> + ::core::clone::Clone)
     } else {
         let markup = markup_type();
-        quote!(#binder fn(#clean_props_path #input) -> #markup)
+        quote!(#binder fn(#path #input) -> #markup)
+    };
+    let callback = match (borrowed, lazy) {
+        (false, _) => quote!(#fn_name),
+        (true, false) => quote!(|__sofi_props| #fn_name(&__sofi_props)),
+        (true, true) => borrowed_lazy_renderer(fn_name, &components, &path, input.as_ref()),
     };
 
     Ok(quote! {
@@ -923,7 +975,7 @@ fn expand_props_component(
         impl #component_ident {
             /// A component with every optional prop at its default and every required prop unset.
             #vis fn new #lifetime () -> <#props as #components::PropsBuilder>::Builder<#renderer> {
-                <#props as #components::PropsBuilder>::builder(#fn_name)
+                <#props as #components::PropsBuilder>::builder(#callback)
             }
         }
         #(#docs)*
