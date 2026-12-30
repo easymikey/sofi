@@ -1,0 +1,18 @@
+[package]
+name = "tea"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
+maud = { version = "0.28", features = ["axum"] }
+serde = { version = "1", features = ["derive"] }
+sofi = { path = "../../crates/sofi", default-features = false, features = ["maud-0-28"] }
+tokio = { version = "1", features = ["macros", "rt", "net"] }
+
+[lints.rust]
+unsafe_code = "forbid"

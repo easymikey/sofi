@@ -1,0 +1,37 @@
+body {
+    margin: 0;
+    min-height: 100svh;
+    display: grid;
+    place-items: center;
+    background: #e8eddc;
+    color: #173c34;
+    font: 1rem/1.5 system-ui, sans-serif;
+}
+main {
+    width: min(23rem, 76vw);
+    padding: clamp(1.25rem, 5vw, 3rem);
+    background: #fffdf4;
+    border-radius: 2rem;
+    box-shadow: 0 1.5rem 4rem #173c3414;
+}
+small, legend {
+    text-transform: uppercase;
+    letter-spacing: .14em;
+    font-size: .75rem;
+}
+h1 { margin: .25em 0; font: 4rem/1 Georgia, serif; }
+form { border-top: 1px solid #d5dbc8; margin-top: 2rem; padding-top: 1.5rem; }
+fieldset { border: 0; padding: 0; margin: 0; display: flex; align-items: center; justify-content: space-between; }
+legend { padding: 0 0 1rem; }
+button {
+    background: #173c34;
+    color: white;
+    border: 0;
+    border-radius: 50%;
+    width: 3rem;
+    height: 3rem;
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+button:disabled { opacity: .35; cursor: default; }
+form p { text-align: center; background: #f7ebbc; padding: .8rem; border-radius: 1rem; margin-bottom: 0; }

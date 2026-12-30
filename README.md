@@ -96,6 +96,9 @@ in the application.
 
 ## Install
 
+Already using Maud? [Add Sofi to one view](docs/guides/existing-maud.md)
+without changing your layout or handlers.
+
 For Maud 0.27 with [strict HTMX checks](docs/guides/backends.md#strict-htmx-attribute-checking),
 add these dependencies to `Cargo.toml`:
 
@@ -152,6 +155,7 @@ for all commands.
 
 ## Examples
 
+- [Tea for two: partial rendering with HTMX and The Elm Architecture](examples/partial-rendering/)
 - [Document search with typed props and a Web Component](examples/document-search/README.md)
 - [Add and remove cards with Axum, Lit and HTMX](examples/lit-htmx/README.md)
 - [Reuse a lazy Maud fragment in an SSE response](examples/maud-028/)

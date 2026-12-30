@@ -33,6 +33,10 @@ Register `get(page)` at `/`, `post(add_card)` at `/cards` and merge
 `slay::router()` into the router. Return only the new card from `add_card`:
 `beforeend` appends the response inside `#cards`. Keep scripts in the full page.
 
+For replacements, multiple targets and history restoration, see
+[Partial rendering](../../examples/partial-rendering/guide.md). The [tea calculator](../../examples/partial-rendering/)
+uses one view for both a full page and a fragment.
+
 ## Pass data
 
 For a custom element that sends its own request, set `name` and expose a `value` property. The bundle skips disabled controls, preserves arrays and leaves existing form parameters intact.
