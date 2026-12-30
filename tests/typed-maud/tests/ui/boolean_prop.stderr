@@ -1,0 +1,29 @@
+error: expected a boolean condition: use `open[expr]` or `open?[expr]`
+  --> tests/ui/boolean_prop.rs:12:38
+   |
+12 |     let _ = html! { local-panel open?(enabled); };
+   |                                      ^
+
+error: expected a boolean condition: use `open[expr]` or `open?[expr]`
+  --> tests/ui/boolean_prop.rs:13:37
+   |
+13 |     let _ = html! { local-panel open[]; };
+   |                                     ^^
+
+error: expected a boolean condition: use `open[expr]` or `open?[expr]`
+  --> tests/ui/boolean_prop.rs:14:38
+   |
+14 |     let _ = html! { local-panel open?[]; };
+   |                                      ^^
+
+error: expected an expression: use `open=(value)` or `open=[option]`; for a boolean prop use `open`, `open[expr]` or `open?[expr]`
+  --> tests/ui/boolean_prop.rs:15:38
+   |
+15 |     let _ = html! { local-panel open=(); };
+   |                                      ^^
+
+error: expected an expression: use `note=(value)` or `note=[option]`; for a boolean prop use `note`, `note[expr]` or `note?[expr]`
+  --> tests/ui/boolean_prop.rs:16:38
+   |
+16 |     let _ = html! { local-panel note=[]; };
+   |                                      ^^

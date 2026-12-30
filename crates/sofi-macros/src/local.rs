@@ -47,31 +47,39 @@ pub(crate) fn optional_helper(name: &Ident) -> Ident {
     format_ident!("{}_opt", name)
 }
 
-fn unassigned_setter(input: ParseStream<'_>, method: &Ident) -> Result<TokenStream> {
+fn unassigned_setter(input: ParseStream<'_>, method: &Ident, key: &str) -> Result<TokenStream> {
     let span = method.span();
-    let has_q = input.peek(syn::Token![?]) && input.peek2(token::Bracket);
-    if has_q {
-        input.parse::<syn::Token![?]>()?;
-    }
-    if !has_q && !input.peek(token::Bracket) {
+    let question = input.parse::<Option<syn::Token![?]>>()?;
+    if question.is_none() && !input.peek(token::Bracket) {
         return Ok(quote_spanned! {span=> .#method() });
     }
+    let expected = || format!("expected a boolean condition: use `{key}[expr]` or `{key}?[expr]`");
+    if !input.peek(token::Bracket) {
+        return Err(input.error(expected()));
+    }
+    let inner;
+    let brackets = syn::bracketed!(inner in input);
+    if inner.is_empty() {
+        return Err(Error::new(brackets.span.join(), expected()));
+    }
     let method = flag_helper(method);
-    let cond = attribute::bracket(input)?;
+    let cond: syn::Expr = inner.parse()?;
     Ok(quote_spanned! {span=> .#method(#cond) })
 }
 
 pub(crate) fn children(runtime: &Ident, span: Span, value: &TokenStream) -> TokenStream {
-    quote_spanned! {span=>
-        .__sofi_owned_children(
-            #value,
+    // Only the constructor may be in scope, so the fallback needs method syntax.
+    // Keep diagnostics on the caller's setter and the dispatch closures hygienic.
+    let setter = Ident::new("children", span);
+    let convert = Ident::new("__sofi_into_markup", span);
+    let dispatch = quote_spanned! {Span::mixed_site()=>
             |__sofi_child| {
                 use #runtime::components::IntoMarkup as _;
-                __sofi_child.__sofi_into_markup()
+                __sofi_child.#convert()
             },
-            |__sofi_builder, __sofi_body| __sofi_builder.children(__sofi_body),
-        )
-    }
+            |__sofi_builder, __sofi_body| __sofi_builder.#setter(__sofi_body),
+    };
+    quote_spanned! {span=> .__sofi_owned_children(#value, #dispatch) }
 }
 
 pub(crate) fn prop_setter(
@@ -82,7 +90,21 @@ pub(crate) fn prop_setter(
 ) -> Result<TokenStream> {
     let span = method.span();
     if attr.assignment == attribute::Assignment::Bare {
-        return unassigned_setter(input, method);
+        return unassigned_setter(input, method, attr.key);
+    }
+    if let Some((
+        inner,
+        proc_macro2::Delimiter::Parenthesis | proc_macro2::Delimiter::Bracket,
+        group,
+        _,
+    )) = input.cursor().any_group()
+        && inner.eof()
+    {
+        let key = attr.key;
+        let message = format!(
+            "expected an expression: use `{key}=(value)` or `{key}=[option]`; for a boolean prop use `{key}`, `{key}[expr]` or `{key}?[expr]`"
+        );
+        return Err(Error::new(group.join(), message));
     }
     if input.peek(token::Bracket) {
         let method = optional_helper(method);
